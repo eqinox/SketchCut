@@ -325,9 +325,14 @@ export function HeaderActions({
           </Button>
         </>
       )}
-      <Button variant="ghost" size="sm" onClick={onAuthClick}>
+      <Button
+        variant={user ? 'ghost' : 'default'}
+        size="sm"
+        onClick={onAuthClick}
+        title={user ? user.email ?? 'Профил' : 'Вход'}
+      >
         <LogIn className="h-4 w-4" />
-        <span className="hidden sm:inline">{user ? user.email?.split('@')[0] : 'Вход'}</span>
+        <span className={user ? 'hidden sm:inline' : 'inline'}>{user ? user.email?.split('@')[0] : 'Вход'}</span>
       </Button>
     </div>
   )

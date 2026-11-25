@@ -18,7 +18,7 @@ export function DbErrorBanner({ error, onDismiss }: DbErrorBannerProps) {
   return (
     <div
       role="alert"
-      className="border-b border-red-300 bg-red-50 px-4 py-3 text-red-950"
+      className="border-b border-red-300 bg-red-50 px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] text-red-950"
     >
       <div className="mx-auto flex max-w-7xl items-start gap-3">
         <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
