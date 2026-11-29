@@ -1,7 +1,26 @@
-/** Openings cut into the room walls. Sizes are millimetres. */
+/**
+ * Openings cut into the room walls, and the small things fixed on a wall (sockets and the light
+ * switch). Sizes are millimetres.
+ */
 
 export type RoomWall = 'front' | 'back' | 'left' | 'right'
-export type RoomOpeningKind = 'window' | 'door' | 'niche'
+export type RoomOpeningKind = 'window' | 'door' | 'niche' | 'bump' | 'socket' | 'socket2' | 'switch'
+export type FixtureKind = 'socket' | 'socket2' | 'switch'
+
+/** A socket or a switch: it sits on the wall, it cuts no hole, and its size is fixed. */
+export function isFixture(kind: RoomOpeningKind): kind is FixtureKind {
+  return kind === 'socket' || kind === 'socket2' || kind === 'switch'
+}
+
+/** Plate size: width along the wall and height. */
+export const FIXTURE_SIZE: Record<FixtureKind, { span: number; height: number }> = {
+  socket: { span: 82, height: 82 },
+  socket2: { span: 153, height: 82 },
+  switch: { span: 82, height: 82 },
+}
+
+/** How high it usually goes, to the bottom of the plate. */
+const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, switch: 1060 }
 
 export interface RoomOpening {
   id: string
@@ -14,7 +33,7 @@ export interface RoomOpening {
   /** Bottom of the opening above the floor. A door sits on the floor. */
   sill: number
   height: number
-  /** How far a niche goes out into the wall. */
+  /** How far a niche goes out into the wall, or how far a bump stands out into the room. */
   depth: number
   /** Face colour. Missing means the usual colour for this kind. */
   color?: string
@@ -27,7 +46,20 @@ export interface RoomBox {
 }
 
 const WALLS: RoomWall[] = ['front', 'back', 'left', 'right']
-const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche']
+const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche', 'bump', 'socket', 'socket2', 'switch']
+
+/**
+ * A bump: part of the wall stands out into the room (a column, a chimney breast, a pipe box).
+ * It cuts no hole; it is a block in front of the wall.
+ */
+export function isBump(kind: RoomOpeningKind): boolean {
+  return kind === 'bump'
+}
+
+/** Sits on the wall instead of cutting a hole in it. */
+export function onWallFace(kind: RoomOpeningKind): boolean {
+  return isFixture(kind) || isBump(kind)
+}
 
 export function wallLength(room: Pick<RoomBox, 'width' | 'depth'>, wall: RoomWall): number {
   return wall === 'front' || wall === 'back' ? room.width : room.depth
@@ -51,6 +83,80 @@ export function alongForFar(room: Pick<RoomBox, 'width' | 'depth'>, opening: Pic
   return wallLength(room, opening.wall) - opening.span - far
 }
 
+/**
+ * A bump as a block on the floor plan: x from the left wall, y from the front wall, z up from
+ * the floor. Cabinets stop at it, and other things on the walls measure from it.
+ */
+export type BumpBox = { id: string; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }
+
+export function bumpBoxes(room: Pick<RoomBox, 'width' | 'depth'>, openings: RoomOpening[]): BumpBox[] {
+  return openings.flatMap((o): BumpBox[] => {
+    if (o.kind !== 'bump' || o.id === '__draft__') return []
+    const z0 = o.sill
+    const z1 = o.sill + o.height
+    const a0 = o.along
+    const a1 = o.along + o.span
+    if (o.wall === 'front') return [{ id: o.id, x0: a0, x1: a1, y0: 0, y1: o.depth, z0, z1 }]
+    if (o.wall === 'back') return [{ id: o.id, x0: a0, x1: a1, y0: room.depth - o.depth, y1: room.depth, z0, z1 }]
+    if (o.wall === 'left') return [{ id: o.id, x0: 0, x1: o.depth, y0: a0, y1: a1, z0, z1 }]
+    return [{ id: o.id, x0: room.width - o.depth, x1: room.width, y0: a0, y1: a1, z0, z1 }]
+  })
+}
+
+/**
+ * Where a thing on a wall can be measured from: the wall's two ends, or the face of a bump on
+ * either side of it (a bump on this wall, or one on the next wall that reaches into its way). Only bumps at its height count. `start` and `end` are in the
+ * thing's own `along`; `startBump` / `endBump` say a bump gives that end.
+ */
+export function wallLimits(
+  room: RoomBox,
+  opening: Pick<RoomOpening, 'id' | 'kind' | 'wall' | 'along' | 'span' | 'sill' | 'height' | 'depth'>,
+  openings: RoomOpening[],
+): { start: number; end: number; startBump: boolean; endBump: boolean } {
+  // A bump fills the strip in front of the wall as deep as it stands out: anything in that strip
+  // is in its way, even a bump on the next wall that stops short of the corner. A flat thing
+  // (window, socket…) only meets what touches the wall itself.
+  const reach = opening.kind === 'bump' ? Math.max(0, opening.depth) : 0
+  const length = wallLength(room, opening.wall)
+  let start = 0
+  let end = length
+  let startBump = false
+  let endBump = false
+  const lo = opening.sill
+  const hi = opening.sill + opening.height
+  for (const box of bumpBoxes(room, openings)) {
+    if (box.id === opening.id || box.z1 <= lo + 1 || box.z0 >= hi - 1) continue
+    // The part of this bump that lies on the wall line, in this wall's `along`.
+    let range: [number, number] | null = null
+    if (opening.wall === 'front' && box.y0 < reach + 1) range = [box.x0, box.x1]
+    else if (opening.wall === 'back' && box.y1 > room.depth - reach - 1) range = [box.x0, box.x1]
+    else if (opening.wall === 'left' && box.x0 < reach + 1) range = [box.y0, box.y1]
+    else if (opening.wall === 'right' && box.x1 > room.width - reach - 1) range = [box.y0, box.y1]
+    if (!range) continue
+    const [a, b] = range
+    if (b <= opening.along + 1 && b > start) {
+      start = b
+      startBump = true
+    }
+    if (a >= opening.along + opening.span - 1 && a < end) {
+      end = a
+      endBump = true
+    }
+  }
+  return { start, end, startBump, endBump }
+}
+
+/** Label for the gap at the start of the wall, from its end or from a bump there. */
+export function limitStartLabel(wall: RoomWall, bump: boolean): string {
+  if (!bump) return wallAlongLabel(wall)
+  return wall === 'front' || wall === 'back' ? 'От издатината вляво' : 'От издатината отпред'
+}
+
+export function limitEndLabel(wall: RoomWall, bump: boolean): string {
+  if (!bump) return wallFarLabel(wall)
+  return wall === 'front' || wall === 'back' ? 'От издатината вдясно' : 'От издатината отзад'
+}
+
 export const WALL_NAME: Record<RoomWall, string> = {
   front: 'Предна стена',
   back: 'Задна стена',
@@ -62,12 +168,20 @@ export const OPENING_NAME: Record<RoomOpeningKind, string> = {
   window: 'Прозорец',
   door: 'Врата',
   niche: 'Ниша',
+  bump: 'Издатина',
+  socket: 'Контакт',
+  socket2: 'Двоен контакт',
+  switch: 'Ключ за лампата',
 }
 
 export const OPENING_COLOR: Record<RoomOpeningKind, string> = {
   window: '#bae6fd',
   door: '#fed7aa',
   niche: '#e2e8f0',
+  bump: '#ebe6dc',
+  socket: '#f5f5f4',
+  socket2: '#f5f5f4',
+  switch: '#f5f5f4',
 }
 
 export const OPENING_SWATCHES = [
@@ -79,6 +193,35 @@ export const OPENING_SWATCHES = [
   { name: 'Тъмно', color: '#44403c' },
 ]
 
+/** Colours sockets and switches come in. */
+export const FIXTURE_SWATCHES = [
+  { name: 'Бял', color: '#f5f5f4' },
+  { name: 'Крем', color: '#ede3cf' },
+  { name: 'Сребрист', color: '#c3c7cc' },
+  { name: 'Антрацит', color: '#43474d' },
+  { name: 'Черен', color: '#1c1c1f' },
+  { name: 'Златист', color: '#c9a44c' },
+]
+
+/** Colours for a bump: wall paints and a few darker ones to set it apart. */
+export const BUMP_SWATCHES = [
+  { name: 'Бяло', color: '#f7f5f2' },
+  { name: 'Крем', color: '#f3efe6' },
+  { name: 'Топло', color: '#e7d7c4' },
+  { name: 'Сиво', color: '#d9d6d0' },
+  { name: 'Графит', color: '#5b5e63' },
+  { name: 'Маслено', color: '#8a9478' },
+]
+
+export function swatchesFor(kind: RoomOpeningKind) {
+  return isFixture(kind) ? FIXTURE_SWATCHES : kind === 'bump' ? BUMP_SWATCHES : OPENING_SWATCHES
+}
+
+/** Gap from the top of the opening (or plate) up to the ceiling. */
+export function openingTop(room: Pick<RoomBox, 'height'>, opening: Pick<RoomOpening, 'sill' | 'height'>): number {
+  return room.height - opening.sill - opening.height
+}
+
 const HEX = /^#[0-9a-fA-F]{6}$/
 
 export function openingColor(opening: { kind: RoomOpeningKind; color?: string }): string {
@@ -88,9 +231,10 @@ export function openingColor(opening: { kind: RoomOpeningKind; color?: string })
 
 /** A new opening on the front wall, shifted along if that spot is already taken. */
 export function draftOpening(room: RoomBox, kind: RoomOpeningKind, existing: RoomOpening[]): RoomOpening {
-  const span = kind === 'door' ? 900 : kind === 'niche' ? 800 : 1400
-  const height = kind === 'door' ? 2100 : kind === 'niche' ? 600 : 1400
-  const sill = kind === 'door' ? 0 : kind === 'niche' ? 1100 : 900
+  const fixture = isFixture(kind) ? FIXTURE_SIZE[kind] : null
+  const span = fixture ? fixture.span : kind === 'door' ? 900 : kind === 'niche' ? 800 : kind === 'bump' ? 400 : 1400
+  const height = fixture ? fixture.height : kind === 'door' ? 2100 : kind === 'niche' ? 600 : kind === 'bump' ? room.height : 1400
+  const sill = isFixture(kind) ? FIXTURE_SILL[kind] : kind === 'door' || kind === 'bump' ? 0 : kind === 'niche' ? 1100 : 900
   const wall: RoomWall = 'front'
   const length = wallLength(room, wall)
   const width = Math.min(span, Math.max(120, length - 80))
@@ -115,7 +259,7 @@ export function draftOpening(room: RoomBox, kind: RoomOpeningKind, existing: Roo
     span: width,
     height,
     sill,
-    depth: kind === 'niche' ? 220 : 0,
+    depth: kind === 'niche' ? 220 : kind === 'bump' ? 300 : 0,
   })
 }
 
@@ -134,13 +278,46 @@ export function openingsIn(room: RoomBox & { openings?: RoomOpening[] }): RoomOp
   return list.map((opening) => clampOpening(room, opening))
 }
 
+/** Where a new socket or switch goes when it is put at a spot: the plate is centred on it. */
+export function fixtureAt(room: RoomBox, kind: FixtureKind, wall: RoomWall, along: number, up: number | null, id: string): RoomOpening {
+  const size = FIXTURE_SIZE[kind]
+  return clampOpening(room, {
+    id,
+    kind,
+    wall,
+    along: along - size.span / 2,
+    span: size.span,
+    height: size.height,
+    sill: up == null ? FIXTURE_SILL[kind] : up - size.height / 2,
+    depth: 0,
+  })
+}
+
 export function clampOpening(room: RoomBox, opening: RoomOpening): RoomOpening {
   const length = wallLength(room, opening.wall)
+  if (isFixture(opening.kind)) {
+    const size = FIXTURE_SIZE[opening.kind]
+    return {
+      ...opening,
+      span: size.span,
+      height: size.height,
+      sill: Math.max(0, Math.min(room.height - size.height, Math.round(opening.sill))),
+      along: Math.max(0, Math.min(Math.max(0, length - size.span), Math.round(opening.along))),
+      depth: 0,
+      color: openingColor(opening),
+    }
+  }
   const span = Math.max(120, Math.min(Math.max(120, length - 40), Math.round(opening.span)))
-  const height = Math.max(120, Math.min(room.height - 40, Math.round(opening.height)))
+  // A bump may run from the floor right up to the ceiling.
+  const height = Math.max(120, Math.min(opening.kind === 'bump' ? room.height : room.height - 40, Math.round(opening.height)))
   const sill = opening.kind === 'door' ? 0 : Math.max(0, Math.min(room.height - height, Math.round(opening.sill)))
   const along = Math.max(0, Math.min(Math.max(0, length - span), Math.round(opening.along)))
-  const depth = opening.kind === 'niche' ? Math.max(40, Math.min(800, Math.round(opening.depth || 220))) : 0
+  const depth =
+    opening.kind === 'niche'
+      ? Math.max(40, Math.min(800, Math.round(opening.depth || 220)))
+      : opening.kind === 'bump'
+        ? Math.max(20, Math.min(2000, Math.round(opening.depth || 300)))
+        : 0
   return { ...opening, span, height, sill, along, depth, color: openingColor(opening) }
 }
 
@@ -168,7 +345,7 @@ export function parseOpenings(raw: unknown): RoomOpening[] | undefined {
       span: whole(row.span, 600),
       sill: whole(row.sill, kind === 'door' ? 0 : 900),
       height: whole(row.height, kind === 'door' ? 2100 : 800),
-      depth: whole(row.depth, kind === 'niche' ? 220 : 0),
+      depth: whole(row.depth, kind === 'niche' ? 220 : kind === 'bump' ? 300 : 0),
       ...(color ? { color } : {}),
     })
   }

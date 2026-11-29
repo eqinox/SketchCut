@@ -30,6 +30,8 @@ export function attachJoysticks(
 
   const layer = document.createElement('div')
   layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:5'
+  // Walking mode hides these and puts up its own stick.
+  layer.dataset.orbitSticks = ''
   host.appendChild(layer)
 
   const makeStick = (side: 'left' | 'right', label: string): Stick => {

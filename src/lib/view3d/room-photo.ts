@@ -7,6 +7,9 @@ import {
   Box3,
   Box3Helper,
   BoxGeometry,
+  BufferGeometry,
+  Line,
+  LineBasicMaterial,
   Color,
   DirectionalLight,
   Group,
@@ -33,22 +36,29 @@ import {
   SRGBColorSpace,
   Scene,
   CanvasTexture,
+  TextureLoader,
+  type Texture,
   Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { attachJoysticks } from '@/lib/view3d/joysticks'
-import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
+import { attachWalker, type WalkBox } from '@/lib/view3d/walk'
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { addDimensions, addOverallDimensions } from '@/lib/view3d/dimensions'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
-import type { RoomPlan } from '@/lib/room'
+import { bumpBehind, bumpsAt, pullToWallsAndBumps, type RoomPlan } from '@/lib/room'
 import {
+  isFixture,
+  onWallFace,
   openingColor,
+  openingTop,
   openingsIn,
+  wallLimits,
   wallLength,
   type RoomOpening,
   type RoomWall,
@@ -124,6 +134,11 @@ export type RoomStudio = {
   showSketch(rect: FloorRect | null): void
   /** When on, the picked cabinet can be dragged over the floor with the left button. */
   setMovable(on: boolean): void
+  /**
+   * When on, Shift + drag moves any cabinet (it gets picked as it is grabbed), whether or not
+   * moving is on. Without Shift the drag still turns the view.
+   */
+  setShiftMove(on: boolean): void
   /** A dragged cabinet was dropped: its piece id and new spot, in room mm. */
   onMoved(listener: (id: string, x: number, y: number) => void): () => void
   /** Left button orbits while navigating. A drawing tool takes that button. */
@@ -133,6 +148,18 @@ export type RoomStudio = {
    * Daylight (or moonlight) comes in only through a window, and only a little.
    */
   setLighting(lighting: RoomLighting): void
+  /**
+   * Walking round the room as in a game: W A S D and the mouse, or a thumb stick on a phone.
+   * A click or tap opens and shuts doors and drawers. Off goes back to turning round the room.
+   */
+  setWalk(on: boolean | 'free'): void
+  /**
+   * W A S D move the camera where it looks (E / Q straight up and down, Shift faster) while the
+   * mouse keeps turning round the room. Nothing stops it but the floor. For the design view.
+   */
+  setKeyFly(on: boolean): void
+  /** Opens every door and drawer, or shuts them all. */
+  setAllFronts(open: boolean): void
   subscribe(listener: () => void): () => void
   dispose(): void
 }
@@ -189,6 +216,20 @@ function floorTexture(color: string): CanvasTexture {
   tex.wrapT = RepeatWrapping
   tex.anisotropy = 8
   plankTextures.set(color, tex)
+  return tex
+}
+
+/** A photo laid over a wall, the floor or the ceiling: one copy per metre. Loaded once per picture. */
+const photoTextures = new Map<string, Texture>()
+function photoTexture(url: string, onLoad: () => void): Texture {
+  const cached = photoTextures.get(url)
+  if (cached) return cached
+  const tex = new TextureLoader().load(url, onLoad)
+  tex.colorSpace = SRGBColorSpace
+  tex.wrapS = RepeatWrapping
+  tex.wrapT = RepeatWrapping
+  tex.anisotropy = 8
+  photoTextures.set(url, tex)
   return tex
 }
 
@@ -462,6 +503,69 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   const wake = () => invalidate()
   // Thumb sticks for the camera on a phone or tablet.
   const stopSticks = attachJoysticks(host, camera, controls, () => invalidate())
+  // Walking round the room as in a game. Built later (it needs the door toggle), off at first.
+  let walkOn = false
+  // W A S D while the mouse turns round the room (the design view). Keys held now.
+  let keyFlyOn = false
+  const flyKeys = new Set<string>()
+  let flyFast = false
+  const FLY_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyC', 'Space'])
+  const flyTyping = (target: EventTarget | null) => {
+    const el = target as HTMLElement | null
+    return !!el && !!el.tagName && (el.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName))
+  }
+  const onFlyDown = (event: KeyboardEvent) => {
+    flyFast = event.shiftKey
+    if (!keyFlyOn || walkOn || !FLY_KEYS.has(event.code)) return
+    if (event.ctrlKey || event.metaKey || event.altKey || flyTyping(event.target)) return
+    // A cabinet form open over the picture keeps its keys.
+    if (document.querySelector('[role="dialog"]')) return
+    event.preventDefault()
+    flyKeys.add(event.code)
+    userMoved = true
+    invalidate()
+  }
+  const onFlyUp = (event: KeyboardEvent) => {
+    flyFast = event.shiftKey
+    flyKeys.delete(event.code)
+  }
+  const onFlyBlur = () => flyKeys.clear()
+  window.addEventListener('keydown', onFlyDown)
+  window.addEventListener('keyup', onFlyUp)
+  window.addEventListener('blur', onFlyBlur)
+  const flyLook = new Vector3()
+  const flyRight = new Vector3()
+  const flyStep = new Vector3()
+  /** Moves the camera and the spot it turns round together, so the mouse still turns from there. */
+  const keyFly = (dt: number): boolean => {
+    if (!keyFlyOn || walkOn || flyKeys.size === 0) return false
+    const forward = (flyKeys.has('KeyW') ? 1 : 0) - (flyKeys.has('KeyS') ? 1 : 0)
+    const side = (flyKeys.has('KeyD') ? 1 : 0) - (flyKeys.has('KeyA') ? 1 : 0)
+    const lift = (flyKeys.has('KeyE') || flyKeys.has('Space') ? 1 : 0) - (flyKeys.has('KeyQ') || flyKeys.has('KeyC') ? 1 : 0)
+    if (!forward && !side && !lift) return false
+    camera.getWorldDirection(flyLook)
+    flyRight.crossVectors(flyLook, camera.up).normalize()
+    flyStep
+      .copy(flyLook)
+      .multiplyScalar(forward)
+      .addScaledVector(flyRight, side)
+      .addScaledVector(camera.up, lift)
+    if (flyStep.lengthSq() === 0) return false
+    flyStep.normalize().multiplyScalar((flyFast ? 2800 : 1500) * dt)
+    // Only the floor stops it. Walls do not, but it goes no further than 8 m round the room, so
+    // the room is never lost. (World x is the room's x turned round.)
+    const far = 8000
+    const at = camera.position
+    const keep = (value: number, step: number, low: number, high: number) =>
+      Math.max(low, Math.min(high, value + step)) - value
+    flyStep.x = keep(at.x, flyStep.x, -(roomSize.width + far), far)
+    flyStep.y = keep(at.y, flyStep.y, 120, roomHeight + far)
+    flyStep.z = keep(at.z, flyStep.z, -far, roomSize.depth + far)
+    camera.position.add(flyStep)
+    controls.target.add(flyStep)
+    return true
+  }
+  let walker: ReturnType<typeof attachWalker> | null = null
   // Not on every mouse move: only hovering changes nothing in the picture.
   for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown'] as const) {
     host.addEventListener(type, wake, { passive: true })
@@ -525,7 +629,9 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (moving) applyMotion()
     // Draw only when something changed: the camera turned, a door is moving, or the picture was
     // touched or updated a moment ago. A still picture costs nothing, which matters with mirrors.
-    const turned = controls.update()
+    // While walking the orbit controls stay still: they would pull the camera back round their target.
+    const flew = keyFly(delta)
+    const turned = walkOn ? (walker?.update(delta) ?? false) : controls.update() || flew
     const busy = moving || turned
     if (wasBusy && !busy) invalidate(250)
     wasBusy = busy
@@ -549,11 +655,16 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   frame = requestAnimationFrame(tick)
 
-  const hitMoving = (event: PointerEvent) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return null
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+  const hitMoving = (event: { clientX: number; clientY: number } | null) => {
+    if (event) {
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (rect.width < 1 || rect.height < 1) return null
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    } else {
+      // The middle of the picture, where the walking cross is.
+      pointer.set(0, 0)
+    }
     raycaster.setFromCamera(pointer, camera)
     const hits = raycaster.intersectObjects(furniture.children, true)
     for (const hit of hits) {
@@ -657,6 +768,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
   let drawingOn = false
   let movableOn = false
+  let shiftMoveOn = false
   const sketchListeners = new Set<(rect: FloorRect) => void>()
   const movedListeners = new Set<(id: string, x: number, y: number) => void>()
   type FloorDrag =
@@ -671,6 +783,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         moved: number
         at: { x: number; y: number }
         from: { x: number; y: number }
+        /** Grabbed with Shift: a press without moving only picks it, it opens no door. */
+        shift: boolean
       }
   let floorDrag: FloorDrag | null = null
   let roomSize = { width: 0, depth: 0 }
@@ -698,7 +812,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
    * of a niche it may go on into it; on drop the plan decides how far the cabinet really fits
    * (only the parts low enough for the niche go in, as with a combined cabinet).
    */
-  const pullToWalls = (spot: { x: number; y: number }, foot: Foot) => {
+  const pullToWalls = (spot: { x: number; y: number }, foot: Foot, lift: number) => {
     const maxX = Math.max(0, roomSize.width - foot.w)
     const maxY = Math.max(0, roomSize.depth - foot.d)
     const intoLeft = nicheRoom('left', spot.y, spot.y + foot.d)
@@ -716,6 +830,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     else if (near(y, maxY)) y = maxY
     else if (intoFront && near(y, -intoFront)) y = -intoFront
     else if (intoBack && near(y, maxY + intoBack)) y = maxY + intoBack
+    // A bump is wall too: the cabinet is pulled onto its faces and never stands inside it.
+    if (paintedRoom) return pullToWallsAndBumps(paintedRoom, { x, y }, foot, lift, foot.h, WALL_PULL_MM, false)
     return { x: Math.round(x), y: Math.round(y) }
   }
   /** Which wall the back of the cabinet is against, if any. Turn 0 has its back to the back wall. */
@@ -737,15 +853,29 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const foot = stand ? footOf(stand) : null
     const turn = Number(stand?.userData.roomTurn ?? 0)
     const wall = foot && spot ? wallBehind(spot, foot, turn) : null
-    pickedAtWall = wall != null
+    const lift = Number(stand?.userData.roomLift ?? 0)
+    // Or the back against a bump's face: a bump is wall too.
+    const face = !wall && foot && spot && paintedRoom ? bumpBehind(bumpsAt(paintedRoom, lift, foot.h), spot, foot, turn) : null
+    pickedAtWall = wall != null || face != null
+    const tall = (foot?.h ?? 0) + 40
+    const y = lift + tall / 2 - 20
+    const skin = 8
+    if (face && foot) {
+      wallMark.visible = true
+      const len = Math.max(1, face.to - face.from)
+      if (face.axis === 'y') {
+        wallMark.scale.set(len, tall, skin)
+        wallMark.position.set(face.from + len / 2, y, face.at + (turn === 0 ? -skin / 2 : skin / 2))
+      } else {
+        wallMark.scale.set(skin, tall, len)
+        wallMark.position.set(face.at + (turn === 1 ? -skin / 2 : skin / 2), y, face.from + len / 2)
+      }
+      return
+    }
     if (!wall || !foot || !spot) {
       wallMark.visible = false
       return
     }
-    const lift = Number(stand?.userData.roomLift ?? 0)
-    const tall = foot.h + 40
-    const y = lift + tall / 2 - 20
-    const skin = 8
     wallMark.visible = true
     if (wall === 'back' || wall === 'front') {
       wallMark.scale.set(foot.w, tall, skin)
@@ -766,7 +896,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
   // Capture phase on the host, so the camera controls on the canvas never see a drag that is ours.
   const onHostDown = (event: PointerEvent) => {
-    if (event.button !== 0 || floorDrag) return
+    if (walkOn || event.button !== 0 || floorDrag) return
     if (drawingOn) {
       const at = floorAt(event.clientX, event.clientY)
       if (!at) return
@@ -777,8 +907,17 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       showSketchRect(null)
       return
     }
-    if (!movableOn || !pickedId) return
-    if (hitPiece(event) !== pickedId) return
+    // Shift + drag moves any cabinet; with «Мести» on, the picked one moves without Shift.
+    const shift = shiftMoveOn && event.shiftKey
+    if (!shift && (!movableOn || !pickedId)) return
+    const grabbed = hitPiece(event)
+    if (!grabbed || (!shift && grabbed !== pickedId)) return
+    if (grabbed !== pickedId) {
+      pickedId = grabbed
+      markPickedWall()
+      outlinePicked()
+      for (const listener of pickListeners) listener(grabbed)
+    }
     const stand = furniture.children.find((child) => child.userData.roomPiece === pickedId)
     const at = floorAt(event.clientX, event.clientY)
     const from = stand?.userData.roomSpot as { x: number; y: number } | undefined
@@ -795,6 +934,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       moved: 0,
       at: { ...from },
       from: { ...from },
+      shift,
     }
     renderer.domElement.style.cursor = 'grabbing'
   }
@@ -817,7 +957,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     const foot = footOf(held.stand)
     const loose = { x: snap10(at.x - held.grab.x), y: snap10(at.y - held.grab.y) }
-    const { x, y } = foot ? pullToWalls(loose, foot) : loose
+    const { x, y } = foot ? pullToWalls(loose, foot, Number(held.stand.userData.roomLift ?? 0)) : loose
     markWall(held.stand, { x, y })
     held.moved = Math.max(held.moved, Math.abs(x - held.from.x), Math.abs(y - held.from.y))
     held.at = { x, y }
@@ -845,6 +985,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     // Pressed and let go without moving: a click, not a drag. On a door, a drawer or a bed's
     // lifting frame of this cabinet it opens or closes it, as it does when nothing can be dragged.
+    if (held.shift) return
     const moving = hitMoving(event)
     if (moving && moving.startsWith(`${held.id}:`)) toggle(moving)
   }
@@ -857,7 +998,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   let downY = 0
   let pressed = false
   const onDown = (event: PointerEvent) => {
-    if (event.button !== 0) return
+    if (walkOn || event.button !== 0) return
     pressed = true
     downX = event.clientX
     downY = event.clientY
@@ -878,17 +1019,39 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   const onMove = (event: PointerEvent) => {
     if (floorDrag) return
+    if (walkOn) {
+      renderer.domElement.style.cursor = document.pointerLockElement ? 'none' : 'grab'
+      return
+    }
     if (drawingOn) {
       renderer.domElement.style.cursor = 'crosshair'
       return
     }
     const over = hitPiece(event)
-    renderer.domElement.style.cursor = over && movableOn && over === pickedId ? 'grab' : over ? 'pointer' : ''
+    const grabs = over && ((movableOn && over === pickedId) || (shiftMoveOn && event.shiftKey))
+    renderer.domElement.style.cursor = grabs ? 'grab' : over ? 'pointer' : ''
   }
   const pointerDoc = renderer.domElement.ownerDocument
   renderer.domElement.addEventListener('pointerdown', onDown)
   pointerDoc.addEventListener('pointerup', onUp)
   renderer.domElement.addEventListener('pointermove', onMove)
+
+  walker = attachWalker({
+    host,
+    canvas: renderer.domElement,
+    camera,
+    // A click or tap while walking opens or shuts the door, drawer or bed frame it lands on.
+    onTap: (clientX, clientY) => {
+      const moving = hitMoving(clientX == null || clientY == null ? null : { clientX, clientY })
+      if (moving) toggle(moving)
+      invalidate()
+    },
+    onChange: () => invalidate(),
+  })
+  // Where the furniture stands: the walk starts at a free spot, looking at it.
+  let walkBoxes: WalkBox[] = []
+  let roomHeight = 2600
+  const orbitSticks = () => host.querySelector<HTMLElement>('[data-orbit-sticks]')
 
   const placeCabinet = (solids: SceneSolid[], piece: RoomPlacement, sheets: ReadonlyMap<string, DecorSheet>) => {
     const root = new Group()
@@ -1054,7 +1217,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       shape.lineTo(length, height)
       shape.lineTo(0, height)
       for (const opening of openings) {
-        if (opening.wall !== name) continue
+        // Sockets, switches and bumps sit on the wall; they cut no hole.
+        if (opening.wall !== name || onWallFace(opening.kind)) continue
         const x = lay.localX(opening.along, opening.span)
         const hole = new Path()
         hole.moveTo(x, opening.sill)
@@ -1077,7 +1241,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     for (const name of Object.keys(laid) as RoomWall[]) {
       const length = wallLength(room, name)
       const cuts = openings
-        .filter((opening) => opening.wall === name && opening.sill < skirt)
+        .filter((opening) => opening.wall === name && opening.sill < skirt && !onWallFace(opening.kind))
         .map((opening) => [opening.along, opening.along + opening.span] as [number, number])
         .sort((a, b) => a[0] - b[0])
       let cursor = 0
@@ -1123,6 +1287,33 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       const frame = tone(frameMat, opening.id)
       const midA = opening.along + opening.span / 2
       const midY = opening.sill + opening.height / 2
+      if (opening.kind === 'bump') {
+        // Part of the wall standing out into the room, in its own colour.
+        const bumpMat = tone(new MeshStandardMaterial({ color: openingColor(opening), roughness: 0.9, metalness: 0, envMapIntensity: 0.22 }), opening.id)
+        featureBin.push(bumpMat)
+        place(opening, midA, midY, opening.span, opening.height, opening.depth, -opening.depth / 2, bumpMat)
+        continue
+      }
+      if (isFixture(opening.kind)) {
+        // A plate on the wall (into the room, so a negative distance out), with the socket cups or the rocker.
+        const base = openingColor(opening)
+        const plateMat = tone(new MeshStandardMaterial({ color: base, roughness: 0.32, metalness: base === '#c9a44c' || base === '#c3c7cc' ? 0.5 : 0 }), opening.id)
+        const inner = new MeshStandardMaterial({ color: new Color(base).multiplyScalar(0.84), roughness: 0.45, metalness: 0 })
+        const pin = new MeshStandardMaterial({ color: '#111111', roughness: 0.6 })
+        featureBin.push(plateMat, inner, pin)
+        place(opening, midA, midY, opening.span, opening.height, 10, -5, plateMat)
+        if (opening.kind === 'switch') {
+          place(opening, midA, midY, 50, 56, 8, -14, tone(inner, opening.id))
+          continue
+        }
+        const cups = opening.kind === 'socket2' ? [opening.along + opening.span / 4, opening.along + (opening.span * 3) / 4] : [midA]
+        for (const cup of cups) {
+          place(opening, cup, midY, 54, 54, 4, -12, inner)
+          place(opening, cup - 10, midY, 6, 6, 3, -15, pin)
+          place(opening, cup + 10, midY, 6, 6, 3, -15, pin)
+        }
+        continue
+      }
       if (opening.kind === 'niche') {
         const face = tone(faceMaterial(opening), opening.id)
         const depthOut = opening.depth
@@ -1154,6 +1345,46 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       pane.userData.openingId = opening.id
       features.add(pane)
       featureBin.push(pane.geometry)
+    }
+
+    // The picked opening, socket or switch: how far it is from the walls, the floor and the ceiling.
+    const picked = openings.find((opening) => opening.id === selectedOpening && opening.id !== '__draft__')
+    if (picked) {
+      const gapMat = new LineBasicMaterial({ color: '#c2410c', depthTest: false })
+      featureBin.push(gapMat)
+      const inward = laid[picked.wall].out.clone().multiplyScalar(-14)
+      const spot = (along: number, y: number) =>
+        (side(picked.wall)
+          ? new Vector3(picked.wall === 'left' ? 0 : width, y, along)
+          : new Vector3(along, y, picked.wall === 'front' ? 0 : depth)
+        ).add(inward)
+      const gap = (a: Vector3, b: Vector3, mm: number) => {
+        if (mm < 1) return
+        const geo = new BufferGeometry().setFromPoints([a, b])
+        const line = new Line(geo, gapMat)
+        line.renderOrder = 20
+        line.raycast = () => {}
+        features.add(line)
+        featureBin.push(geo)
+        const el = document.createElement('div')
+        el.textContent = String(Math.round(mm))
+        el.style.cssText =
+          'color:#fff;background:#c2410c;font:700 12px/1.2 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap;pointer-events:none'
+        const tag = new CSS2DObject(el)
+        tag.position.copy(a).add(b).multiplyScalar(0.5)
+        features.add(tag)
+        featureBin.push({ dispose: () => el.remove() })
+      }
+      // From the wall end, or from a bump that stands between.
+      const lim = wallLimits(room, picked, openings)
+      const midA = picked.along + picked.span / 2
+      const midY = picked.sill + picked.height / 2
+      const end = picked.along + picked.span
+      const top = picked.sill + picked.height
+      gap(spot(lim.start, midY), spot(picked.along, midY), picked.along - lim.start)
+      gap(spot(end, midY), spot(lim.end, midY), lim.end - end)
+      gap(spot(midA, 0), spot(midA, picked.sill), picked.sill)
+      gap(spot(midA, top), spot(midA, height), openingTop(room, picked))
     }
 
     const win = openings.find((opening) => opening.kind === 'window')
@@ -1213,18 +1444,20 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (Math.abs(dir.z) > 1e-8) {
       const frontT = (0 - origin.z) / dir.z
       const front = origin.clone().addScaledVector(dir, frontT)
-      keep('front', frontT, front.x, front.y, front.x >= -20 && front.x <= width + 20)
+      // A wall is seen only from inside the room: from outside it is clear, so the ray must be
+      // heading out through it, not in.
+      keep('front', frontT, front.x, front.y, dir.z < 0 && front.x >= -20 && front.x <= width + 20)
       const backT = (depth - origin.z) / dir.z
       const back = origin.clone().addScaledVector(dir, backT)
-      keep('back', backT, back.x, back.y, back.x >= -20 && back.x <= width + 20)
+      keep('back', backT, back.x, back.y, dir.z > 0 && back.x >= -20 && back.x <= width + 20)
     }
     if (Math.abs(dir.x) > 1e-8) {
       const leftT = (0 - origin.x) / dir.x
       const left = origin.clone().addScaledVector(dir, leftT)
-      keep('left', leftT, left.z, left.y, left.z >= -20 && left.z <= depth + 20)
+      keep('left', leftT, left.z, left.y, dir.x < 0 && left.z >= -20 && left.z <= depth + 20)
       const rightT = (width - origin.x) / dir.x
       const right = origin.clone().addScaledVector(dir, rightT)
-      keep('right', rightT, right.z, right.y, right.z >= -20 && right.z <= depth + 20)
+      keep('right', rightT, right.z, right.y, dir.x > 0 && right.z >= -20 && right.z <= depth + 20)
     }
     found.sort((a, b) => a.t - b.t)
     const best = found[0]
@@ -1293,11 +1526,57 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     setRoom(room, placements, sheets, focusId) {
       const { width, depth, height } = room
       roomSize = { width, depth }
-      const tex = floorTexture(room.floorColor)
-      floorMat.map = tex
+      roomHeight = height
+      const eye = Math.min(1600, height - 150)
+      walkBoxes = placements
+        .filter((piece) => piece.lift < eye + 100)
+        .map((piece) => ({ x: piece.x, z: piece.y, w: piece.w, d: piece.d }))
+      walker?.setBounds({ width, depth, height })
+      // Floor: wooden boards in its colour, or the uploaded photo (tiles, parquet…) once a metre.
+      const loaded = () => {
+        invalidate(800)
+        shadowUntil = performance.now() + 400
+      }
+      if (room.floorImage) {
+        const tex = photoTexture(room.floorImage, loaded)
+        floorMat.map = tex
+        floorMat.color.set('#ffffff')
+        tex.repeat.set(width / 1000, depth / 1000)
+      } else {
+        const tex = floorTexture(room.floorColor)
+        floorMat.map = tex
+        floorMat.color.set('#ffffff')
+        tex.repeat.set(width / 1200, depth / 1200)
+      }
       floorMat.needsUpdate = true
-      tex.repeat.set(width / 1200, depth / 1200)
-      walls.color.set(room.wallColor)
+      // Walls: the wall's shape is in mm, so a texture repeat of 1/1000 puts one copy per metre.
+      if (room.wallImage) {
+        const tex = photoTexture(room.wallImage, loaded).clone()
+        tex.repeat.set(1 / 1000, 1 / 1000)
+        tex.needsUpdate = true
+        if (walls.map && walls.map !== tex) walls.map.dispose()
+        walls.map = tex
+        walls.color.set('#ffffff')
+      } else {
+        if (walls.map) walls.map.dispose()
+        walls.map = null
+        walls.color.set(room.wallColor)
+      }
+      walls.needsUpdate = true
+      // Ceiling: its colour, or a photo once a metre.
+      if (room.ceilingImage) {
+        const tex = photoTexture(room.ceilingImage, loaded).clone()
+        tex.repeat.set(width / 1000, depth / 1000)
+        tex.needsUpdate = true
+        if (ceilingMat.map && ceilingMat.map !== tex) ceilingMat.map.dispose()
+        ceilingMat.map = tex
+        ceilingMat.color.set('#ffffff')
+      } else {
+        if (ceilingMat.map) ceilingMat.map.dispose()
+        ceilingMat.map = null
+        ceilingMat.color.set(room.ceilingColor ?? '#f6f4f0')
+      }
+      ceilingMat.needsUpdate = true
 
       floor.scale.set(width, depth, 1)
       floor.position.set(width / 2, 0, depth / 2)
@@ -1333,7 +1612,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       outlinePicked()
 
       controls.maxDistance = span * 1.4
-      if (!userMoved) {
+      if (!userMoved && !walkOn) {
         const focus = focusId ? placements.find((piece) => piece.id === focusId) : undefined
         const eye = new Vector3(width * 0.5, Math.min(1500, height - 200), Math.min(700, depth * 0.2))
         let atX = width * 0.5
@@ -1411,6 +1690,9 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     setMovable(on) {
       movableOn = on
     },
+    setShiftMove(on) {
+      shiftMoveOn = on
+    },
     onMoved(listener) {
       movedListeners.add(listener)
       return () => movedListeners.delete(listener)
@@ -1426,6 +1708,93 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       if (nightChanged && paintedRoom) paintOpenings(paintedRoom, paintedList)
       else applyLighting()
     },
+    setKeyFly(on) {
+      keyFlyOn = on
+      if (!on) flyKeys.clear()
+    },
+    setWalk(mode) {
+      const on = mode !== false
+      const free = mode === 'free'
+      if (!walker) return
+      if (on === walkOn) {
+        walker.setFree(free)
+        return
+      }
+      walkOn = on
+      const sticks = orbitSticks()
+      if (sticks) sticks.style.display = on ? 'none' : ''
+      if (on) {
+        userMoved = true
+        controls.enabled = false
+        camera.fov = 68
+        camera.near = 10
+        camera.updateProjectionMatrix()
+        walker.setBounds({ width: roomSize.width, depth: roomSize.depth, height: roomHeight })
+        walker.setFree(free)
+        if (free) {
+          // The design view: carry on from where the camera is, wherever that is.
+          walker.placeFromCamera()
+          walker.setEnabled(true)
+          renderer.domElement.style.cursor = ''
+          invalidate()
+          return
+        }
+        // Stand by the front wall in the middle, looking at the furniture (or across the room).
+        const { width, depth } = roomSize
+        const look = walkBoxes.length
+          ? {
+              x: walkBoxes.reduce((sum, box) => sum + box.x + box.w / 2, 0) / walkBoxes.length,
+              z: walkBoxes.reduce((sum, box) => sum + box.z + box.d / 2, 0) / walkBoxes.length,
+            }
+          : { x: width / 2, z: depth }
+        const inBox = (x: number, z: number) =>
+          walkBoxes.some((box) => x > box.x - 260 && x < box.x + box.w + 260 && z > box.z - 260 && z < box.z + box.d + 260)
+        let spot = { x: width / 2, z: Math.min(600, depth / 2) }
+        if (inBox(spot.x, spot.z)) {
+          // Look for a free spot on a grid, nearest to the front middle first.
+          let best: { x: number; z: number; cost: number } | null = null
+          for (let gx = 300; gx < width - 200; gx += 200) {
+            for (let gz = 300; gz < depth - 200; gz += 200) {
+              if (inBox(gx, gz)) continue
+              const cost = Math.hypot(gx - width / 2, gz - 600)
+              if (!best || cost < best.cost) best = { x: gx, z: gz, cost }
+            }
+          }
+          if (best) spot = { x: best.x, z: best.z }
+        }
+        if (Math.hypot(look.x - spot.x, look.z - spot.z) < 300) look.z = depth
+        walker.setBounds({ width, depth, height: roomHeight })
+        walker.place(spot, look)
+        walker.setEnabled(true)
+      } else {
+        walker.setEnabled(false)
+        camera.fov = 38
+        camera.updateProjectionMatrix()
+        // Turn round a spot a little in front of where you stood, so nothing jumps.
+        const ahead = new Vector3(0, 0, -1).applyQuaternion(camera.quaternion).multiplyScalar(1500)
+        controls.target.copy(camera.position).add(ahead)
+        controls.enabled = true
+        controls.update()
+      }
+      renderer.domElement.style.cursor = ''
+      invalidate()
+    },
+    setAllFronts(open) {
+      for (const mover of movers) {
+        const angle = angles.get(mover.id)
+        if (!angle) continue
+        if (angle.kind === 'drawer') {
+          const target = open ? 1 : 0
+          if (angle.target === target) continue
+          angle.from = angle.now
+          angle.glide = 0
+          angle.target = target
+        } else {
+          angle.target = open ? mover.openDeg : 0
+        }
+      }
+      notify()
+    },
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -1433,6 +1802,10 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     dispose() {
       disposed = true
       stopSticks()
+      walker?.dispose()
+      window.removeEventListener('keydown', onFlyDown)
+      window.removeEventListener('keyup', onFlyUp)
+      window.removeEventListener('blur', onFlyBlur)
       cancelAnimationFrame(frame)
       observer.disconnect()
       renderer.domElement.removeEventListener('pointerdown', onDown)

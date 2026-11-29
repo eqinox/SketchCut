@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { Button } from '@/components/ui/button'
 import { ProjectColors } from '@/components/ProjectColors'
 import { Label } from '@/components/ui/label'
@@ -10,10 +11,13 @@ import { DraftNumber } from '@/components/DraftNumber'
 import { groupOuterSize, groupSolidBlocks } from '@/lib/cabinets/compose'
 import { CABINET_TYPES, getCabinetType } from '@/lib/cabinets'
 import {
+  DEFAULT_CEILING,
   ROOM_WALL_MM,
   boxesOverlap,
   chainStations,
+  bumpsAt,
   clampPiece,
+  pullToWallsAndBumps,
   defaultLift,
   pieceSpan,
   type RoomPiece,
@@ -23,17 +27,20 @@ import { formatMm, generateId } from '@/lib/utils'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { RoomPhoto } from '@/components/RoomPhoto'
 import { RoomLink } from '@/components/RoomLink'
+import { RoomSwatchPicker } from '@/components/RoomSwatchPicker'
+import type { OwnerPricing } from '@/lib/room-share'
 import {
   OPENING_NAME,
-  OPENING_SWATCHES,
   WALL_NAME,
   clampOpening,
+  fixtureAt,
+  isFixture,
+  swatchesFor,
   openingColor,
   openingsIn,
-  alongForFar,
-  openingFar,
-  wallAlongLabel,
-  wallFarLabel,
+  wallLimits,
+  limitStartLabel,
+  limitEndLabel,
   type RoomOpening,
   type RoomOpeningKind,
   type RoomWall,
@@ -45,6 +52,12 @@ const FLOORS = [
   { name: 'Бук', color: '#e6c39a' },
   { name: 'Сив', color: '#b9b3a8' },
   { name: 'Бял', color: '#f5f5f4' },
+]
+const CEILINGS = [
+  { name: 'Бяло', color: '#f6f4f0' },
+  { name: 'Чисто бяло', color: '#ffffff' },
+  { name: 'Крем', color: '#f1ead9' },
+  { name: 'Сиво', color: '#d9d6d0' },
 ]
 const WALLS = [
   { name: 'Бяло', color: '#f7f5f2' },
@@ -62,6 +75,16 @@ const INNER_X = PAD_L + ROOM_WALL_MM
 const INNER_Y = PAD_T + ROOM_WALL_MM
 
 function openingRect(room: { width: number; depth: number }, opening: RoomOpening) {
+  if (isFixture(opening.kind) || opening.kind === 'bump') {
+    // A socket or switch is a small mark on the inside of its wall; a bump stands into the room.
+    const t = opening.kind === 'bump' ? Math.max(20, opening.depth) : 70
+    const a = opening.along
+    const w = opening.span
+    if (opening.wall === 'front') return { x: INNER_X + a, y: INNER_Y + room.depth - t, w, h: t }
+    if (opening.wall === 'back') return { x: INNER_X + a, y: INNER_Y, w, h: t }
+    if (opening.wall === 'left') return { x: INNER_X, y: INNER_Y + room.depth - a - w, w: t, h: w }
+    return { x: INNER_X + room.width - t, y: INNER_Y + room.depth - a - w, w: t, h: w }
+  }
   const along = opening.along
   const span = opening.span
   const pocket = opening.kind === 'niche' ? Math.max(ROOM_WALL_MM, opening.depth) : ROOM_WALL_MM
@@ -93,6 +116,7 @@ function nearestWall(localX: number, localY: number, width: number, depth: numbe
 function strokeOf(kind: RoomOpeningKind, roomHeight: number) {
   if (kind === 'door') return { height: Math.min(2100, Math.max(120, roomHeight - 40)), sill: 0, depth: 0 }
   if (kind === 'niche') return { height: 600, sill: 1100, depth: 220 }
+  if (kind === 'bump') return { height: roomHeight, sill: 0, depth: 300 }
   return { height: 1400, sill: 900, depth: 0 }
 }
 
@@ -214,6 +238,7 @@ export function RoomPlanView({
   onUndo,
   onRedo,
   undoCount = 0,
+  pricing,
 }: {
   room: RoomPlan
   cabinets: CabinetInstance[]
@@ -236,6 +261,8 @@ export function RoomPlanView({
   onRedo?: () => void
   /** How many steps can be undone, shown on the button. */
   undoCount?: number
+  /** The workshop's prices, for a client link that shows a price. */
+  pricing?: OwnerPricing | null
 }) {
   const [pen, setPen] = useState<RoomOpeningKind | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -267,6 +294,12 @@ export function RoomPlanView({
   // The 3D room's light: the ceiling lamp and day or night outside the window.
   const [lampOn, setLampOn] = useState(true)
   const [night, setNight] = useState(false)
+  // «Разходка»: walk round the 3D room as in a game (W A S D and the mouse, a thumb stick on a phone).
+  const [walk, setWalk] = useState(false)
+  const walkRef = useRef(walk)
+  useEffect(() => {
+    walkRef.current = walk
+  }, [walk])
   // On a phone the room and the drawing fold to their titles.
   const roomFold = usePhoneFold('room')
   const drawingFold = usePhoneFold('drawing')
@@ -286,7 +319,20 @@ export function RoomPlanView({
     const onKey = (event: KeyboardEvent) => {
       // A cabinet form opened from here closes itself first.
       if (document.querySelector('[role="dialog"]')) return
+      // Esc that only let the mouse go from walking does not also close the view.
+      if (event.key === 'Escape' && (document.pointerLockElement || walkJustUnlocked())) return
+      // While walking, the arrows walk; they do not move the selected cabinet.
+      if (walkRef.current && event.key !== 'Escape' && !event.ctrlKey && !event.metaKey) return
       if (event.key === 'Escape') {
+        // A tool for windows, doors, sockets… stops first.
+        if (pen) {
+          setPen(null)
+          return
+        }
+        if (walkRef.current) {
+          setWalk(false)
+          return
+        }
         if (hasPick) {
           setSelected(null)
           setSelectedOpening(null)
@@ -294,6 +340,7 @@ export function RoomPlanView({
         }
         setStudio(false)
         setMoveOn(false)
+        setWalk(false)
         return
       }
       studioKey.current(event)
@@ -304,7 +351,7 @@ export function RoomPlanView({
       document.body.style.overflow = before
       window.removeEventListener('keydown', onKey, true)
     }
-  }, [studio, hasPick])
+  }, [studio, hasPick, pen])
   const svgRef = useRef<SVGSVGElement | null>(null)
   const planRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ id: string; ox: number; oy: number } | null>(null)
@@ -654,8 +701,8 @@ export function RoomPlanView({
       setSelectedOpening(null)
       return
     }
-    if (row && studioRef.current && !moveOnRef.current) {
-      // «Мести» is off: the click only selects the cabinet.
+    if (row && studioRef.current && !moveOnRef.current && !event.shiftKey) {
+      // «Мести» is off: the click only selects the cabinet. Shift + drag moves it anyway.
       setSelected(row.piece.id)
       setSelectedOpening(null)
       return
@@ -688,6 +735,15 @@ export function RoomPlanView({
       openingDrag.current = null
       setSelected(row.piece.id)
       setSelectedOpening(null)
+    } else if (kind && spot && isFixture(kind)) {
+      // A socket or a switch goes where the click is; holding on, it can be pulled along the wall.
+      const along = pointerAlong(spot.wall, local.x, local.y, depth)
+      const made = fixtureAt(roomRef.current, kind, spot.wall, along, null, generateId())
+      commitRef.current([...openingsIn(roomRef.current).filter((item) => item.id !== '__draft__'), made])
+      openingDrag.current = { mode: 'move', id: made.id, grab: along - made.along, span: made.span, height: made.height }
+      drag.current = null
+      setSelected(null)
+      setSelectedOpening(made.id)
     } else if (kind && spot) {
       const along = pointerAlong(spot.wall, local.x, local.y, depth)
       const size = strokeOf(kind, roomRef.current.height)
@@ -738,8 +794,13 @@ export function RoomPlanView({
       const current = placedRef.current.find((item) => item.piece.id === held.id)
       if (!current) return
       const point = svgPoint(ev)
-      const x = point.x - held.ox - INNER_X
-      const y = roomRef.current.depth - (point.y - held.oy - INNER_Y) - current.d
+      const loose = {
+        x: point.x - held.ox - INNER_X,
+        y: roomRef.current.depth - (point.y - held.oy - INNER_Y) - current.d,
+      }
+      // Close to a bump's face, the cabinet is pulled onto it, as onto a wall. The walls and niches
+      // are left to the usual fit, so a cabinet can still go into a niche.
+      const { x, y } = pullToWallsAndBumps(roomRef.current, loose, { w: current.w, d: current.d }, current.piece.lift, current.h, 80, false)
       patchRef.current(held.id, { x, y })
     }
     const up = (ev: globalThis.PointerEvent) => {
@@ -803,16 +864,28 @@ export function RoomPlanView({
       <SizeField label="Дълбочина" value={room.depth} onChange={(depth) => setRoom({ ...room, depth })} />
       <SizeField label="Височина" value={room.height} onChange={(height) => setRoom({ ...room, height })} />
       <ColorField
-        label="Ламинат"
+        label="Под"
         value={room.floorColor}
+        image={room.floorImage}
         swatches={FLOORS}
-        onChange={(floorColor) => onChange({ ...room, floorColor })}
+        allowPhoto
+        onChange={(floorColor, floorImage) => onChange(withImage({ ...room, floorColor }, 'floorImage', floorImage))}
       />
       <ColorField
         label="Стени"
         value={room.wallColor}
+        image={room.wallImage}
         swatches={WALLS}
-        onChange={(wallColor) => onChange({ ...room, wallColor })}
+        allowPhoto
+        onChange={(wallColor, wallImage) => onChange(withImage({ ...room, wallColor }, 'wallImage', wallImage))}
+      />
+      <ColorField
+        label="Таван"
+        value={room.ceilingColor ?? DEFAULT_CEILING}
+        image={room.ceilingImage}
+        swatches={CEILINGS}
+        allowPhoto
+        onChange={(ceilingColor, ceilingImage) => onChange(withImage({ ...room, ceilingColor }, 'ceilingImage', ceilingImage))}
       />
     </>
   )
@@ -840,6 +913,10 @@ export function RoomPlanView({
         ['window', 'Прозорец'],
         ['door', 'Врата'],
         ['niche', 'Ниша'],
+        ['bump', 'Издатина'],
+        ['socket', 'Контакт'],
+        ['socket2', 'Двоен контакт'],
+        ['switch', 'Ключ'],
       ] as const
     ).map(([kind, label]) => (
       <Button
@@ -847,7 +924,16 @@ export function RoomPlanView({
         type="button"
         size={size}
         variant={pen === kind ? 'default' : 'outline'}
-        onClick={() => setPen((current) => (current === kind ? null : kind))}
+        title={
+          isFixture(kind)
+            ? 'Кликни на стената (на плана или в 3D), където да е. После го мести с Shift + дърпане.'
+            : 'Дръпни по стената (на плана или в 3D) от къде до къде да е.'
+        }
+        onClick={() => {
+          setPen((current) => (current === kind ? null : kind))
+          setDrawCabinet(false)
+          setSketch(null)
+        }}
       >
         {label}
       </Button>
@@ -959,8 +1045,22 @@ export function RoomPlanView({
         setSelectedOpening(null)
         setSketch({ ...rect, live: false })
       }}
-      onMovePiece={studio && moveOn ? (id, x, y) => patchPiece(id, { x, y }) : undefined}
+      onMovePiece={studio ? (id, x, y) => patchPiece(id, { x, y }) : undefined}
+      moveOn={moveOn}
       lighting={{ lamp: lampOn, night }}
+      walk={studio && walk ? 'free' : false}
+      openingTool={studio ? pen : undefined}
+      selectedOpeningId={studio ? selectedOpening : undefined}
+      onSelectOpening={
+        studio
+          ? (id) => {
+              setSelectedOpening(id)
+              if (id) setSelected(null)
+            }
+          : undefined
+      }
+      editOpenings={studio}
+      keyFly={studio}
     />
   )
 
@@ -1033,7 +1133,14 @@ export function RoomPlanView({
           return
         }
       }
-      if (!selectedRow) return
+      if (!selectedRow) {
+        // Delete takes away the picked window, door, socket or switch.
+        if (selectedOpening && (event.key === 'Delete' || event.key === 'Backspace')) {
+          event.preventDefault()
+          removeOpening(selectedOpening)
+        }
+        return
+      }
       const step = event.shiftKey ? 100 : 10
       const { x, y, lift } = selectedRow.piece
       const moves: Record<string, Partial<RoomPiece>> = {
@@ -1062,6 +1169,7 @@ export function RoomPlanView({
       row={selectedRow}
       roomWidth={room.width}
       roomDepth={room.depth}
+      room={room}
       onPatch={(patch) => patchPiece(selected, patch)}
       onEdit={onEditCabinet}
       onRemove={removeSelected}
@@ -1168,7 +1276,7 @@ export function RoomPlanView({
             size="sm"
             variant={moveOn ? 'default' : 'outline'}
             aria-pressed={moveOn}
-            title="Докато е пуснато, шкафовете се местят с дърпане. Иначе дърпането само върти изгледа."
+            title="Докато е пуснато, шкафовете се местят с дърпане. Иначе дърпането само върти изгледа. Shift + дърпане мести шкафа винаги, без да пускаш това."
             onClick={() => setMoveOn((on) => !on)}
           >
             {moveOn ? 'Мести: вкл.' : 'Мести: изкл.'}
@@ -1266,6 +1374,23 @@ export function RoomPlanView({
             ))}
           </div>
           {show3d && lightButtons}
+          {show3d && (
+            <Button
+              type="button"
+              size="sm"
+              variant={walk ? 'default' : 'outline'}
+              aria-pressed={walk}
+              title="Движи камерата като в игра: W A S D натам, накъдето гледаш, E / Q нагоре и надолу, мишката гледа. Стените не я спират. На телефон — палецът отляво движи, пръстът отдясно гледа."
+              onClick={() => {
+                setWalk((on) => !on)
+                setMoveOn(false)
+                setDrawCabinet(false)
+              }}
+            >
+              <Footprints className="h-4 w-4" />
+              {walk ? 'Разходка: вкл.' : 'Разходка'}
+            </Button>
+          )}
           {/* On a phone the bar scrolls sideways; the close button stays pinned at its right end. */}
           <Button
             type="button"
@@ -1274,6 +1399,7 @@ export function RoomPlanView({
             onClick={() => {
               setStudio(false)
               setMoveOn(false)
+              setWalk(false)
             }}
           >
             Затвори
@@ -1412,7 +1538,7 @@ export function RoomPlanView({
       {openingEditor}
       {removeDialog}
       <div className="mt-6">
-        <RoomLink room={room} cabinets={cabinets} finishes={finishes} userId={userId} />
+        <RoomLink room={room} cabinets={cabinets} finishes={finishes} userId={userId} pricing={pricing} />
       </div>
 
       </div>
@@ -1588,38 +1714,41 @@ function SizeField({ label, value, onChange }: { label: string; value: number; o
   )
 }
 
+/** The room with a surface photo set, or taken off when the pick is a plain colour. */
+function withImage(room: RoomPlan, key: 'wallImage' | 'floorImage' | 'ceilingImage', image: string | undefined): RoomPlan {
+  const next = { ...room }
+  if (image) next[key] = image
+  else delete next[key]
+  return next
+}
+
 function ColorField({
   label,
   value,
+  image,
   swatches,
+  allowPhoto = false,
   onChange,
 }: {
   label: string
   value: string
-  swatches: { name: string; color: string }[]
-  onChange: (color: string) => void
+  image?: string
+  swatches: readonly { name: string; color: string }[]
+  /** A photo (wallpaper, tiles, parquet) can be laid over the surface. */
+  allowPhoto?: boolean
+  onChange: (color: string, image?: string) => void
 }) {
   return (
     <div>
       <Label>{label}</Label>
-      <div className="mt-1 flex items-center gap-1">
-        {swatches.map((swatch) => (
-          <button
-            key={swatch.color}
-            type="button"
-            title={swatch.name}
-            aria-label={swatch.name}
-            className="h-8 w-8 rounded border border-neutral-400"
-            style={{ background: swatch.color, outline: value.toLowerCase() === swatch.color ? '2px solid #c2410c' : undefined }}
-            onClick={() => onChange(swatch.color)}
-          />
-        ))}
-        <input
-          type="color"
-          aria-label={`${label} — друг цвят`}
+      <div className="mt-1">
+        <RoomSwatchPicker
+          label={label}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="h-8 w-10 cursor-pointer bg-transparent"
+          image={image}
+          swatches={swatches}
+          allowPhoto={allowPhoto}
+          onPick={(look) => onChange(look.color, look.image)}
         />
       </div>
     </div>
@@ -1806,6 +1935,7 @@ function PieceEditor({
   row,
   roomWidth,
   roomDepth,
+  room,
   onPatch,
   onEdit,
   onRemove,
@@ -1813,6 +1943,8 @@ function PieceEditor({
   row: Placed | null
   roomWidth: number
   roomDepth: number
+  /** For the bumps: a bump behind the cabinet counts as the wall. */
+  room: RoomPlan
   onPatch: (patch: Partial<RoomPiece>) => void
   onEdit?: (cabinetId: string) => void
   onRemove: () => void
@@ -1822,8 +1954,27 @@ function PieceEditor({
   const nudge = (patch: Partial<RoomPiece>) => onPatch(patch)
   const { x, y, lift } = row.piece
   // The back of the cabinet: turn 0 has it toward the back wall, then right, front, left.
-  const gap = [roomDepth - (y + row.d), roomWidth - (x + row.w), y, x][row.piece.turn] ?? 0
-  const backGap = Math.round(gap)
+  const wallGap = [roomDepth - (y + row.d), roomWidth - (x + row.w), y, x][row.piece.turn] ?? 0
+  // A bump behind the back is wall too, when it is nearer than the wall.
+  let bumpGap: number | null = null
+  for (const b of bumpsAt(room, lift, row.h)) {
+    const besideX = x < b.x1 - 1 && x + row.w > b.x0 + 1
+    const besideY = y < b.y1 - 1 && y + row.d > b.y0 + 1
+    const turn = row.piece.turn
+    const g =
+      turn === 0 && besideX && b.y0 >= y + row.d - 1
+        ? b.y0 - (y + row.d)
+        : turn === 1 && besideY && b.x0 >= x + row.w - 1
+          ? b.x0 - (x + row.w)
+          : turn === 2 && besideX && b.y1 <= y + 1
+            ? y - b.y1
+            : turn === 3 && besideY && b.x1 <= x + 1
+              ? x - b.x1
+              : null
+    if (g != null && (bumpGap == null || g < bumpGap)) bumpGap = g
+  }
+  const toBump = bumpGap != null && bumpGap < wallGap
+  const backGap = Math.round(toBump && bumpGap != null ? bumpGap : wallGap)
   const field = (label: string, value: number, key: 'x' | 'y' | 'lift') => (
     <div className="w-28">
       <Label>{label}</Label>
@@ -1842,9 +1993,11 @@ function PieceEditor({
           }`}
         >
           {backGap === 0
-            ? '✓ Гърбът е до стената'
+            ? toBump
+              ? '✓ Гърбът е до издатината'
+              : '✓ Гърбът е до стената'
             : backGap > 0
-              ? `Гърбът е на ${formatMm(backGap)} мм от стената`
+              ? `Гърбът е на ${formatMm(backGap)} мм от ${toBump ? 'издатината' : 'стената'}`
               : `Гърбът е влязъл ${formatMm(-backGap)} мм в нишата`}
         </p>
         {onEdit && (
@@ -1957,11 +2110,13 @@ function OpeningEditor({
   onRemove,
 }: {
   opening: RoomOpening | null
-  room: { width: number; depth: number }
+  room: RoomPlan
   onPatch: (part: Partial<RoomOpening>) => void
   onRemove: () => void
 }) {
   if (!opening) return null
+  // Measured from a bump when one stands between it and the wall end.
+  const lim = wallLimits(room, opening, openingsIn(room))
   const field = (label: string, value: number, key: 'span' | 'height' | 'sill' | 'along' | 'depth') => (
     <div className="w-28">
       <Label>{label}</Label>
@@ -1989,23 +2144,27 @@ function OpeningEditor({
       <ColorField
         label="Цвят"
         value={openingColor(opening)}
-        swatches={OPENING_SWATCHES}
+        swatches={swatchesFor(opening.kind)}
         onChange={(color) => onPatch({ color })}
       />
-      {field('Широчина', opening.span, 'span')}
-      {field('Височина', opening.height, 'height')}
+      {!isFixture(opening.kind) && field('Широчина', opening.span, 'span')}
+      {!isFixture(opening.kind) && field('Височина', opening.height, 'height')}
       {opening.kind !== 'door' && field('От пода', opening.sill, 'sill')}
-      {field(wallAlongLabel(opening.wall), opening.along, 'along')}
       <div className="w-28">
-        <Label>{wallFarLabel(opening.wall)}</Label>
+        <Label>{limitStartLabel(opening.wall, lim.startBump)}</Label>
+        <DraftNumber className="mt-1" inputMode="numeric" value={opening.along - lim.start} onCommit={(n) => onPatch({ along: lim.start + n })} />
+      </div>
+      <div className="w-28">
+        <Label>{limitEndLabel(opening.wall, lim.endBump)}</Label>
         <DraftNumber
           className="mt-1"
           inputMode="numeric"
-          value={openingFar(room, opening)}
-          onCommit={(n) => onPatch({ along: alongForFar(room, opening, n) })}
+          value={lim.end - opening.along - opening.span}
+          onCommit={(n) => onPatch({ along: lim.end - opening.span - n })}
         />
       </div>
       {opening.kind === 'niche' && field('Дълбочина', opening.depth, 'depth')}
+      {opening.kind === 'bump' && field('Колко излиза', opening.depth, 'depth')}
       <Button type="button" variant="ghost" onClick={onRemove}>
         Изтрий
       </Button>

@@ -1,4 +1,4 @@
-import { openingsIn, parseOpenings, type RoomOpening, type RoomWall } from '@/lib/room-openings'
+import { bumpBoxes, openingsIn, parseOpenings, type BumpBox, type RoomOpening, type RoomWall } from '@/lib/room-openings'
 
 /** A room the project cabinets are arranged in. Sizes are the clear opening, in mm. */
 
@@ -21,6 +21,15 @@ export interface RoomPlan {
   height: number
   floorColor: string
   wallColor: string
+  /** Missing: the usual off-white. */
+  ceilingColor?: string
+  /**
+   * A picture laid over the walls, the floor or the ceiling, repeated every metre (wallpaper,
+   * tiles, parquet…). A small JPEG data URL. Missing: the plain colour.
+   */
+  wallImage?: string
+  floorImage?: string
+  ceilingImage?: string
   pieces: RoomPiece[]
   /**
    * Windows, doors and niches. Missing means the original left-wall window.
@@ -36,6 +45,15 @@ export const DEFAULT_ROOM: RoomPlan = {
   floorColor: '#c4a574',
   wallColor: '#f3efe6',
   pieces: [],
+}
+
+export const DEFAULT_CEILING = '#f6f4f0'
+
+/** A room picture must be a small JPEG or PNG data URL. */
+export function roomImageOf(value: unknown): string | undefined {
+  return typeof value === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 400_000
+    ? value
+    : undefined
 }
 
 /** Drawn wall thickness on the plan. The typed size stays the clear opening. */
@@ -83,6 +101,10 @@ export function parseRoomPlan(raw: unknown): RoomPlan {
     height,
     floorColor: colorOf(rec.floorColor, DEFAULT_ROOM.floorColor),
     wallColor: colorOf(rec.wallColor, DEFAULT_ROOM.wallColor),
+    ...(typeof rec.ceilingColor === 'string' && HEX.test(rec.ceilingColor) ? { ceilingColor: rec.ceilingColor } : {}),
+    ...(roomImageOf(rec.wallImage) ? { wallImage: roomImageOf(rec.wallImage) } : {}),
+    ...(roomImageOf(rec.floorImage) ? { floorImage: roomImageOf(rec.floorImage) } : {}),
+    ...(roomImageOf(rec.ceilingImage) ? { ceilingImage: roomImageOf(rec.ceilingImage) } : {}),
     pieces,
     ...(openings !== undefined ? { openings } : {}),
   }
@@ -289,12 +311,114 @@ export function clampPiece(
   const solid = blocks && blocks.length > 0 ? blocks : [{ u0: 0, u1: size.w, v0: 0, v1: size.d, z0: 0, z1: size.h }]
   const sunk = sinkIntoNiche(room, piece, box.w, box.d, size.h, lift, solid, size.w, size.d)
   if (sunk) return { ...piece, ...sunk }
-  return {
-    ...piece,
-    x: Math.max(0, Math.min(Math.max(0, room.width - box.w), Math.round(piece.x))),
-    y: Math.max(0, Math.min(Math.max(0, room.depth - box.d), Math.round(piece.y))),
-    lift,
+  const inRoom = (x: number, y: number) => ({
+    x: Math.max(0, Math.min(Math.max(0, room.width - box.w), Math.round(x))),
+    y: Math.max(0, Math.min(Math.max(0, room.depth - box.d), Math.round(y))),
+  })
+  // A bump is part of the wall: a cabinet that would stand in it is pushed out to its face.
+  const spot = pushOutOfBumps(room, inRoom(piece.x, piece.y), box, bumpsAt(room, lift, size.h))
+  return { ...piece, ...inRoom(spot.x, spot.y), lift }
+}
+
+/** The bumps a cabinet standing from `lift` up `h` mm would run into. */
+export function bumpsAt(room: RoomBox, lift: number, h: number): BumpBox[] {
+  return bumpBoxes(room, openingsIn(room)).filter((b) => b.z0 < lift + h - 1 && b.z1 > lift + 1)
+}
+
+/** Moves a cabinet out of any bump it stands in, the shortest way that keeps it in the room. */
+export function pushOutOfBumps(
+  room: Pick<RoomBox, 'width' | 'depth'>,
+  start: { x: number; y: number },
+  box: { w: number; d: number },
+  bumps: BumpBox[],
+): { x: number; y: number } {
+  let spot = { ...start }
+  for (let round = 0; round < 4 && bumps.length > 0; round++) {
+    const hit = bumps.find((b) => spot.x < b.x1 - 1 && spot.x + box.w > b.x0 + 1 && spot.y < b.y1 - 1 && spot.y + box.d > b.y0 + 1)
+    if (!hit) break
+    const tries = [
+      { x: hit.x0 - box.w, y: spot.y },
+      { x: hit.x1, y: spot.y },
+      { x: spot.x, y: hit.y0 - box.d },
+      { x: spot.x, y: hit.y1 },
+    ].filter((t) => t.x >= -1 && t.y >= -1 && t.x + box.w <= room.width + 1 && t.y + box.d <= room.depth + 1)
+    if (tries.length === 0) break
+    spot = tries.reduce((a, b) => (Math.hypot(a.x - spot.x, a.y - spot.y) <= Math.hypot(b.x - spot.x, b.y - spot.y) ? a : b))
   }
+  return { x: Math.round(spot.x), y: Math.round(spot.y) }
+}
+
+/**
+ * While a cabinet is dragged: close to a wall or to a bump's face (within `pull` mm) it is pulled
+ * onto it, as a bump is wall too. It never ends up inside a bump.
+ */
+export function pullToWallsAndBumps(
+  room: RoomBox,
+  spot: { x: number; y: number },
+  box: { w: number; d: number },
+  lift: number,
+  h: number,
+  pull = 80,
+  /** Also pull onto the room's own walls and keep it inside. Off when the caller does the walls. */
+  walls = true,
+): { x: number; y: number } {
+  const bumps = bumpsAt(room, lift, h)
+  let { x, y } = pushOutOfBumps(room, spot, box, bumps)
+  // Faces the cabinet's sides could meet: the walls, and each bump's faces it lines up with.
+  const xs: number[] = walls ? [0, room.width - box.w] : []
+  const ys: number[] = walls ? [0, room.depth - box.d] : []
+  for (const b of bumps) {
+    const besideY = y < b.y1 - 1 && y + box.d > b.y0 + 1
+    const besideX = x < b.x1 - 1 && x + box.w > b.x0 + 1
+    if (besideY) xs.push(b.x0 - box.w, b.x1)
+    if (besideX) ys.push(b.y0 - box.d, b.y1)
+  }
+  const nearest = (value: number, list: number[]) => {
+    let best = value
+    let gap = pull + 1
+    for (const at of list) {
+      const d = Math.abs(at - value)
+      if (d <= pull && d < gap) {
+        best = at
+        gap = d
+      }
+    }
+    return best
+  }
+  x = nearest(x, xs)
+  y = nearest(y, ys)
+  const out = pushOutOfBumps(room, { x, y }, box, bumps)
+  if (!walls) return out
+  return {
+    x: Math.max(0, Math.min(Math.max(0, room.width - box.w), out.x)),
+    y: Math.max(0, Math.min(Math.max(0, room.depth - box.d), out.y)),
+  }
+}
+
+/**
+ * Where the back of a cabinet touches a bump's face: the face's position (x for a side face, y
+ * for a front or back face), or null. Turn 0 has its back toward the back wall.
+ */
+export function bumpBehind(
+  bumps: BumpBox[],
+  spot: { x: number; y: number },
+  box: { w: number; d: number },
+  turn: number,
+): { axis: 'x' | 'y'; at: number; from: number; to: number } | null {
+  const near = (a: number, b: number) => Math.abs(a - b) < 1.5
+  for (const b of bumps) {
+    const besideX = spot.x < b.x1 - 1 && spot.x + box.w > b.x0 + 1
+    const besideY = spot.y < b.y1 - 1 && spot.y + box.d > b.y0 + 1
+    const fromX = Math.max(spot.x, b.x0)
+    const toX = Math.min(spot.x + box.w, b.x1)
+    const fromY = Math.max(spot.y, b.y0)
+    const toY = Math.min(spot.y + box.d, b.y1)
+    if (turn === 0 && besideX && near(spot.y + box.d, b.y0)) return { axis: 'y', at: b.y0, from: fromX, to: toX }
+    if (turn === 2 && besideX && near(spot.y, b.y1)) return { axis: 'y', at: b.y1, from: fromX, to: toX }
+    if (turn === 1 && besideY && near(spot.x + box.w, b.x0)) return { axis: 'x', at: b.x0, from: fromY, to: toY }
+    if (turn === 3 && besideY && near(spot.x, b.x1)) return { axis: 'x', at: b.x1, from: fromY, to: toY }
+  }
+  return null
 }
 
 export function boxesOverlap(
