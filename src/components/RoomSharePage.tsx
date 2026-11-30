@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
+  Blinds,
   DoorClosed,
   DoorOpen,
   Footprints,
@@ -142,6 +143,7 @@ function ClientRoom({ share }: { share: RoomShare }) {
   const [walk, setWalk] = useState(true)
   const [lampOn, setLampOn] = useState(true)
   const [night, setNight] = useState(false)
+  const [blindsDown, setBlindsDown] = useState(true)
   const [panel, setPanel] = useState<Panel>(null)
   const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [anyOpen, setAnyOpen] = useState(false)
@@ -225,6 +227,14 @@ function ClientRoom({ share }: { share: RoomShare }) {
       </BarButton>
       <BarButton on={!night} label={night ? 'Нощ' : 'Ден'} title="Ден или нощ навън (N)" onClick={() => setNight((on) => !on)}>
         {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+      </BarButton>
+      <BarButton
+        on={blindsDown}
+        label={blindsDown ? 'Щори: долу' : 'Щори: горе'}
+        title="Щорите на всички прозорци. Една по една: кликни прозореца."
+        onClick={() => setBlindsDown((down) => !down)}
+      >
+        <Blinds className="h-4 w-4" />
       </BarButton>
       <BarButton
         on={anyOpen}
@@ -394,7 +404,7 @@ function ClientRoom({ share }: { share: RoomShare }) {
           finishes={finishes}
           bare
           heightClass="h-full"
-          lighting={{ lamp: lampOn, night }}
+          lighting={{ lamp: lampOn, night, blinds: blindsDown }}
           walk={walk}
           onStudio={setStudio}
           sizes={false}

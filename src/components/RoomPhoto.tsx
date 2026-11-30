@@ -26,6 +26,8 @@ import {
   openingTop,
   openingsIn,
   swatchesFor,
+  sashCount,
+  windowFrame,
   alongForFar,
   limitEndLabel,
   limitStartLabel,
@@ -40,7 +42,7 @@ import {
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { generateId } from '@/lib/utils'
 import { DraftNumber } from '@/components/DraftNumber'
-import { RoomSwatchPicker } from '@/components/RoomSwatchPicker'
+import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import { Button } from '@/components/ui/button'
 import type { CabinetInstance } from '@/types'
 
@@ -422,9 +424,10 @@ export function RoomPhoto({
 
   const lampOn = lighting?.lamp ?? true
   const night = lighting?.night ?? false
+  const blindsDown = lighting?.blinds ?? true
   useEffect(() => {
-    studioRef.current?.setLighting({ lamp: lampOn, night })
-  }, [lampOn, night, ready])
+    studioRef.current?.setLighting({ lamp: lampOn, night, blinds: blindsDown })
+  }, [lampOn, night, blindsDown, ready])
 
   useEffect(() => {
     const studio = studioRef.current
@@ -863,14 +866,100 @@ function OpeningBox({
         {opening.kind === 'niche' && field('Дълбочина', opening.depth, (depth) => onPatch({ depth }))}
         {opening.kind === 'bump' && field('Колко излиза', opening.depth, (depth) => onPatch({ depth }))}
       </div>
-      <div className="mt-2">
+      <div className={opening.kind === 'door' ? 'hidden' : 'mt-2'}>
         <RoomSwatchPicker
           label="Цвят"
           small
           value={openingColor(opening)}
+          image={opening.image}
           swatches={swatchesFor(opening.kind)}
-          onPick={(look) => onPatch({ color: look.color })}
+          // A bump can wear a pattern photo; the rest take a colour.
+          allowPhoto={opening.kind === 'bump'}
+          onPick={(look) => onPatch({ color: look.color, image: look.image })}
         />
+        {opening.image && (
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            {field('Шарката през (мм)', opening.imageSize ?? 1000, (imageSize) => onPatch({ imageSize }))}
+          </div>
+        )}
+        {(opening.kind === 'window' || opening.kind === 'door') && (
+          <div className="mt-2">
+            <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'window' ? 'Рамка и перваз' : 'Рамка'}</p>
+            <WindowFramePicker small value={windowFrame(opening)} onPick={(frame) => onPatch({ frame })} />
+            {opening.kind === 'door' && (
+              <>
+                <label className="mt-1.5 flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={opening.terrace === true} onChange={(event) => onPatch({ terrace: event.target.checked })} />
+                  Към тераса: стъклена, в дълбочината на стената
+                </label>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
+                  {(['left', 'right'] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      aria-pressed={(opening.handle ?? 'right') === side}
+                      className={`rounded border px-2 py-0.5 ${
+                        (opening.handle ?? 'right') === side
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ handle: side })}
+                    >
+                      {side === 'left' ? 'отляво' : 'отдясно'}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {opening.kind === 'window' && (
+              <>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Крила:</span>
+                  {([1, 2] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={sashCount(opening) === n}
+                      className={`rounded border px-2 py-0.5 ${
+                        sashCount(opening) === n
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ sashes: n })}
+                    >
+                      {n === 1 ? 'единичен' : 'двоен'}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
+                  {(['left', 'right'] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      aria-pressed={(opening.handle ?? 'right') === side}
+                      className={`rounded border px-2 py-0.5 ${
+                        (opening.handle ?? 'right') === side
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ handle: side })}
+                    >
+                      {side === 'left' ? 'отляво' : 'отдясно'}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {(opening.kind === 'window' || opening.terrace === true) && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={opening.blinds !== false} onChange={(event) => onPatch({ blinds: event.target.checked })} />
+                Щори (кликни го в разходка, за да ги вдигнеш или спуснеш)
+              </label>
+            )}
+          </div>
+        )}
       </div>
       <div className="mt-1 flex">
         <button type="button" className="ml-auto rounded px-2 py-1 text-xs text-[var(--color-destructive)] hover:bg-[var(--color-muted)]" onClick={onRemove}>

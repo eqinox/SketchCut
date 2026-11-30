@@ -37,6 +37,66 @@ export interface RoomOpening {
   depth: number
   /** Face colour. Missing means the usual colour for this kind. */
   color?: string
+  /** A bump: a photo of a pattern (wallpaper, tiles, stone…) laid over it. Small JPEG data URL. */
+  image?: string
+  /** How big one copy of that photo is on the bump, in mm. Missing: 1000. */
+  imageSize?: number
+  /** A window's or door's frame (and a window's sill): 'wenge' (the wood) or a colour. Missing: white. */
+  frame?: string
+  /** A window (or a terrace door) has venetian blinds unless this is false. */
+  blinds?: boolean
+  /** A door out to a terrace or balcony: a tall glazed sash like a window's, set deep in the wall. */
+  terrace?: boolean
+  /** Which side a door's or window's handle is on, seen from inside the room. Missing: right. */
+  handle?: 'left' | 'right'
+  /** A window's sashes: one or two. Missing: two when it is 800 mm or wider. */
+  sashes?: 1 | 2
+}
+
+/** How many sashes a window (or terrace door) has. */
+export function sashCount(opening: { kind: RoomOpeningKind; span: number; sashes?: 1 | 2 }): 1 | 2 {
+  if (opening.sashes === 1 || opening.sashes === 2) return opening.sashes
+  return opening.span >= (opening.kind === 'door' ? 1200 : 800) ? 2 : 1
+}
+
+/**
+ * Seen from inside the room, facing the wall: does `along` grow to the right? (The picture is
+ * drawn mirrored so the plan's right is on the right.)
+ */
+export function alongGrowsRight(wall: RoomWall): boolean {
+  return wall === 'back' || wall === 'left'
+}
+
+/** Built like a window: deep in the wall, framed, glazed, with blinds. */
+export function glazed(opening: { kind: RoomOpeningKind; terrace?: boolean }): boolean {
+  return opening.kind === 'window' || (opening.kind === 'door' && opening.terrace === true)
+}
+
+/** The wood a window frame can be made of, drawn from a photo of the decor. */
+export const WENGE = 'wenge'
+export const WENGE_TEXTURE = '/textures/wenge.png'
+/** Venge's own colour, for the plan and the swatch edge. */
+export const WENGE_COLOR = '#3b2418'
+
+/** Colours a window frame comes in. */
+export const FRAME_SWATCHES = [
+  { name: 'Бяла', color: '#f4f1eb' },
+  { name: 'Венге', color: WENGE },
+  { name: 'Златен дъб', color: '#a8723c' },
+  { name: 'Антрацит', color: '#3f4349' },
+  { name: 'Черна', color: '#1d1d1f' },
+]
+
+export function windowFrame(opening: { frame?: string }): string {
+  const frame = opening.frame?.trim().toLowerCase() ?? ''
+  return frame === WENGE || /^#[0-9a-f]{6}$/.test(frame) ? frame : '#f4f1eb'
+}
+
+/** A picture for a bump must be a small JPEG or PNG data URL. */
+function imageOf(value: unknown): string | undefined {
+  return typeof value === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 400_000
+    ? value
+    : undefined
 }
 
 export interface RoomBox {
@@ -312,13 +372,21 @@ export function clampOpening(room: RoomBox, opening: RoomOpening): RoomOpening {
   const height = Math.max(120, Math.min(opening.kind === 'bump' ? room.height : room.height - 40, Math.round(opening.height)))
   const sill = opening.kind === 'door' ? 0 : Math.max(0, Math.min(room.height - height, Math.round(opening.sill)))
   const along = Math.max(0, Math.min(Math.max(0, length - span), Math.round(opening.along)))
+  // Only a bump carries a pattern photo; empty fields are left out (the database takes no empties).
+  const pattern =
+    opening.kind === 'bump' && opening.image
+      ? { image: opening.image, imageSize: Math.max(50, Math.min(5000, Math.round(opening.imageSize ?? 1000))) }
+      : {}
   const depth =
     opening.kind === 'niche'
       ? Math.max(40, Math.min(800, Math.round(opening.depth || 220)))
       : opening.kind === 'bump'
         ? Math.max(20, Math.min(2000, Math.round(opening.depth || 300)))
         : 0
-  return { ...opening, span, height, sill, along, depth, color: openingColor(opening) }
+  const { image: _image, imageSize: _imageSize, ...rest } = opening
+  void _image
+  void _imageSize
+  return { ...rest, span, height, sill, along, depth, color: openingColor(opening), ...pattern }
 }
 
 function whole(value: unknown, fallback: number): number {
@@ -347,6 +415,16 @@ export function parseOpenings(raw: unknown): RoomOpening[] | undefined {
       height: whole(row.height, kind === 'door' ? 2100 : 800),
       depth: whole(row.depth, kind === 'niche' ? 220 : kind === 'bump' ? 300 : 0),
       ...(color ? { color } : {}),
+      ...((kind === 'window' || kind === 'door') && typeof row.frame === 'string' && (row.frame === WENGE || HEX.test(row.frame))
+        ? { frame: row.frame.toLowerCase() }
+        : {}),
+      ...((kind === 'window' || kind === 'door') && row.blinds === false ? { blinds: false } : {}),
+      ...(kind === 'door' && row.terrace === true ? { terrace: true } : {}),
+      ...((kind === 'door' || kind === 'window') && row.handle === 'left' ? { handle: 'left' as const } : {}),
+      ...((kind === 'door' || kind === 'window') && (row.sashes === 1 || row.sashes === 2) ? { sashes: row.sashes } : {}),
+      ...(kind === 'bump' && imageOf(row.image)
+        ? { image: imageOf(row.image), imageSize: whole(row.imageSize, 1000) }
+        : {}),
     })
   }
   return out

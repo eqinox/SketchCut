@@ -72,11 +72,8 @@ export function useRoomSwatches(): RoomSwatch[] {
   return useSyncExternalStore(subscribe, read, () => [])
 }
 
-/**
- * A photo from the computer or phone, made small (at most 384 px, JPEG) so it fits in the
- * project, with its average colour for the plan and the swatch.
- */
-export async function photoSwatch(file: File): Promise<{ image: string; color: string }> {
+/** A photo drawn on a canvas, at most `max` px across, to pick a colour from it. */
+export async function photoCanvas(file: File, max = 1200): Promise<HTMLCanvasElement> {
   const url = URL.createObjectURL(file)
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -85,28 +82,55 @@ export async function photoSwatch(file: File): Promise<{ image: string; color: s
       el.onerror = () => reject(new Error('Снимката не се отвори.'))
       el.src = url
     })
-    const scale = Math.min(1, 384 / Math.max(img.naturalWidth, img.naturalHeight, 1))
-    const w = Math.max(1, Math.round(img.naturalWidth * scale))
-    const h = Math.max(1, Math.round(img.naturalHeight * scale))
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight, 1))
     const canvas = document.createElement('canvas')
-    canvas.width = w
-    canvas.height = h
-    const ctx = canvas.getContext('2d')
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) throw new Error('Снимката не се отвори.')
-    ctx.drawImage(img, 0, 0, w, h)
-    const image = canvas.toDataURL('image/jpeg', 0.78)
-    const dot = document.createElement('canvas')
-    dot.width = 1
-    dot.height = 1
-    const dctx = dot.getContext('2d')
-    let color = '#cccccc'
-    if (dctx) {
-      dctx.drawImage(canvas, 0, 0, 1, 1)
-      const [r, g, b] = dctx.getImageData(0, 0, 1, 1).data
-      color = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`
-    }
-    return { image, color }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return canvas
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+/**
+ * The colour around a spot of the photo: the average of a small circle, so one odd pixel (dust,
+ * noise) does not decide it. With no spot, the whole photo.
+ */
+export function colorAt(canvas: HTMLCanvasElement, at?: { x: number; y: number }, radius = 6): string {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return '#cccccc'
+  const x0 = at ? Math.max(0, Math.round(at.x - radius)) : 0
+  const y0 = at ? Math.max(0, Math.round(at.y - radius)) : 0
+  const x1 = at ? Math.min(canvas.width, Math.round(at.x + radius + 1)) : canvas.width
+  const y1 = at ? Math.min(canvas.height, Math.round(at.y + radius + 1)) : canvas.height
+  const data = ctx.getImageData(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)).data
+  let r = 0
+  let g = 0
+  let b = 0
+  let n = 0
+  const w = Math.max(1, x1 - x0)
+  for (let i = 0; i < data.length; i += 4) {
+    const px = (i / 4) % w
+    const py = Math.floor(i / 4 / w)
+    if (at && Math.hypot(x0 + px - at.x, y0 + py - at.y) > radius) continue
+    r += data[i]!
+    g += data[i + 1]!
+    b += data[i + 2]!
+    n++
+  }
+  if (n === 0) return '#cccccc'
+  return `#${[r, g, b].map((v) => Math.round(v / n).toString(16).padStart(2, '0')).join('')}`
+}
+
+/** The photo made small (at most 384 px, JPEG) to lay over a wall, the floor or the ceiling. */
+export function canvasTexture(canvas: HTMLCanvasElement): string {
+  const scale = Math.min(1, 384 / Math.max(canvas.width, canvas.height, 1))
+  const small = document.createElement('canvas')
+  small.width = Math.max(1, Math.round(canvas.width * scale))
+  small.height = Math.max(1, Math.round(canvas.height * scale))
+  small.getContext('2d')?.drawImage(canvas, 0, 0, small.width, small.height)
+  return small.toDataURL('image/jpeg', 0.78)
 }

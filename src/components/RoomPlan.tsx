@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { Blinds, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { Button } from '@/components/ui/button'
 import { ProjectColors } from '@/components/ProjectColors'
@@ -12,10 +12,14 @@ import { groupOuterSize, groupSolidBlocks } from '@/lib/cabinets/compose'
 import { CABINET_TYPES, getCabinetType } from '@/lib/cabinets'
 import {
   DEFAULT_CEILING,
+  LAMINATE_OAK,
   ROOM_WALL_MM,
+  SKIRTING_OAK,
+  skirtingOf,
   boxesOverlap,
   chainStations,
   bumpsAt,
+  pieceLimits,
   clampPiece,
   pullToWallsAndBumps,
   defaultLift,
@@ -27,7 +31,7 @@ import { formatMm, generateId } from '@/lib/utils'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { RoomPhoto } from '@/components/RoomPhoto'
 import { RoomLink } from '@/components/RoomLink'
-import { RoomSwatchPicker } from '@/components/RoomSwatchPicker'
+import { DecorPicker, RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import type { OwnerPricing } from '@/lib/room-share'
 import {
   OPENING_NAME,
@@ -39,6 +43,10 @@ import {
   openingColor,
   openingsIn,
   wallLimits,
+  WENGE_COLOR,
+  WENGE_TEXTURE,
+  sashCount,
+  windowFrame,
   limitStartLabel,
   limitEndLabel,
   type RoomOpening,
@@ -48,11 +56,20 @@ import {
 import type { CabinetInstance } from '@/types'
 
 const FLOORS = [
+  { name: 'Ламинат (от снимката: сив дъб)', color: '#8a7764', image: LAMINATE_OAK },
   { name: 'Дъб', color: '#c4a574' },
   { name: 'Бук', color: '#e6c39a' },
   { name: 'Сив', color: '#b9b3a8' },
   { name: 'Бял', color: '#f5f5f4' },
 ]
+/** The skirting board: white, the oak from the room's photo, venge, or a colour. */
+const SKIRTINGS = [
+  { name: 'Бял', value: '#f7f4ef', color: '#f7f4ef' },
+  { name: 'Дъб (от снимката)', value: 'oak', color: '#b58d5c', image: SKIRTING_OAK },
+  { name: 'Венге', value: 'wenge', color: WENGE_COLOR, image: WENGE_TEXTURE },
+  { name: 'Сив', value: '#9a958d', color: '#9a958d' },
+  { name: 'Черен', value: '#262626', color: '#262626' },
+] as const
 const CEILINGS = [
   { name: 'Бяло', color: '#f6f4f0' },
   { name: 'Чисто бяло', color: '#ffffff' },
@@ -294,6 +311,8 @@ export function RoomPlanView({
   // The 3D room's light: the ceiling lamp and day or night outside the window.
   const [lampOn, setLampOn] = useState(true)
   const [night, setNight] = useState(false)
+  // The windows' venetian blinds: down (as in the photo of the room) or pulled up.
+  const [blindsDown, setBlindsDown] = useState(true)
   // «Разходка»: walk round the 3D room as in a game (W A S D and the mouse, a thumb stick on a phone).
   const [walk, setWalk] = useState(false)
   const walkRef = useRef(walk)
@@ -431,7 +450,10 @@ export function RoomPlanView({
     const cabinet = byId.get(next.cabinetId)
     const outer = cabinet ? groupOuterSize(cabinet, cabinets) : null
     if (!cabinet || !outer) return
-    const seated = clampPiece(room, next, { w: outer.w, d: outer.d, h: outer.h + outer.feet }, groupSolidBlocks(cabinet, cabinets) ?? undefined)
+    const seated = clampPiece(room, next, { w: outer.w, d: outer.d, h: outer.h + outer.feet }, groupSolidBlocks(cabinet, cabinets) ?? undefined, {
+      x: current.piece.x,
+      y: current.piece.y,
+    })
     const box = pieceSpan(seated.turn, outer.w, outer.d)
     const wantedOut =
       next.x < -1 ||
@@ -800,7 +822,10 @@ export function RoomPlanView({
       }
       // Close to a bump's face, the cabinet is pulled onto it, as onto a wall. The walls and niches
       // are left to the usual fit, so a cabinet can still go into a niche.
-      const { x, y } = pullToWallsAndBumps(roomRef.current, loose, { w: current.w, d: current.d }, current.piece.lift, current.h, 80, false)
+      const { x, y } = pullToWallsAndBumps(roomRef.current, loose, { w: current.w, d: current.d }, current.piece.lift, current.h, 80, false, {
+        x: current.piece.x,
+        y: current.piece.y,
+      })
       patchRef.current(held.id, { x, y })
     }
     const up = (ev: globalThis.PointerEvent) => {
@@ -879,6 +904,17 @@ export function RoomPlanView({
         allowPhoto
         onChange={(wallColor, wallImage) => onChange(withImage({ ...room, wallColor }, 'wallImage', wallImage))}
       />
+      <div>
+        <Label>Перваз (на пода)</Label>
+        <div className="mt-1">
+          <DecorPicker
+            label="Перваз"
+            value={skirtingOf(room.skirting)}
+            options={SKIRTINGS}
+            onPick={(skirting) => onChange({ ...room, skirting })}
+          />
+        </div>
+      </div>
       <ColorField
         label="Таван"
         value={room.ceilingColor ?? DEFAULT_CEILING}
@@ -1047,7 +1083,7 @@ export function RoomPlanView({
       }}
       onMovePiece={studio ? (id, x, y) => patchPiece(id, { x, y }) : undefined}
       moveOn={moveOn}
-      lighting={{ lamp: lampOn, night }}
+      lighting={{ lamp: lampOn, night, blinds: blindsDown }}
       walk={studio && walk ? 'free' : false}
       openingTool={studio ? pen : undefined}
       selectedOpeningId={studio ? selectedOpening : undefined}
@@ -1232,6 +1268,16 @@ export function RoomPlanView({
       >
         {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
         {night ? 'Нощ' : 'Ден'}
+      </button>
+      <button
+        type="button"
+        aria-pressed={blindsDown}
+        className="flex items-center gap-1 border-l border-[var(--color-border)] px-2.5 py-1.5 text-sm hover:bg-[var(--color-muted)]"
+        title="Щорите на всички прозорци: спуснати или вдигнати"
+        onClick={() => setBlindsDown((down) => !down)}
+      >
+        <Blinds className="h-4 w-4" />
+        {blindsDown ? 'Щори: долу' : 'Щори: горе'}
       </button>
     </div>
   )
@@ -1975,6 +2021,13 @@ function PieceEditor({
   }
   const toBump = bumpGap != null && bumpGap < wallGap
   const backGap = Math.round(toBump && bumpGap != null ? bumpGap : wallGap)
+  const lim = pieceLimits(room, { x, y }, { w: row.w, d: row.d }, lift, row.h)
+  const gapField = (label: string, value: number, commit: (n: number) => void) => (
+    <div className="w-28">
+      <Label>{label}</Label>
+      <DraftNumber className="mt-1" inputMode="numeric" value={Math.round(value)} onCommit={commit} />
+    </div>
+  )
   const field = (label: string, value: number, key: 'x' | 'y' | 'lift') => (
     <div className="w-28">
       <Label>{label}</Label>
@@ -2006,17 +2059,12 @@ function PieceEditor({
           </Button>
         )}
       </div>
-      {field('От лявата стена', row.piece.x, 'x')}
-      <div className="w-28">
-        <Label>От дясната стена</Label>
-        <DraftNumber
-          className="mt-1"
-          inputMode="numeric"
-          value={roomWidth - row.piece.x - row.w}
-          onCommit={(n) => onPatch({ x: roomWidth - row.w - n })}
-        />
-      </div>
-      {field('От предната стена', row.piece.y, 'y')}
+      {/* Each side from the wall, or from a bump that stands between (a bump is wall too). Type 18
+          for a gap the drawers need to open beside it. */}
+      {gapField(lim.leftBump ? 'От издатината вляво' : 'От лявата стена', x - lim.left, (n) => onPatch({ x: lim.left + n }))}
+      {gapField(lim.rightBump ? 'От издатината вдясно' : 'От дясната стена', lim.right - x - row.w, (n) => onPatch({ x: lim.right - row.w - n }))}
+      {gapField(lim.frontBump ? 'От издатината отпред' : 'От предната стена', y - lim.front, (n) => onPatch({ y: lim.front + n }))}
+      {gapField(lim.backBump ? 'От издатината отзад' : 'От задната стена', lim.back - y - row.d, (n) => onPatch({ y: lim.back - row.d - n }))}
       {field('От пода', row.piece.lift, 'lift')}
       <div className="w-full">
         <div className="flex flex-wrap items-center gap-2">
@@ -2144,9 +2192,79 @@ function OpeningEditor({
       <ColorField
         label="Цвят"
         value={openingColor(opening)}
+        image={opening.image}
         swatches={swatchesFor(opening.kind)}
-        onChange={(color) => onPatch({ color })}
+        allowPhoto={opening.kind === 'bump'}
+        onChange={(color, image) => onPatch({ color, image })}
       />
+      {(opening.kind === 'window' || opening.kind === 'door') && (
+        <div>
+          <Label>{opening.kind === 'window' ? 'Рамка и перваз' : 'Рамка'}</Label>
+          <div className="mt-1">
+            <WindowFramePicker value={windowFrame(opening)} onPick={(frame) => onPatch({ frame })} />
+          </div>
+          {opening.kind === 'door' && (
+            <>
+              <label className="mt-2 flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={opening.terrace === true} onChange={(event) => onPatch({ terrace: event.target.checked })} />
+                Към тераса (стъклена)
+              </label>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Дръжка:</span>
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    type="button"
+                    size="sm"
+                    variant={(opening.handle ?? 'right') === side ? 'default' : 'outline'}
+                    onClick={() => onPatch({ handle: side })}
+                  >
+                    {side === 'left' ? 'отляво' : 'отдясно'}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+          {opening.kind === 'window' && (
+            <>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Крила:</span>
+                {([1, 2] as const).map((n) => (
+                  <Button key={n} type="button" size="sm" variant={sashCount(opening) === n ? 'default' : 'outline'} onClick={() => onPatch({ sashes: n })}>
+                    {n === 1 ? 'единичен' : 'двоен'}
+                  </Button>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Дръжка:</span>
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    type="button"
+                    size="sm"
+                    variant={(opening.handle ?? 'right') === side ? 'default' : 'outline'}
+                    onClick={() => onPatch({ handle: side })}
+                  >
+                    {side === 'left' ? 'отляво' : 'отдясно'}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+          {(opening.kind === 'window' || opening.terrace === true) && (
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={opening.blinds !== false} onChange={(event) => onPatch({ blinds: event.target.checked })} />
+              Щори
+            </label>
+          )}
+        </div>
+      )}
+      {opening.image && (
+        <div className="w-28">
+          <Label>Шарката през (мм)</Label>
+          <DraftNumber className="mt-1" inputMode="numeric" value={opening.imageSize ?? 1000} onCommit={(n) => onPatch({ imageSize: n })} />
+        </div>
+      )}
       {!isFixture(opening.kind) && field('Широчина', opening.span, 'span')}
       {!isFixture(opening.kind) && field('Височина', opening.height, 'height')}
       {opening.kind !== 'door' && field('От пода', opening.sill, 'sill')}

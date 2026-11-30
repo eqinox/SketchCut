@@ -30,6 +30,8 @@ export interface RoomPlan {
   wallImage?: string
   floorImage?: string
   ceilingImage?: string
+  /** The skirting board along the floor: 'oak' (the photo decor), 'wenge' or a colour. Missing: white. */
+  skirting?: string
   pieces: RoomPiece[]
   /**
    * Windows, doors and niches. Missing means the original left-wall window.
@@ -49,11 +51,21 @@ export const DEFAULT_ROOM: RoomPlan = {
 
 export const DEFAULT_CEILING = '#f6f4f0'
 
-/** A room picture must be a small JPEG or PNG data URL. */
+/** Ready decors that come with the program (the laminate from the user's floor photo). */
+export const LAMINATE_OAK = '/textures/laminate-oak.jpg'
+export const SKIRTING_OAK = '/textures/oak-skirting.jpg'
+
+/** A room picture must be a small JPEG or PNG data URL, or one of the ready decors. */
 export function roomImageOf(value: unknown): string | undefined {
-  return typeof value === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 400_000
-    ? value
-    : undefined
+  if (typeof value !== 'string') return undefined
+  if (/^\/textures\/[a-z0-9-]+\.(jpg|png)$/.test(value)) return value
+  return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 400_000 ? value : undefined
+}
+
+/** The skirting board's look: 'oak', 'wenge' or a colour; white when missing. */
+export function skirtingOf(value: unknown): string {
+  if (value === 'oak' || value === 'wenge') return value
+  return typeof value === 'string' && HEX.test(value) ? value.toLowerCase() : '#f7f4ef'
 }
 
 /** Drawn wall thickness on the plan. The typed size stays the clear opening. */
@@ -105,6 +117,9 @@ export function parseRoomPlan(raw: unknown): RoomPlan {
     ...(roomImageOf(rec.wallImage) ? { wallImage: roomImageOf(rec.wallImage) } : {}),
     ...(roomImageOf(rec.floorImage) ? { floorImage: roomImageOf(rec.floorImage) } : {}),
     ...(roomImageOf(rec.ceilingImage) ? { ceilingImage: roomImageOf(rec.ceilingImage) } : {}),
+    ...(rec.skirting === 'oak' || rec.skirting === 'wenge' || (typeof rec.skirting === 'string' && HEX.test(rec.skirting))
+      ? { skirting: skirtingOf(rec.skirting) }
+      : {}),
     pieces,
     ...(openings !== undefined ? { openings } : {}),
   }
@@ -305,6 +320,8 @@ export function clampPiece(
   piece: RoomPiece,
   size: { w: number; d: number; h: number },
   blocks?: NicheBlock[],
+  /** Where the cabinet stood before this move: out of a bump it goes back toward there, as off a wall. */
+  from?: { x: number; y: number },
 ): RoomPiece {
   const box = pieceSpan(piece.turn, size.w, size.d)
   const lift = Math.max(0, Math.min(room.height - size.h, Math.round(piece.lift)))
@@ -316,7 +333,7 @@ export function clampPiece(
     y: Math.max(0, Math.min(Math.max(0, room.depth - box.d), Math.round(y))),
   })
   // A bump is part of the wall: a cabinet that would stand in it is pushed out to its face.
-  const spot = pushOutOfBumps(room, inRoom(piece.x, piece.y), box, bumpsAt(room, lift, size.h))
+  const spot = pushOutOfBumps(room, inRoom(piece.x, piece.y), box, bumpsAt(room, lift, size.h), from)
   return { ...piece, ...inRoom(spot.x, spot.y), lift }
 }
 
@@ -325,13 +342,22 @@ export function bumpsAt(room: RoomBox, lift: number, h: number): BumpBox[] {
   return bumpBoxes(room, openingsIn(room)).filter((b) => b.z0 < lift + h - 1 && b.z1 > lift + 1)
 }
 
-/** Moves a cabinet out of any bump it stands in, the shortest way that keeps it in the room. */
+/**
+ * Moves a cabinet out of any bump it stands in, keeping it in the room. With `from` (where it
+ * was before the move) it goes back toward there, so a cabinet slid along a wall stops at the
+ * bump's face as at a wall, instead of jumping out in front of it. Without, the shortest way.
+ */
 export function pushOutOfBumps(
   room: Pick<RoomBox, 'width' | 'depth'>,
   start: { x: number; y: number },
   box: { w: number; d: number },
   bumps: BumpBox[],
+  from?: { x: number; y: number },
 ): { x: number; y: number } {
+  // A start that is itself inside a bump is no guide.
+  const inside = (p: { x: number; y: number }) =>
+    bumps.some((b) => p.x < b.x1 - 1 && p.x + box.w > b.x0 + 1 && p.y < b.y1 - 1 && p.y + box.d > b.y0 + 1)
+  const toward = from && !inside(from) ? from : null
   let spot = { ...start }
   for (let round = 0; round < 4 && bumps.length > 0; round++) {
     const hit = bumps.find((b) => spot.x < b.x1 - 1 && spot.x + box.w > b.x0 + 1 && spot.y < b.y1 - 1 && spot.y + box.d > b.y0 + 1)
@@ -343,7 +369,8 @@ export function pushOutOfBumps(
       { x: spot.x, y: hit.y1 },
     ].filter((t) => t.x >= -1 && t.y >= -1 && t.x + box.w <= room.width + 1 && t.y + box.d <= room.depth + 1)
     if (tries.length === 0) break
-    spot = tries.reduce((a, b) => (Math.hypot(a.x - spot.x, a.y - spot.y) <= Math.hypot(b.x - spot.x, b.y - spot.y) ? a : b))
+    const goal = toward ?? spot
+    spot = tries.reduce((a, b) => (Math.hypot(a.x - goal.x, a.y - goal.y) <= Math.hypot(b.x - goal.x, b.y - goal.y) ? a : b))
   }
   return { x: Math.round(spot.x), y: Math.round(spot.y) }
 }
@@ -361,9 +388,11 @@ export function pullToWallsAndBumps(
   pull = 80,
   /** Also pull onto the room's own walls and keep it inside. Off when the caller does the walls. */
   walls = true,
+  /** Where the cabinet was a moment ago in the drag: out of a bump it goes back that way. */
+  from?: { x: number; y: number },
 ): { x: number; y: number } {
   const bumps = bumpsAt(room, lift, h)
-  let { x, y } = pushOutOfBumps(room, spot, box, bumps)
+  let { x, y } = pushOutOfBumps(room, spot, box, bumps, from)
   // Faces the cabinet's sides could meet: the walls, and each bump's faces it lines up with.
   const xs: number[] = walls ? [0, room.width - box.w] : []
   const ys: number[] = walls ? [0, room.depth - box.d] : []
@@ -387,12 +416,47 @@ export function pullToWallsAndBumps(
   }
   x = nearest(x, xs)
   y = nearest(y, ys)
-  const out = pushOutOfBumps(room, { x, y }, box, bumps)
+  const out = pushOutOfBumps(room, { x, y }, box, bumps, from)
   if (!walls) return out
   return {
     x: Math.max(0, Math.min(Math.max(0, room.width - box.w), out.x)),
     y: Math.max(0, Math.min(Math.max(0, room.depth - box.d), out.y)),
   }
+}
+
+/**
+ * The faces a cabinet is measured from on each side: the walls, or a bump that stands between
+ * the cabinet and the wall (at its height, and level with it). The flags say a bump gives it.
+ */
+export function pieceLimits(
+  room: RoomBox,
+  spot: { x: number; y: number },
+  box: { w: number; d: number },
+  lift: number,
+  h: number,
+): { left: number; right: number; front: number; back: number; leftBump: boolean; rightBump: boolean; frontBump: boolean; backBump: boolean } {
+  const out = { left: 0, right: room.width, front: 0, back: room.depth, leftBump: false, rightBump: false, frontBump: false, backBump: false }
+  for (const b of bumpsAt(room, lift, h)) {
+    const besideY = spot.y < b.y1 - 1 && spot.y + box.d > b.y0 + 1
+    const besideX = spot.x < b.x1 - 1 && spot.x + box.w > b.x0 + 1
+    if (besideY && b.x1 <= spot.x + 1 && b.x1 > out.left) {
+      out.left = b.x1
+      out.leftBump = true
+    }
+    if (besideY && b.x0 >= spot.x + box.w - 1 && b.x0 < out.right) {
+      out.right = b.x0
+      out.rightBump = true
+    }
+    if (besideX && b.y1 <= spot.y + 1 && b.y1 > out.front) {
+      out.front = b.y1
+      out.frontBump = true
+    }
+    if (besideX && b.y0 >= spot.y + box.d - 1 && b.y0 < out.back) {
+      out.back = b.y0
+      out.backBump = true
+    }
+  }
+  return out
 }
 
 /**

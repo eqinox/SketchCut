@@ -36,8 +36,9 @@ import {
   SRGBColorSpace,
   Scene,
   CanvasTexture,
+  DoubleSide,
   TextureLoader,
-  type Texture,
+  Texture,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -51,10 +52,16 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
-import { bumpBehind, bumpsAt, pullToWallsAndBumps, type RoomPlan } from '@/lib/room'
+import { SKIRTING_OAK, bumpBehind, bumpsAt, pieceLimits, pullToWallsAndBumps, skirtingOf, type RoomPlan } from '@/lib/room'
 import {
+  WENGE,
+  WENGE_TEXTURE,
+  alongGrowsRight,
+  glazed,
+  sashCount,
   isFixture,
   onWallFace,
+  windowFrame,
   openingColor,
   openingTop,
   openingsIn,
@@ -99,7 +106,8 @@ export type RoomHit =
 /** A rectangle on the floor, in room mm: x from the left wall, y from the front wall. */
 export type FloorRect = { x: number; y: number; w: number; d: number }
 
-export type RoomLighting = { lamp: boolean; night: boolean }
+/** Lamp on or off, day or night, and the windows' blinds down (true) or up. */
+export type RoomLighting = { lamp: boolean; night: boolean; blinds?: boolean }
 
 export type RoomStudio = {
   setRoom(
@@ -219,18 +227,138 @@ function floorTexture(color: string): CanvasTexture {
   return tex
 }
 
-/** A photo laid over a wall, the floor or the ceiling: one copy per metre. Loaded once per picture. */
+/**
+ * A photo made into a seamless tile, in two passes. First left to right: the photo shifted by
+ * half its width (whose left and right edges meet exactly when repeated) shows at the sides, the
+ * photo itself in the middle, with a soft blend between. Then the same top to bottom on that.
+ * Repeated copies then flow into one another with no hard cut line.
+ */
+function seamlessTile(img: HTMLImageElement, canvas: HTMLCanvasElement) {
+  const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight, 1))
+  const w = Math.max(2, Math.round(img.naturalWidth * scale))
+  const h = Math.max(2, Math.round(img.naturalHeight * scale))
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return
+  ctx.drawImage(img, 0, 0, w, h)
+  // The blend runs over a third of the way in from each edge, eased so no step shows.
+  const ease = (t: number) => {
+    const c = Math.max(0, Math.min(1, t))
+    return c * c * (3 - 2 * c)
+  }
+  const pass = (src: Uint8ClampedArray, alongX: boolean): Uint8ClampedArray => {
+    const dst = new Uint8ClampedArray(src.length)
+    const hx = alongX ? Math.floor(w / 2) : 0
+    const hy = alongX ? 0 : Math.floor(h / 2)
+    for (let y = 0; y < h; y++) {
+      const sy = (y + hy) % h
+      for (let x = 0; x < w; x++) {
+        const m = alongX ? ease(Math.min(x, w - 1 - x) / (w / 3)) : ease(Math.min(y, h - 1 - y) / (h / 3))
+        const sx = (x + hx) % w
+        const a = (y * w + x) * 4
+        const b = (sy * w + sx) * 4
+        dst[a] = src[a]! * m + src[b]! * (1 - m)
+        dst[a + 1] = src[a + 1]! * m + src[b + 1]! * (1 - m)
+        dst[a + 2] = src[a + 2]! * m + src[b + 2]! * (1 - m)
+        dst[a + 3] = 255
+      }
+    }
+    return dst
+  }
+  const first = pass(ctx.getImageData(0, 0, w, h).data, true)
+  const out = ctx.createImageData(w, h)
+  out.data.set(pass(first, false))
+  ctx.putImageData(out, 0, 0)
+}
+
+/** A photo laid over a wall, the floor, the ceiling or a bump, as a seamless tile. Made once per picture. */
 const photoTextures = new Map<string, Texture>()
 function photoTexture(url: string, onLoad: () => void): Texture {
   const cached = photoTextures.get(url)
   if (cached) return cached
-  const tex = new TextureLoader().load(url, onLoad)
+  // The ready decors (the laminate) are tiles already, laid out board by board: used as they are.
+  if (url.startsWith('/textures/')) {
+    const ready = new TextureLoader().load(url, onLoad)
+    ready.colorSpace = SRGBColorSpace
+    ready.wrapS = RepeatWrapping
+    ready.wrapT = RepeatWrapping
+    ready.anisotropy = 8
+    photoTextures.set(url, ready)
+    return ready
+  }
+  // No picture until the tile is made: a size given once cannot change on the graphics card.
+  const tex = new Texture()
   tex.colorSpace = SRGBColorSpace
   tex.wrapS = RepeatWrapping
   tex.wrapT = RepeatWrapping
   tex.anisotropy = 8
+  const img = new Image()
+  img.onload = () => {
+    const canvas = document.createElement('canvas')
+    seamlessTile(img, canvas)
+    // Copies made before the photo came (one per wall or bump) share this picture and update too.
+    tex.image = canvas
+    tex.needsUpdate = true
+    onLoad()
+  }
+  img.src = url
   photoTextures.set(url, tex)
   return tex
+}
+
+/** Texture coordinates in millimetres on every face of a box, so a pattern keeps its size on all sides. */
+function millimetreUV(mesh: Mesh) {
+  const pos = mesh.geometry.getAttribute('position')
+  const normal = mesh.geometry.getAttribute('normal')
+  const uv = mesh.geometry.getAttribute('uv')
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(normal.getX(i))
+    const ny = Math.abs(normal.getY(i))
+    const [u, v] = nx > 0.5 ? [pos.getZ(i), pos.getY(i)] : ny > 0.5 ? [pos.getX(i), pos.getZ(i)] : [pos.getX(i), pos.getY(i)]
+    uv.setXY(i, u, v)
+  }
+  uv.needsUpdate = true
+}
+
+/** The venge wood photo, loaded once. Its grain runs up and down. */
+let wengeTexture: Texture | null = null
+function wenge(onLoad: () => void): Texture {
+  if (wengeTexture) return wengeTexture
+  const tex = new TextureLoader().load(WENGE_TEXTURE, onLoad)
+  tex.colorSpace = SRGBColorSpace
+  tex.wrapS = RepeatWrapping
+  tex.wrapT = RepeatWrapping
+  tex.anisotropy = 8
+  // Texture coordinates are millimetres: one copy of the photo per 600 mm.
+  tex.repeat.set(1 / 600, 1 / 600)
+  wengeTexture = tex
+  return tex
+}
+
+/** Venetian blind slats: one light slat with its shadow line, repeated every 25 mm. */
+let slatTexture: CanvasTexture | null = null
+function slats(): CanvasTexture {
+  if (slatTexture) return slatTexture
+  const canvas = document.createElement('canvas')
+  canvas.width = 8
+  canvas.height = 32
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const g = ctx.createLinearGradient(0, 0, 0, 32)
+    g.addColorStop(0, '#fbf8f1')
+    g.addColorStop(0.7, '#e9e2d3')
+    g.addColorStop(0.82, '#cfc6b4')
+    g.addColorStop(0.9, '#8f877a')
+    g.addColorStop(1, '#efe9dc')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, 8, 32)
+  }
+  slatTexture = new CanvasTexture(canvas)
+  slatTexture.colorSpace = SRGBColorSpace
+  slatTexture.wrapS = RepeatWrapping
+  slatTexture.wrapT = RepeatWrapping
+  return slatTexture
 }
 
 function wallMaterial(color: string) {
@@ -317,7 +445,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   // Light comes from the ceiling lamp and, through a window, from outside. Only a faint even
   // glow stays besides, so a dark room is still readable.
   RectAreaLightUniformsLib.init()
-  let lighting: RoomLighting = { lamp: true, night: false }
+  let lighting: RoomLighting = { lamp: true, night: false, blinds: true }
+  // Blinds a click turned the other way from the room-wide setting, by window id.
+  const blindsFlipped = new Set<string>()
+  const blindsDown = (opening: { id: string }) => (lighting.blinds !== false) !== blindsFlipped.has(opening.id)
+  // The window the daylight comes through has its blinds down: less light gets in.
+  let mainWindowShaded = false
   let hasWindow = false
   const ambient = new HemisphereLight(0xfff4e4, 0xb7ab9a, 0.1)
   scene.add(ambient)
@@ -676,6 +809,30 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     return null
   }
+  /** The window under the pointer (or the middle of the picture), when nothing stands in front of it. */
+  const windowAt = (event: { clientX: number; clientY: number } | null): string | null => {
+    if (event) {
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (rect.width < 1 || rect.height < 1) return null
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    } else {
+      pointer.set(0, 0)
+    }
+    raycaster.setFromCamera(pointer, camera)
+    const hits = raycaster.intersectObjects([features, furniture, ...Object.values(wallOf)], true)
+    const first = hits.find((hit) => !(hit.object instanceof Box3Helper) && hit.object.visible)
+    const id = first?.object.userData.openingId
+    if (typeof id !== 'string') return null
+    return paintedList.some((opening) => opening.id === id && glazed(opening) && opening.blinds !== false) ? id : null
+  }
+  const flipBlinds = (id: string) => {
+    if (blindsFlipped.has(id)) blindsFlipped.delete(id)
+    else blindsFlipped.add(id)
+    if (paintedRoom) paintOpenings(paintedRoom, paintedList)
+    shadowUntil = performance.now() + 600
+    invalidate(800)
+  }
   const toggle = (id: string) => {
     const mover = movers.find((item) => item.id === id)
     const angle = angles.get(id)
@@ -812,7 +969,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
    * of a niche it may go on into it; on drop the plan decides how far the cabinet really fits
    * (only the parts low enough for the niche go in, as with a combined cabinet).
    */
-  const pullToWalls = (spot: { x: number; y: number }, foot: Foot, lift: number) => {
+  const pullToWalls = (spot: { x: number; y: number }, foot: Foot, lift: number, from?: { x: number; y: number }) => {
     const maxX = Math.max(0, roomSize.width - foot.w)
     const maxY = Math.max(0, roomSize.depth - foot.d)
     const intoLeft = nicheRoom('left', spot.y, spot.y + foot.d)
@@ -831,7 +988,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     else if (intoFront && near(y, -intoFront)) y = -intoFront
     else if (intoBack && near(y, maxY + intoBack)) y = maxY + intoBack
     // A bump is wall too: the cabinet is pulled onto its faces and never stands inside it.
-    if (paintedRoom) return pullToWallsAndBumps(paintedRoom, { x, y }, foot, lift, foot.h, WALL_PULL_MM, false)
+    if (paintedRoom) return pullToWallsAndBumps(paintedRoom, { x, y }, foot, lift, foot.h, WALL_PULL_MM, false, from)
     return { x: Math.round(x), y: Math.round(y) }
   }
   /** Which wall the back of the cabinet is against, if any. Turn 0 has its back to the back wall. */
@@ -849,7 +1006,54 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   wallMark.renderOrder = 6
   view.add(wallMark)
   /** Shows (or hides) the green strip behind a cabinet whose back touches a wall. */
+  // ── How far the picked cabinet is from the walls and bumps beside it ────────
+  // Orange lines with the millimetres, like the ones for windows: left, right and behind (and in
+  // front when a bump is there). Drawn over everything, so they show through the cabinet.
+  const gapGroup = new Group()
+  view.add(gapGroup)
+  let gapBin: Disposable[] = []
+  const gapMat = new LineBasicMaterial({ color: '#c2410c', depthTest: false })
+  const clearGaps = () => {
+    for (const item of gapBin) item.dispose()
+    gapBin = []
+    gapGroup.clear()
+  }
+  const showPieceGaps = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
+    clearGaps()
+    const foot = stand ? footOf(stand) : null
+    if (!stand || !foot || !spot || !paintedRoom || walkOn) return
+    const lift = Number(stand.userData.roomLift ?? 0)
+    const lim = pieceLimits(paintedRoom, spot, foot, lift, foot.h)
+    const y = lift + Math.min(foot.h, 1600) / 2
+    const line = (a: Vector3, b: Vector3, mm: number) => {
+      if (mm < 0.5 || mm > 3000) return
+      const geo = new BufferGeometry().setFromPoints([a, b])
+      const mesh = new Line(geo, gapMat)
+      mesh.renderOrder = 20
+      mesh.raycast = () => {}
+      gapGroup.add(mesh)
+      gapBin.push(geo)
+      const el = document.createElement('div')
+      el.textContent = String(Math.round(mm))
+      el.style.cssText =
+        'color:#fff;background:#c2410c;font:700 12px/1.2 system-ui,sans-serif;padding:1px 6px;border-radius:4px;white-space:nowrap;pointer-events:none'
+      const tag = new CSS2DObject(el)
+      tag.position.copy(a).add(b).multiplyScalar(0.5)
+      gapGroup.add(tag)
+      gapBin.push({ dispose: () => el.remove() })
+    }
+    const midZ = spot.y + foot.d / 2
+    const midX = spot.x + foot.w / 2
+    line(new Vector3(lim.left, y, midZ), new Vector3(spot.x, y, midZ), spot.x - lim.left)
+    line(new Vector3(spot.x + foot.w, y, midZ), new Vector3(lim.right, y, midZ), lim.right - spot.x - foot.w)
+    line(new Vector3(midX, y, spot.y + foot.d), new Vector3(midX, y, lim.back), lim.back - spot.y - foot.d)
+    if (lim.frontBump) line(new Vector3(midX, y, lim.front), new Vector3(midX, y, spot.y), spot.y - lim.front)
+  }
   const markWall = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
+    markWallStrip(stand, spot)
+    showPieceGaps(stand, spot)
+  }
+  const markWallStrip = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
     const foot = stand ? footOf(stand) : null
     const turn = Number(stand?.userData.roomTurn ?? 0)
     const wall = foot && spot ? wallBehind(spot, foot, turn) : null
@@ -957,7 +1161,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     const foot = footOf(held.stand)
     const loose = { x: snap10(at.x - held.grab.x), y: snap10(at.y - held.grab.y) }
-    const { x, y } = foot ? pullToWalls(loose, foot, Number(held.stand.userData.roomLift ?? 0)) : loose
+    // Out of a bump the cabinet goes back the way it came, so it stops at the bump's face.
+    const { x, y } = foot ? pullToWalls(loose, foot, Number(held.stand.userData.roomLift ?? 0), held.at) : loose
     markWall(held.stand, { x, y })
     held.moved = Math.max(held.moved, Math.abs(x - held.from.x), Math.abs(y - held.from.y))
     held.at = { x, y }
@@ -1015,6 +1220,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       toggle(moving)
       return
     }
+    // On the shared link (nobody picks things) a click on a window puts its blinds up or down.
+    if (!moving && pickListeners.size === 0) {
+      const win = windowAt(event)
+      if (win) {
+        flipBlinds(win)
+        return
+      }
+    }
     for (const listener of pickListeners) listener(pieceId)
   }
   const onMove = (event: PointerEvent) => {
@@ -1042,8 +1255,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     camera,
     // A click or tap while walking opens or shuts the door, drawer or bed frame it lands on.
     onTap: (clientX, clientY) => {
-      const moving = hitMoving(clientX == null || clientY == null ? null : { clientX, clientY })
+      const at = clientX == null || clientY == null ? null : { clientX, clientY }
+      const moving = hitMoving(at)
       if (moving) toggle(moving)
+      else {
+        // A click on a window puts its blinds up or down.
+        const win = windowAt(at)
+        if (win) flipBlinds(win)
+      }
       invalidate()
     },
     onChange: () => invalidate(),
@@ -1087,10 +1306,28 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         : { w: piece.size.w, d: piece.size.d }
       : { w: bounds.max.x - bounds.min.x, d: bounds.max.z - bounds.min.z }
     stand.userData.roomFoot = { w: span.w, d: span.d, h: bounds.max.y - bounds.min.y }
-    let px = piece.x - bounds.min.x
-    let pz = piece.y - bounds.min.z
-    if (piece.size && turn === 0) pz = piece.y + span.d - bounds.max.z
-    if (piece.size && turn === 1) px = piece.x + span.w - bounds.max.x
+    // Line up by the cabinet's own boards, not by what sits above it or pokes out of it: a
+    // vanity's mirror can be wider than the vanity, and small fittings (hinges, shelf pins) stick
+    // out a few mm. Only boards (at least 100 mm in two directions) no higher than the cabinet count.
+    const body = new Box3()
+    if (piece.size) {
+      const top = bounds.min.y + piece.size.h + 30
+      const part = new Box3()
+      const extent = new Vector3()
+      stand.traverse((child) => {
+        if (!(child as Mesh).isMesh) return
+        part.setFromObject(child)
+        if (part.isEmpty() || part.max.y > top) return
+        part.getSize(extent)
+        const big = [extent.x, extent.y, extent.z].filter((v) => v >= 100).length
+        if (big >= 2) body.union(part)
+      })
+    }
+    const line = body.isEmpty() ? bounds : body
+    let px = piece.x - line.min.x
+    let pz = piece.y - line.min.z
+    if (piece.size && turn === 0) pz = piece.y + span.d - line.max.z
+    if (piece.size && turn === 1) px = piece.x + span.w - line.max.x
     stand.position.set(px, piece.lift + 1 - bounds.min.y, pz)
     const dims = piece.dims ?? 'outer'
     if (dims === 'detail') {
@@ -1150,6 +1387,11 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       skyGlow.color.set(0xdfeaf7)
       skyGlow.intensity = 1.1
       renderer.setClearColor(0xc5d4e0)
+    }
+    // Blinds down on the window the daylight comes through: the slats let only some of it in.
+    if (mainWindowShaded) {
+      sun.intensity *= 0.35
+      skyGlow.intensity *= 0.5
     }
     // The faint even glow: a little more by day through a window, a little with the lamp on.
     const glow = 0.04 + (hasWindow && !night ? 0.08 : 0) + (lampOn ? 0.1 : 0)
@@ -1238,11 +1480,41 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
     const skirt = 78
     const skirtT = 16
+    // The skirting board: white, a colour, venge, or the oak from the photo of the room.
+    const skirtLook = skirtingOf(room.skirting)
+    let skirtMat = trimMat
+    if (skirtLook === 'oak' || skirtLook === WENGE) {
+      const tex = (
+        skirtLook === 'oak'
+          ? photoTexture(SKIRTING_OAK, () => invalidate(800))
+          : wenge(() => invalidate(800))
+      ).clone()
+      // Texture coordinates are millimetres: the oak photo is 78 mm high (the board) and about
+      // 300 mm long; venge one copy per 600 mm.
+      if (skirtLook === 'oak') {
+        tex.repeat.set(1 / 296, 1 / skirt)
+        tex.offset.set(0, 0.5)
+      } else tex.repeat.set(1 / 600, 1 / 600)
+      tex.needsUpdate = true
+      skirtMat = new MeshStandardMaterial({ color: '#ffffff', map: tex, roughness: 0.6, metalness: 0 })
+      featureBin.push(tex, skirtMat)
+    } else if (skirtLook !== '#f7f4ef') {
+      skirtMat = new MeshStandardMaterial({ color: skirtLook, roughness: 0.6, metalness: 0 })
+      featureBin.push(skirtMat)
+    }
+    const skirtBox = (size: [number, number, number], at: [number, number, number]) => {
+      addSolid(size, at, skirtMat)
+      if (skirtMat !== trimMat) millimetreUV(features.children[features.children.length - 1] as Mesh)
+    }
     for (const name of Object.keys(laid) as RoomWall[]) {
       const length = wallLength(room, name)
       const cuts = openings
         .filter((opening) => opening.wall === name && opening.sill < skirt && !onWallFace(opening.kind))
-        .map((opening) => [opening.along, opening.along + opening.span] as [number, number])
+        // An inside door's casing is wider than the opening: the skirting stops at the casing.
+        .map((opening) => {
+          const casing = opening.kind === 'door' && !opening.terrace ? 67 : 0
+          return [opening.along - casing, opening.along + opening.span + casing] as [number, number]
+        })
         .sort((a, b) => a[0] - b[0])
       let cursor = 0
       const spans: [number, number][] = []
@@ -1256,10 +1528,10 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       for (const [a, b] of spans) {
         const mid = (a + b) / 2
         const len = b - a
-        if (name === 'front') addSolid([len, skirt, skirtT], [mid, skirt / 2, skirtT / 2], trimMat)
-        else if (name === 'back') addSolid([len, skirt, skirtT], [mid, skirt / 2, depth - skirtT / 2], trimMat)
-        else if (name === 'left') addSolid([skirtT, skirt, len], [skirtT / 2, skirt / 2, mid], trimMat)
-        else addSolid([skirtT, skirt, len], [width - skirtT / 2, skirt / 2, mid], trimMat)
+        if (name === 'front') skirtBox([len, skirt, skirtT], [mid, skirt / 2, skirtT / 2])
+        else if (name === 'back') skirtBox([len, skirt, skirtT], [mid, skirt / 2, depth - skirtT / 2])
+        else if (name === 'left') skirtBox([skirtT, skirt, len], [skirtT / 2, skirt / 2, mid])
+        else skirtBox([skirtT, skirt, len], [width - skirtT / 2, skirt / 2, mid])
       }
     }
 
@@ -1283,15 +1555,214 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       addSolid(size, [onWall.x, onWall.y, onWall.z], material, opening.id)
     }
 
+    /**
+     * A window as it is in a real wall: the opening goes through a 250 mm wall with white plaster
+     * reveals, the frame sits deep in it toward the outside, two sashes (one when narrow) with a
+     * post between, a handle, venetian blinds on the sashes, and a sill board under it into the room.
+     * Frame and sill are white, a colour, or venge wood.
+     */
+    const plaster = new MeshStandardMaterial({ color: '#f3f1ec', roughness: 0.95, metalness: 0 })
+    const steel = new MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.3, metalness: 0.65 })
+    featureBin.push(plaster, steel)
+    const frameOf = (opening: RoomOpening) => {
+      const look = windowFrame(opening)
+      const mat =
+        look === WENGE
+          ? new MeshStandardMaterial({ color: '#ffffff', map: wenge(() => invalidate(800)), roughness: 0.55, metalness: 0 })
+          : new MeshStandardMaterial({ color: look, roughness: 0.45, metalness: 0 })
+      featureBin.push(mat)
+      return { mat: tone(mat, opening.id), wood: look === WENGE }
+    }
+    // A flat face (glass, blinds) toward the room, `outDist` mm out from the wall's inner face.
+    const facePlane = (opening: RoomOpening, along: number, y: number, w: number, h: number, outDist: number, material: MeshStandardMaterial) => {
+      const mesh = new Mesh(new PlaneGeometry(Math.max(10, w), Math.max(10, h)), material)
+      const at = side(opening.wall)
+        ? new Vector3(opening.wall === 'left' ? 0 : width, y, along)
+        : new Vector3(along, y, opening.wall === 'front' ? 0 : depth)
+      at.addScaledVector(laid[opening.wall].out, outDist)
+      mesh.position.copy(at)
+      mesh.rotation.y = opening.wall === 'left' ? Math.PI / 2 : opening.wall === 'right' ? -Math.PI / 2 : opening.wall === 'back' ? Math.PI : 0
+      mesh.userData.openingId = opening.id
+      features.add(mesh)
+      featureBin.push(mesh.geometry)
+      return mesh
+    }
+    /**
+     * An inside door as it is fitted: a lining (каса) through the wall, a casing strip (обшивка)
+     * round the opening on the room side, a flat leaf in the same finish, a lever handle on a rose
+     * with a key escutcheon under it on the side asked for, and three brass hinges on the other.
+     */
+    const brass = new MeshStandardMaterial({ color: '#c8a24a', roughness: 0.35, metalness: 0.7 })
+    const keyhole = new MeshStandardMaterial({ color: '#1f1f1f', roughness: 0.6 })
+    featureBin.push(brass, keyhole)
+    function buildDoor(o: RoomOpening) {
+      const T = 120 // an inside wall
+      const J = 30 // the lining's thickness
+      const C = 75 // the casing's width
+      const { mat: wood, wood: grain } = frameOf(o)
+      const box = (along: number, y: number, a: number, u: number, out: number, dist: number, mat = wood) => {
+        place(o, along, y, a, u, out, dist, mat)
+        if (grain && mat === wood) millimetreUV(features.children[features.children.length - 1] as Mesh)
+      }
+      const top = o.height
+      const midA = o.along + o.span / 2
+      // The lining: sides and head inside the opening, through the wall.
+      box(o.along + J / 2, top / 2, J, top, T, T / 2)
+      box(o.along + o.span - J / 2, top / 2, J, top, T, T / 2)
+      box(midA, top - J / 2, o.span - 2 * J, J, T, T / 2)
+      // A low threshold through the wall, so the gap under the leaf shows floor, not the outside.
+      box(midA, 3, o.span, 6, T, T / 2)
+      // The casing round the opening, on the room side of the wall, down to the floor.
+      box(o.along - C / 2 + 8, (top + C - 8) / 2, C, top + C - 8, 14, -7)
+      box(o.along + o.span + C / 2 - 8, (top + C - 8) / 2, C, top + C - 8, 14, -7)
+      box(midA, top + C / 2 - 8, o.span + 2 * C - 16, C, 14, -7)
+      // The leaf: flat, in the same finish, a hair inside the lining, clear of the floor.
+      const leafW = o.span - 2 * J - 4
+      const leafH = top - J - 10
+      const leafOut = 22 // its middle, a little into the wall from the room face
+      box(midA, 6 + leafH / 2, leafW, leafH, 40, leafOut)
+      // Which edge the handle is on, seen from the room; the hinges go on the other.
+      const handleRight = (o.handle ?? 'right') === 'right'
+      const lockAtEnd = alongGrowsRight(o.wall) === handleRight
+      const leafStart = midA - leafW / 2
+      const leafEnd = midA + leafW / 2
+      const lockA = lockAtEnd ? leafEnd - 65 : leafStart + 65
+      const hingeA = lockAtEnd ? leafStart - 2 : leafEnd + 2
+      const face = leafOut - 20 // the leaf's room face
+      const toward = lockAtEnd ? -1 : 1 // the lever points back toward the hinges
+      const handleY = Math.min(1050, leafH - 200)
+      // The rose and the lever.
+      place(o, lockA, handleY, 52, 52, 10, face - 5, steel)
+      place(o, lockA + (toward * 120) / 2, handleY, 120, 18, 18, face - 40, steel)
+      place(o, lockA, handleY, 16, 16, 34, face - 22, steel)
+      // The key escutcheon and its hole.
+      place(o, lockA, handleY - 150, 40, 40, 8, face - 4, steel)
+      place(o, lockA, handleY - 152, 8, 16, 4, face - 9, keyhole)
+      // Three brass hinges on the hinge edge.
+      for (const y of [260, Math.round(leafH / 2) + 6, leafH - 230]) {
+        place(o, hingeA, y, 12, 100, 16, face + 4, brass)
+      }
+    }
+
+    function buildWindow(o: RoomOpening) {
+      // A terrace door is built the same way: no sill board, a low threshold, a handle at hand height.
+      const isDoor = o.kind === 'door'
+      const T = 250 // the wall's thickness
+      const FW = Math.min(60, o.span / 6, o.height / 6) // the fixed frame's face
+      const FD = 70 // its depth
+      const fz = T - 90 + FD / 2 // its middle, out from the wall's inner face
+      const SW = Math.min(55, o.span / 8) // a sash bar
+      const { mat: frame, wood } = frameOf(o)
+      const woodBox = (along: number, y: number, a: number, u: number, out: number, dist: number) => {
+        place(o, along, y, a, u, out, dist, frame)
+        if (wood) millimetreUV(features.children[features.children.length - 1] as Mesh)
+      }
+      const top = o.sill + o.height
+      const midA = o.along + o.span / 2
+      const midY = o.sill + o.height / 2
+      // Plaster reveals round the opening, through the wall.
+      place(o, o.along + 5, midY, 10, o.height, T, T / 2, plaster)
+      place(o, o.along + o.span - 5, midY, 10, o.height, T, T / 2, plaster)
+      place(o, midA, top - 5, o.span, 10, T, T / 2, plaster)
+      // The fixed frame, inside the opening.
+      woodBox(o.along + FW / 2, midY, FW, o.height, FD, fz)
+      woodBox(o.along + o.span - FW / 2, midY, FW, o.height, FD, fz)
+      woodBox(midA, top - FW / 2, o.span - 2 * FW, FW, FD, fz)
+      const bottom = isDoor ? 30 : FW
+      woodBox(midA, o.sill + bottom / 2, o.span - 2 * FW, bottom, FD, fz)
+      // Two sashes with a post between, or one on a narrow window (or door).
+      const two = sashCount(o) === 2
+      const post = 70
+      const leaves: [number, number][] = two
+        ? [
+            [o.along + FW, midA - post / 2],
+            [midA + post / 2, o.along + o.span - FW],
+          ]
+        : [[o.along + FW, o.along + o.span - FW]]
+      if (two) woodBox(midA, midY, post, o.height - 2 * FW, FD, fz)
+      const y0 = o.sill + bottom
+      const y1 = top - FW
+      // A door's own colour is its leaf; its glass is glass.
+      const glass = tone(faceMaterial(isDoor ? { ...o, kind: 'window', color: '#bae6fd' } : o), o.id)
+      const down = o.blinds !== false && blindsDown(o)
+      leaves.forEach(([a0, a1], index) => {
+        const w = a1 - a0
+        const h = y1 - y0
+        const cx = (a0 + a1) / 2
+        const cy = (y0 + y1) / 2
+        const sz = fz - 20 // sashes stand a little into the room from the frame
+        woodBox(a0 + SW / 2, cy, SW, h, 60, sz)
+        woodBox(a1 - SW / 2, cy, SW, h, 60, sz)
+        woodBox(cx, y1 - SW / 2, w - 2 * SW, SW, 60, sz)
+        woodBox(cx, y0 + SW / 2, w - 2 * SW, SW, 60, sz)
+        facePlane(o, cx, cy, w - 2 * SW + 10, h - 2 * SW + 10, sz + 10, glass)
+        // Blinds on the sash, between the glass and the room: down over the glass, or pulled up
+        // into a short stack under the head rail.
+        if (o.blinds !== false) {
+          const bw = w - 2 * SW + 6
+          const full = h - 2 * SW
+          const bh = down ? full : Math.min(full, 90)
+          const tex = slats().clone()
+          tex.repeat.set(1, bh / 25)
+          tex.needsUpdate = true
+          const blindMat = new MeshStandardMaterial({ color: '#ffffff', map: tex, roughness: 0.6, metalness: 0, side: DoubleSide })
+          featureBin.push(tex, blindMat)
+          facePlane(o, cx, y1 - SW - bh / 2, bw, bh, sz - 6, blindMat)
+          place(o, cx, y1 - SW - 12, bw, 24, 30, sz - 12, plaster)
+        }
+        // The handle on the side asked for, seen from the room: with two sashes on that sash, by the
+        // post; with one, on that edge of it.
+        const handleRight = (o.handle ?? 'right') === 'right'
+        const lockAtEnd = alongGrowsRight(o.wall) === handleRight
+        const handleLeaf = two ? (lockAtEnd ? leaves.length - 1 : 0) : 0
+        if (index === handleLeaf) {
+          const ha = two ? (handleLeaf === 0 ? a1 - SW / 2 : a0 + SW / 2) : lockAtEnd ? a1 - SW / 2 : a0 + SW / 2
+          // A door's handle is at hand height, a window's half way up.
+          const hy = isDoor ? Math.min(o.sill + 1050, y1 - 150) : cy
+          place(o, ha, hy, 24, 34, 28, sz - 30 - 14, steel)
+          place(o, ha, hy - 45, 20, 110, 18, sz - 30 - 34, steel)
+        }
+      })
+      if (isDoor) {
+        // The threshold: a board on the floor from the room's side of the wall to the frame, so the
+        // floor goes on under the door instead of showing the sky.
+        const back = fz - FD / 2
+        woodBox(midA, 10, o.span, 20, back, back / 2)
+        return
+      }
+      // The sill board: from the frame out into the room, a little wider than the opening.
+      const sillOut = 50
+      const back = fz - FD / 2
+      woodBox(midA, o.sill - 12, o.span + 60, 24, back + sillOut, (back - sillOut) / 2)
+    }
+
     for (const opening of openings) {
       const frame = tone(frameMat, opening.id)
       const midA = opening.along + opening.span / 2
       const midY = opening.sill + opening.height / 2
       if (opening.kind === 'bump') {
-        // Part of the wall standing out into the room, in its own colour.
-        const bumpMat = tone(new MeshStandardMaterial({ color: openingColor(opening), roughness: 0.9, metalness: 0, envMapIntensity: 0.22 }), opening.id)
-        featureBin.push(bumpMat)
+        // Part of the wall standing out into the room, in its own colour or with a pattern photo.
+        const base = new MeshStandardMaterial({ color: openingColor(opening), roughness: 0.9, metalness: 0, envMapIntensity: 0.22 })
+        if (opening.image) {
+          const tex = photoTexture(opening.image, () => {
+            invalidate(800)
+            shadowUntil = performance.now() + 400
+          }).clone()
+          const size = opening.imageSize ?? 1000
+          tex.repeat.set(1 / size, 1 / size)
+          tex.needsUpdate = true
+          base.map = tex
+          base.color.set('#ffffff')
+          featureBin.push(tex)
+        }
+        const bumpMat = tone(base, opening.id)
+        featureBin.push(base, bumpMat)
         place(opening, midA, midY, opening.span, opening.height, opening.depth, -opening.depth / 2, bumpMat)
+        if (opening.image) {
+          // Texture coordinates in millimetres on every face, so the pattern keeps its size on the
+          // front and on the sides alike (a box's own coordinates stretch it to each face).
+          millimetreUV(features.children[features.children.length - 1] as Mesh)
+        }
         continue
       }
       if (isFixture(opening.kind)) {
@@ -1324,14 +1795,33 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         place(opening, midA, opening.sill, opening.span, 18, depthOut, depthOut / 2 + 2, face)
         continue
       }
-      const bar = 55
-      const deep = 70
-      place(opening, opening.along, midY, bar, opening.height + bar, deep, 0, frame)
-      place(opening, opening.along + opening.span, midY, bar, opening.height + bar, deep, 0, frame)
-      place(opening, midA, opening.sill, opening.span, bar, deep, 0, frame)
-      place(opening, midA, opening.sill + opening.height, opening.span, bar, deep, 0, frame)
+      // The frame sits inside the opening, as a real one does: the opening's size is its outside,
+      // so a cabinet 20 mm from the opening is 20 mm from the frame too.
+      if (glazed(opening)) {
+        buildWindow(opening)
+        continue
+      }
       if (opening.kind === 'door') {
-        place(opening, midA, opening.height / 2, opening.span - 36, opening.height - 24, 40, 0, tone(faceMaterial(opening), opening.id))
+        buildDoor(opening)
+        continue
+      }
+      const bar = Math.min(55, opening.span / 4, opening.height / 4)
+      const deep = 70
+      const door = false
+      // A door's frame takes its own colour or venge; the leaf keeps the door's colour.
+      const doorFrame = door ? frameOf(opening) : { mat: frame, wood: false }
+      const frameBox = (along: number, y: number, a: number, u: number) => {
+        place(opening, along, y, a, u, deep, 0, doorFrame.mat)
+        if (doorFrame.wood) millimetreUV(features.children[features.children.length - 1] as Mesh)
+      }
+      frameBox(opening.along + bar / 2, midY, bar, opening.height)
+      frameBox(opening.along + opening.span - bar / 2, midY, bar, opening.height)
+      if (!door) frameBox(midA, opening.sill + bar / 2, opening.span - 2 * bar, bar)
+      frameBox(midA, opening.sill + opening.height - bar / 2, opening.span - 2 * bar, bar)
+      if (door) {
+        // The leaf fills the frame, from the floor up to the top bar.
+        const leafH = opening.height - bar - 2
+        place(opening, midA, leafH / 2, opening.span - 2 * bar - 4, leafH, 40, 0, tone(faceMaterial(opening), opening.id))
         continue
       }
       const pane = new Mesh(new PlaneGeometry(Math.max(20, opening.span - 20), Math.max(20, opening.height - 20)), tone(faceMaterial(opening), opening.id))
@@ -1389,6 +1879,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
     const win = openings.find((opening) => opening.kind === 'window')
     hasWindow = !!win
+    mainWindowShaded = !!win && win.blinds !== false && blindsDown(win)
     if (win) {
       const out = laid[win.wall].out
       const at = side(win.wall)
@@ -1701,11 +2192,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       ;(controls.mouseButtons as { LEFT: number }).LEFT = on ? MOUSE.ROTATE : -1
     },
     setLighting(next) {
-      if (next.lamp === lighting.lamp && next.night === lighting.night) return
-      const nightChanged = next.night !== lighting.night
-      lighting = { ...next }
-      // The window pane changes colour between day and night.
-      if (nightChanged && paintedRoom) paintOpenings(paintedRoom, paintedList)
+      const blinds = next.blinds !== false
+      if (next.lamp === lighting.lamp && next.night === lighting.night && blinds === (lighting.blinds !== false)) return
+      const repaint = next.night !== lighting.night || blinds !== (lighting.blinds !== false)
+      // The room-wide blinds button puts every window's blinds the same way again.
+      if (blinds !== (lighting.blinds !== false)) blindsFlipped.clear()
+      lighting = { ...next, blinds }
+      // The window pane changes colour between day and night; the blinds go up or down.
+      if (repaint && paintedRoom) paintOpenings(paintedRoom, paintedList)
       else applyLighting()
     },
     setKeyFly(on) {
@@ -1822,6 +2316,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       sketchMesh.geometry.dispose()
       sketchMat.dispose()
       wallMark.geometry.dispose()
+      clearGaps()
+      gapMat.dispose()
       wallMat.dispose()
       pickedId = null
       outlinePicked()
