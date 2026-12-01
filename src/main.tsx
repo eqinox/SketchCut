@@ -4,6 +4,9 @@ import './index.css'
 import App from './App.tsx'
 import { RoomSharePage } from '@/components/RoomSharePage'
 import { shareIdFromLocation } from '@/lib/room-share'
+import { watchForUpdates } from '@/lib/app-update'
+
+watchForUpdates()
 
 function Root() {
   const [shareId, setShareId] = useState(shareIdFromLocation)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import { Sparkles, Layers, Settings, Trash2, BookOpen } from 'lucide-react'
+import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw } from 'lucide-react'
+import { buildLabel, reloadNewestVersion, takeUpdateResult } from '@/lib/app-update'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { SheetsPanel } from '@/components/SheetsPanel'
@@ -83,6 +84,17 @@ function App() {
     setNotice({ text, ok, id })
     window.setTimeout(() => setNotice((now) => (now?.id === id ? null : now)), ok ? 2500 : 6000)
   }, [])
+  // After „Обнови“: say whether a newer version came, and which one is running now.
+  const [updating, setUpdating] = useState(false)
+  useEffect(() => {
+    const result = takeUpdateResult()
+    if (!result) return
+    const timer = window.setTimeout(
+      () => say(result.updated ? `Обновено · версия ${result.label}` : `Това е най-новата версия · ${result.label}`),
+      300,
+    )
+    return () => window.clearTimeout(timer)
+  }, [say])
   const projectBaseline = useRef<string | null>(null)
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([])
   const [dbError, setDbError] = useState<DbErrorDetails | null>(null)
@@ -679,6 +691,21 @@ function App() {
               </p>
             )}
           </div>
+          <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)] disabled:opacity-60"
+            title={`Зареди най-новата версия · сега е ${buildLabel()}`}
+            aria-label="Обнови приложението"
+            disabled={updating}
+            onClick={() => {
+              setUpdating(true)
+              void reloadNewestVersion()
+            }}
+          >
+            <RefreshCw className={`h-4 w-4 ${updating ? 'animate-spin' : ''}`} />
+            <span>Обнови</span>
+          </button>
           <HeaderActions
             user={user}
             openProjectName={openProject?.name ?? null}
@@ -696,6 +723,7 @@ function App() {
               setProjectOpen(true)
             }}
           />
+          </div>
         </div>
       </header>
 
