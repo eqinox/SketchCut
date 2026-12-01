@@ -20,6 +20,7 @@ import {
   MeshPhysicalMaterial,
   Plane,
   MeshStandardMaterial,
+  Matrix4,
   Object3D,
   Path,
   PointLight,
@@ -56,7 +57,11 @@ import { SKIRTING_OAK, bumpBehind, bumpsAt, pieceLimits, pullToWallsAndBumps, sk
 import {
   WENGE,
   WENGE_TEXTURE,
+  RADIATOR_DEPTH,
+  RADIATOR_GAP,
+  RADIATOR_SECTION,
   alongGrowsRight,
+  fixtureInsert,
   glazed,
   sashCount,
   isFixture,
@@ -64,6 +69,7 @@ import {
   windowFrame,
   openingColor,
   openingTop,
+  obstacleBoxes,
   openingsIn,
   wallLimits,
   wallLength,
@@ -71,6 +77,8 @@ import {
   type RoomWall,
 } from '@/lib/room-openings'
 import { buildCabinet, refreshMirrors } from '@/lib/view3d/assemble'
+import { meshObb, obbsHit, squareObb } from '@/lib/view3d/collide'
+import type { OBB } from 'three/addons/math/OBB.js'
 import type { Disposable } from '@/lib/view3d/materials'
 
 export type RoomPlacement = {
@@ -120,7 +128,7 @@ export type RoomStudio = {
   toggle(id: string): void
   fronts(): RoomFront[]
   /** What the cursor is on: an opening, a clear wall, or a cabinet in front of the wall. */
-  hit(clientX: number, clientY: number): RoomHit | null
+  hit(clientX: number, clientY: number, ignoreId?: string): RoomHit | null
   /** The wall the cursor points at, including through a window hole. */
   aimWall(clientX: number, clientY: number): { wall: RoomWall; along: number; up: number } | null
   /** Where the cursor falls on one wall, so a new opening can be drawn from here to there. */
@@ -233,8 +241,8 @@ function floorTexture(color: string): CanvasTexture {
  * photo itself in the middle, with a soft blend between. Then the same top to bottom on that.
  * Repeated copies then flow into one another with no hard cut line.
  */
-function seamlessTile(img: HTMLImageElement, canvas: HTMLCanvasElement) {
-  const scale = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight, 1))
+function seamlessTile(img: HTMLImageElement, canvas: HTMLCanvasElement, onlyAlong = false) {
+  const scale = Math.min(1, (onlyAlong ? 1024 : 512) / Math.max(img.naturalWidth, img.naturalHeight, 1))
   const w = Math.max(2, Math.round(img.naturalWidth * scale))
   const h = Math.max(2, Math.round(img.naturalHeight * scale))
   canvas.width = w
@@ -268,17 +276,19 @@ function seamlessTile(img: HTMLImageElement, canvas: HTMLCanvasElement) {
   }
   const first = pass(ctx.getImageData(0, 0, w, h).data, true)
   const out = ctx.createImageData(w, h)
-  out.data.set(pass(first, false))
+  // A board (the skirting) is blended only along its length: its top and bottom edges stay as they are.
+  out.data.set(onlyAlong ? first : pass(first, false))
   ctx.putImageData(out, 0, 0)
 }
 
 /** A photo laid over a wall, the floor, the ceiling or a bump, as a seamless tile. Made once per picture. */
 const photoTextures = new Map<string, Texture>()
-function photoTexture(url: string, onLoad: () => void): Texture {
-  const cached = photoTextures.get(url)
+function photoTexture(url: string, onLoad: () => void, onlyAlong = false): Texture {
+  const key = onlyAlong ? `${url}#along` : url
+  const cached = photoTextures.get(key)
   if (cached) return cached
   // The ready decors (the laminate) are tiles already, laid out board by board: used as they are.
-  if (url.startsWith('/textures/')) {
+  if (url.startsWith('/textures/') && !onlyAlong) {
     const ready = new TextureLoader().load(url, onLoad)
     ready.colorSpace = SRGBColorSpace
     ready.wrapS = RepeatWrapping
@@ -296,14 +306,14 @@ function photoTexture(url: string, onLoad: () => void): Texture {
   const img = new Image()
   img.onload = () => {
     const canvas = document.createElement('canvas')
-    seamlessTile(img, canvas)
+    seamlessTile(img, canvas, onlyAlong)
     // Copies made before the photo came (one per wall or bump) share this picture and update too.
     tex.image = canvas
     tex.needsUpdate = true
     onLoad()
   }
   img.src = url
-  photoTextures.set(url, tex)
+  photoTextures.set(key, tex)
   return tex
 }
 
@@ -588,20 +598,113 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     kind: 'door' | 'drawer'
     from: number
     glide: number
+    /** Where it was last sent: open or shut. A front stopped by something on the way keeps this. */
+    goal: boolean
   }
   const DRAWER_GLIDE_S = 0.7
+  let allFrontsTicket = 0
   const angles = new Map<string, Angle>()
   type Mover = {
     id: string
     kind: 'door' | 'drawer'
     openDeg: number
     apply: (value: number) => void
+    /** The cabinet it belongs to. */
+    pieceId: string
+    /** Its parts, to tell when it runs into something. Empty: it never stops (a lamp, a bed lift). */
+    meshes: Mesh[]
+    /** Parts inside the cabinet (a hinge's arm): they only meet the cabinet's own fronts. */
+    inside?: Set<Mesh>
+    /** What has to be brought up to date after `apply` before its parts are measured. */
+    refresh: () => void
   }
   let movers: Mover[] = []
+  // What moving fronts can run into, besides each other: the hinge plates inside each cabinet,
+  // each cabinet's own body (for the cabinet next to it), the walls, bumps and radiators.
+  /** `own`: a part of the same cabinet (a front, a hinge plate), which inside parts can meet. */
+  type Solid = { key: string; obb: OBB; own?: boolean }
+  let hingePlates = new Map<string, Mesh[]>()
+  let pieceBodies: { pieceId: string; obb: OBB }[] = []
+  let roomSolids: Solid[] = []
+  /** Doors in the room swing as far as real 110° hinges let them, unless something is in the way. */
+  const ROOM_DOOR_OPEN_DEG = 110
+  /** Parts that only touch (flush with a wall, side by side) are not a collision. */
+  const TOUCH_MM = 1.5
+  const frameInverse = new Matrix4()
+  const partsOf = (mover: Mover): OBB[] => partsWithPlace(mover).map((part) => part.obb)
+  const partsWithPlace = (mover: Mover): { obb: OBB; inside: boolean }[] => {
+    const out: { obb: OBB; inside: boolean }[] = []
+    for (const mesh of mover.meshes) {
+      const obb = meshObb(mesh, frameInverse, TOUCH_MM)
+      if (obb) out.push({ obb, inside: mover.inside?.has(mesh) ?? false })
+    }
+    return out
+  }
+  /** Everything a mover can run into, where it is now. */
+  const solidsFor = (mover: Mover): Solid[] => {
+    const out: Solid[] = [...roomSolids]
+    for (const body of pieceBodies) if (body.pieceId !== mover.pieceId) out.push({ key: `piece:${body.pieceId}`, obb: body.obb })
+    for (const other of movers) {
+      if (other === mover || other.pieceId !== mover.pieceId || other.meshes.length === 0) continue
+      // Drawers slide side by side and doors swing side by side: only a door and a drawer meet.
+      if (other.kind === mover.kind) continue
+      partsOf(other).forEach((obb, index) => out.push({ key: `${other.id}#${index}`, obb, own: true }))
+    }
+    if (mover.kind === 'drawer') {
+      ;(hingePlates.get(mover.pieceId) ?? []).forEach((mesh, index) => {
+        const obb = meshObb(mesh, frameInverse, 0)
+        if (obb) out.push({ key: `plate#${index}`, obb, own: true })
+      })
+    }
+    return out
+  }
+  /** Which of its parts touch which solid at this value. */
+  const contactsAt = (mover: Mover, value: number, solids: Solid[]): Set<string> => {
+    mover.apply(value)
+    mover.refresh()
+    const found = new Set<string>()
+    partsWithPlace(mover).forEach((part, index) => {
+      for (const solid of solids) {
+        if (part.inside && !solid.own) continue
+        if (obbsHit(part.obb, solid.obb)) found.add(`${index}|${solid.key}`)
+      }
+    })
+    return found
+  }
+  /**
+   * How far a front can go from `from` toward `to` before it runs into something it was not
+   * already touching. What it touches where it is now, or when it is shut (a drawer drawn into a
+   * hinge, or right up to the back by the wall), never holds it.
+   */
+  const reachable = (mover: Mover, from: number, to: number): number => {
+    if (mover.meshes.length === 0 || from === to) return to
+    frameInverse.copy(furniture.matrixWorld).invert()
+    const solids = solidsFor(mover)
+    const start = contactsAt(mover, from, solids)
+    if (from !== 0) for (const key of contactsAt(mover, 0, solids)) start.add(key)
+    const blocked = (value: number) => {
+      for (const key of contactsAt(mover, value, solids)) if (!start.has(key)) return true
+      return false
+    }
+    let result = to
+    if (blocked(to)) {
+      let lo = from
+      let hi = to
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2
+        if (blocked(mid)) hi = mid
+        else lo = mid
+      }
+      result = lo
+    }
+    mover.apply(result)
+    mover.refresh()
+    return result
+  }
   const raycaster = new Raycaster()
   const pointer = new Vector2()
 
-  const freshAngle = (kind: 'door' | 'drawer'): Angle => ({ now: 0, target: 0, kind, from: 0, glide: 1 })
+  const freshAngle = (kind: 'door' | 'drawer'): Angle => ({ now: 0, target: 0, kind, from: 0, glide: 1, goal: false })
   const keepAngle = (id: string, kind: 'door' | 'drawer') => {
     const existing = angles.get(id)
     if (!existing || existing.kind !== kind) angles.set(id, freshAngle(kind))
@@ -621,7 +724,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   const isOpen = (id: string) => {
     const angle = angles.get(id)
     if (!angle) return false
-    return angle.kind === 'drawer' ? angle.target > 0.5 : angle.target > 1
+    return angle.goal
   }
 
   // Keep drawing for a short while after anything happens (a click, a drag, new content).
@@ -736,28 +839,40 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const delta = Math.min(0.05, (now - last) / 1000)
     last = now
     let moving = false
-    for (const angle of angles.values()) {
+    for (const [id, angle] of angles) {
+      // A front stops where it runs into something; it stays there until it is clicked again.
+      const step = (next: number): number => {
+        const mover = movers.find((item) => item.id === id)
+        if (!mover) return next
+        const reached = reachable(mover, angle.now, next)
+        if (reached !== next) {
+          angle.target = reached
+          angle.glide = 1
+        }
+        return reached
+      }
       if (angle.kind === 'drawer') {
         if (angle.glide >= 1 && angle.now === angle.target) continue
         angle.glide = Math.min(1, angle.glide + delta / DRAWER_GLIDE_S)
-        if (angle.glide >= 1) angle.now = angle.target
-        else {
+        let next = angle.target
+        if (angle.glide < 1) {
           const eased = 1 - (1 - angle.glide) ** 3
-          angle.now = angle.from + (angle.target - angle.from) * eased
+          next = angle.from + (angle.target - angle.from) * eased
         }
+        angle.now = step(next)
         moving = true
         continue
       }
       const gap = angle.target - angle.now
       if (Math.abs(gap) < 0.05) {
         if (angle.now !== angle.target) {
-          angle.now = angle.target
+          angle.now = step(angle.target)
           moving = true
         }
         continue
       }
       moving = true
-      angle.now += gap * (1 - Math.exp(-delta * 7))
+      angle.now = step(angle.now + gap * (1 - Math.exp(-delta * 7)))
     }
     if (moving) applyMotion()
     // Draw only when something changed: the camera turned, a door is moving, or the picture was
@@ -840,11 +955,13 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (angle.kind === 'drawer') {
       angle.from = angle.now
       angle.glide = 0
-      angle.target = angle.target > 0.5 ? 0 : 1
+      angle.goal = !angle.goal
+      angle.target = angle.goal ? 1 : 0
       notify()
       return
     }
-    angle.target = angle.target > 1 ? 0 : mover.openDeg
+    angle.goal = !angle.goal
+    angle.target = angle.goal ? mover.openDeg : 0
     notify()
   }
   const hitPiece = (event: PointerEvent) => {
@@ -1337,18 +1454,53 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       const span = outer.getSize(new Vector3())
       addOverallDimensions(stand, outer, piece.size ?? { w: span.x, h: span.y, d: span.z }, bin)
     }
+    const meshesIn = (object: Object3D) => {
+      const out: Mesh[] = []
+      object.traverse((child) => {
+        if ((child as Mesh).isMesh) out.push(child as Mesh)
+      })
+      return out
+    }
+    const plates: Mesh[] = []
     for (const door of built.doors) {
       const id = `${piece.id}:${door.key}`
       keepAngle(id, 'door')
       tagAnim(door.group, id)
-      movers.push({ id, kind: 'door', openDeg: door.solid.openDeg, apply: (value) => door.apply(value) })
+      // A real door (not a bed's lift or a lamp) swings as far as its hinges go and stops at what is in the way.
+      const real = door.solid.width > 0 && door.solid.height > 0
+      const arms = door.hinges.flatMap((hinge) => hinge.arms)
+      plates.push(...door.hinges.flatMap((hinge) => hinge.plates))
+      movers.push({
+        id,
+        kind: 'door',
+        openDeg: real ? Math.max(door.solid.openDeg, ROOM_DOOR_OPEN_DEG) : door.solid.openDeg,
+        apply: (value) => door.apply(value),
+        pieceId: piece.id,
+        meshes: real ? [...meshesIn(door.group), ...arms] : [],
+        inside: new Set(arms),
+        refresh: () => {
+          for (const arm of arms) arm.updateMatrixWorld()
+        },
+      })
     }
     for (const drawer of built.drawers) {
       const id = `${piece.id}:${drawer.key}`
       keepAngle(id, 'drawer')
       tagAnim(drawer.group, id)
-      movers.push({ id, kind: 'drawer', openDeg: 0, apply: (value) => drawer.apply(value) })
+      movers.push({
+        id,
+        kind: 'drawer',
+        openDeg: 0,
+        apply: (value) => drawer.apply(value),
+        pieceId: piece.id,
+        meshes: meshesIn(drawer.group),
+        refresh: () => drawer.group.updateMatrixWorld(true),
+      })
     }
+    hingePlates.set(piece.id, plates)
+    // The cabinet's own body (its boards), in the room, for the fronts of the cabinet next to it.
+    const placed = line.clone().translate(stand.position)
+    pieceBodies.push({ pieceId: piece.id, obb: squareObb(placed.min.clone().addScalar(TOUCH_MM), placed.max.clone().addScalar(-TOUCH_MM)) })
     furniture.add(stand)
   }
 
@@ -1486,7 +1638,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (skirtLook === 'oak' || skirtLook === WENGE) {
       const tex = (
         skirtLook === 'oak'
-          ? photoTexture(SKIRTING_OAK, () => invalidate(800))
+          ? photoTexture(SKIRTING_OAK, () => invalidate(800), true)
           : wenge(() => invalidate(800))
       ).clone()
       // Texture coordinates are millimetres: the oak photo is 78 mm high (the board) and about
@@ -1765,23 +1917,92 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         }
         continue
       }
-      if (isFixture(opening.kind)) {
-        // A plate on the wall (into the room, so a negative distance out), with the socket cups or the rocker.
-        const base = openingColor(opening)
-        const plateMat = tone(new MeshStandardMaterial({ color: base, roughness: 0.32, metalness: base === '#c9a44c' || base === '#c3c7cc' ? 0.5 : 0 }), opening.id)
-        const inner = new MeshStandardMaterial({ color: new Color(base).multiplyScalar(0.84), roughness: 0.45, metalness: 0 })
-        const pin = new MeshStandardMaterial({ color: '#111111', roughness: 0.6 })
-        featureBin.push(plateMat, inner, pin)
-        place(opening, midA, midY, opening.span, opening.height, 10, -5, plateMat)
-        if (opening.kind === 'switch') {
-          place(opening, midA, midY, 50, 56, 8, -14, tone(inner, opening.id))
-          continue
+      if (opening.kind === 'radiator') {
+        // A sectional aluminium radiator: flat-faced sections side by side, standing off the wall
+        // on brackets, with the ribbed headers at top and bottom, the pipes through them, and a
+        // valve at the lower end.
+        const paint = new MeshStandardMaterial({ color: openingColor(opening), roughness: 0.35, metalness: 0.15 })
+        const shade = new MeshStandardMaterial({ color: new Color(openingColor(opening)).multiplyScalar(0.62), roughness: 0.5, metalness: 0.1 })
+        const valve = new MeshStandardMaterial({ color: '#d7d9dc', roughness: 0.3, metalness: 0.7 })
+        featureBin.push(paint, shade, valve)
+        const face = tone(paint, opening.id)
+        const n = Math.max(1, Math.round(opening.span / RADIATOR_SECTION))
+        const pitch = opening.span / n
+        const back = -RADIATOR_GAP // its back, off the wall into the room
+        const deep = RADIATOR_DEPTH
+        const header = Math.min(80, opening.height / 6)
+        const y0 = opening.sill
+        const y1 = opening.sill + opening.height
+        for (let i = 0; i < n; i++) {
+          const cx = opening.along + pitch * (i + 0.5)
+          // The body behind the face, set in a little so a dark slot shows between sections.
+          place(opening, cx, midY, pitch - 14, opening.height - 10, deep - 20, back - (deep - 20) / 2, shade)
+          // The flat front of the section, between the headers.
+          place(opening, cx, midY - header / 4, pitch - 6, opening.height - header * 1.6, 12, back - deep + 6, face)
+          // The headers: ribbed blocks at the top and the bottom.
+          place(opening, cx, y1 - header / 2, pitch - 4, header, deep, back - deep / 2, face)
+          place(opening, cx, y1 - header / 2, pitch - 18, header * 0.45, 4, back - deep - 1, shade)
+          place(opening, cx, y0 + header * 0.35, pitch - 4, header * 0.7, deep - 10, back - (deep - 10) / 2, face)
         }
-        const cups = opening.kind === 'socket2' ? [opening.along + opening.span / 4, opening.along + (opening.span * 3) / 4] : [midA]
-        for (const cup of cups) {
-          place(opening, cup, midY, 54, 54, 4, -12, inner)
-          place(opening, cup - 10, midY, 6, 6, 3, -15, pin)
-          place(opening, cup + 10, midY, 6, 6, 3, -15, pin)
+        // The pipe ends and the valve at the lower left, and the plug at the top.
+        const end = opening.along - 18
+        place(opening, end, y0 + header * 0.35, 36, 34, 34, back - deep / 2, valve)
+        place(opening, end - 10, y0 + header * 0.35 - 40, 22, 80, 22, back - deep / 2, valve)
+        place(opening, end, y1 - header / 2, 30, 30, 30, back - deep / 2, face)
+        continue
+      }
+      if (isFixture(opening.kind)) {
+        // As fitted: a frame with a bevelled edge on the wall, and inside it the insert. A socket's
+        // insert has a round well with the two pin holes and the two earthing clips (Schuko); a
+        // switch's is a flat rocker. Everything stands out into the room (a negative distance out).
+        const base = openingColor(opening)
+        const shiny = base === '#c9a44c' || base === '#c3c7cc'
+        const frameMat = tone(new MeshStandardMaterial({ color: base, roughness: 0.38, metalness: shiny ? 0.5 : 0 }), opening.id)
+        const bevelMat = tone(new MeshStandardMaterial({ color: new Color(base).multiplyScalar(0.9), roughness: 0.38, metalness: shiny ? 0.5 : 0 }), opening.id)
+        const insertMat = tone(new MeshStandardMaterial({ color: fixtureInsert(opening), roughness: 0.42, metalness: 0 }), opening.id)
+        const wellMat = new MeshStandardMaterial({ color: new Color(fixtureInsert(opening)).multiplyScalar(0.72), roughness: 0.55, metalness: 0 })
+        const hole = new MeshStandardMaterial({ color: '#0b0b0b', roughness: 0.8 })
+        const clip = new MeshStandardMaterial({ color: '#b9bcc0', roughness: 0.3, metalness: 0.8 })
+        featureBin.push(frameMat, bevelMat, insertMat, wellMat, hole, clip)
+        // A round part facing the room: a cylinder turned so its axis points out of the wall.
+        const disc = (along: number, y: number, radius: number, thick: number, outDist: number, mat: MeshStandardMaterial) => {
+          const geo = new CylinderGeometry(radius, radius, thick, 36)
+          const mesh = new Mesh(geo, mat)
+          const at = side(opening.wall)
+            ? new Vector3(opening.wall === 'left' ? 0 : width, y, along)
+            : new Vector3(along, y, opening.wall === 'front' ? 0 : depth)
+          at.addScaledVector(laid[opening.wall].out, outDist)
+          mesh.position.copy(at)
+          if (side(opening.wall)) mesh.rotation.z = Math.PI / 2
+          else mesh.rotation.x = Math.PI / 2
+          mesh.userData.openingId = opening.id
+          features.add(mesh)
+          featureBin.push(geo)
+        }
+        const gang = opening.kind === 'socket3' ? 3 : opening.kind === 'socket2' ? 2 : 1
+        const cell = opening.span / gang
+        // On a bump's face, everything stands out as far as that face does.
+        const lift = opening.offset ?? 0
+        const at = (d: number) => d - lift
+        // The frame: a flat plate with a narrower raised step on it, which reads as the bevel.
+        place(opening, midA, midY, opening.span, opening.height, 5, at(-2.5), bevelMat)
+        place(opening, midA, midY, opening.span - 6, opening.height - 6, 4, at(-6.5), frameMat)
+        for (let g = 0; g < gang; g++) {
+          const cx = opening.along + cell * (g + 0.5)
+          const inner = Math.min(cell, opening.height) - 26
+          if (opening.kind === 'switch') {
+            // The rocker: a square that stands a little proud, with a thin line across the top.
+            place(opening, cx, midY, inner, inner, 6, at(-11), insertMat)
+            place(opening, cx, midY + inner / 2 - 4, inner - 2, 1.5, 1, at(-14.5), wellMat)
+            continue
+          }
+          place(opening, cx, midY, inner, inner, 3, at(-10), insertMat)
+          // The round well, sunk a little, with its two pin holes and the earthing clips top and bottom.
+          disc(cx, midY, 19, 2, at(-11.6), wellMat)
+          disc(cx - 9.5, midY, 2.4, 1, at(-12.8), hole)
+          disc(cx + 9.5, midY, 2.4, 1, at(-12.8), hole)
+          place(opening, cx, midY + 17, 9, 3, 1.5, at(-12.9), clip)
+          place(opening, cx, midY - 17, 9, 3, 1.5, at(-12.9), clip)
         }
         continue
       }
@@ -1842,7 +2063,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (picked) {
       const gapMat = new LineBasicMaterial({ color: '#c2410c', depthTest: false })
       featureBin.push(gapMat)
-      const inward = laid[picked.wall].out.clone().multiplyScalar(-14)
+      // On a bump's face the lines run on that face.
+      const inward = laid[picked.wall].out.clone().multiplyScalar(-14 - (picked.offset ?? 0))
       const spot = (along: number, y: number) =>
         (side(picked.wall)
           ? new Vector3(picked.wall === 'left' ? 0 : width, y, along)
@@ -1971,10 +2193,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     return { along, up: point.y }
   }
 
-  function hitPoint(clientX: number, clientY: number): RoomHit | null {
+  function hitPoint(clientX: number, clientY: number, ignoreId?: string): RoomHit | null {
     if (!aimFrom(clientX, clientY)) return null
     const hits = raycaster.intersectObjects([features, furniture, ...Object.values(wallOf)], true)
     for (const found of hits) {
+      // The thing being dragged is looked through, to what lies under it.
+      if (ignoreId && found.object.userData.openingId === ignoreId) continue
       let openingId = ''
       let wall = ''
       let blocked = false
@@ -2091,6 +2315,21 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       bin = []
       furniture.clear()
       movers = []
+      hingePlates = new Map()
+      pieceBodies = []
+      // The walls as thick slabs just outside the room, and the bumps and radiators standing in it.
+      const slab = 2000
+      roomSolids = [
+        { key: 'wall:left', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(0, height + slab, depth + slab)) },
+        { key: 'wall:right', obb: squareObb(new Vector3(width, -slab, -slab), new Vector3(width + slab, height + slab, depth + slab)) },
+        { key: 'wall:front', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, height + slab, 0)) },
+        { key: 'wall:back', obb: squareObb(new Vector3(-slab, -slab, depth), new Vector3(width + slab, height + slab, depth + slab)) },
+        { key: 'floor', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, 0, depth + slab)) },
+        ...obstacleBoxes(room, openingsIn(room)).map((box) => ({
+          key: `bump:${box.id}`,
+          obb: squareObb(new Vector3(box.x0, box.z0, box.y0), new Vector3(box.x1, box.z1, box.y1)),
+        })),
+      ]
       for (const piece of placements) {
         if (piece.solids.length === 0) continue
         placeCabinet(piece.solids, piece, sheets)
@@ -2137,8 +2376,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     fronts() {
       return movers.map((mover) => ({ id: mover.id, kind: mover.kind, open: isOpen(mover.id) }))
     },
-    hit(clientX, clientY) {
-      return hitPoint(clientX, clientY)
+    hit(clientX, clientY, ignoreId) {
+      return hitPoint(clientX, clientY, ignoreId)
     },
     aimWall(clientX, clientY) {
       if (!aimFrom(clientX, clientY)) return null
@@ -2274,19 +2513,37 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       invalidate()
     },
     setAllFronts(open) {
+      // Doors first and drawers after them when opening; drawers in first when shutting, so
+      // nothing runs into a front still on its way.
+      const send = (kind: 'door' | 'drawer') => {
+        for (const mover of movers) {
+          const angle = angles.get(mover.id)
+          if (!angle || angle.kind !== kind) continue
+          angle.goal = open
+          if (kind === 'drawer') {
+            const target = open ? 1 : 0
+            if (angle.target === target) continue
+            angle.from = angle.now
+            angle.glide = 0
+            angle.target = target
+          } else {
+            angle.target = open ? mover.openDeg : 0
+          }
+        }
+        invalidate(1500)
+      }
+      const first = open ? 'door' : 'drawer'
+      const second = open ? 'drawer' : 'door'
       for (const mover of movers) {
         const angle = angles.get(mover.id)
-        if (!angle) continue
-        if (angle.kind === 'drawer') {
-          const target = open ? 1 : 0
-          if (angle.target === target) continue
-          angle.from = angle.now
-          angle.glide = 0
-          angle.target = target
-        } else {
-          angle.target = open ? mover.openDeg : 0
-        }
+        if (angle) angle.goal = open
       }
+      send(first)
+      const ticket = ++allFrontsTicket
+      window.setTimeout(() => {
+        // A newer «open all» / «shut all» in the meantime wins.
+        if (!disposed && ticket === allFrontsTicket) send(second)
+      }, open ? 650 : DRAWER_GLIDE_S * 1000 + 50)
       notify()
     },
     subscribe(listener) {

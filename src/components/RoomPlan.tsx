@@ -33,12 +33,15 @@ import { RoomPhoto } from '@/components/RoomPhoto'
 import { RoomLink } from '@/components/RoomLink'
 import { DecorPicker, RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import type { OwnerPricing } from '@/lib/room-share'
+import type { ClientChoices } from '@/lib/client-room'
+import type { ColorVariant } from '@/lib/color-variants'
 import {
   OPENING_NAME,
   WALL_NAME,
   clampOpening,
-  fixtureAt,
   isFixture,
+  placeAt,
+  placedByClick,
   swatchesFor,
   openingColor,
   openingsIn,
@@ -92,9 +95,9 @@ const INNER_X = PAD_L + ROOM_WALL_MM
 const INNER_Y = PAD_T + ROOM_WALL_MM
 
 function openingRect(room: { width: number; depth: number }, opening: RoomOpening) {
-  if (isFixture(opening.kind) || opening.kind === 'bump') {
-    // A socket or switch is a small mark on the inside of its wall; a bump stands into the room.
-    const t = opening.kind === 'bump' ? Math.max(20, opening.depth) : 70
+  if (isFixture(opening.kind) || opening.kind === 'bump' || opening.kind === 'radiator') {
+    // A socket or switch is a small mark on the inside of its wall; a bump or a radiator stands into the room.
+    const t = opening.kind === 'bump' ? Math.max(20, opening.depth) : opening.kind === 'radiator' ? 135 : 70
     const a = opening.along
     const w = opening.span
     if (opening.wall === 'front') return { x: INNER_X + a, y: INNER_Y + room.depth - t, w, h: t }
@@ -251,6 +254,8 @@ export function RoomPlanView({
   onCreateCabinet,
   onRemoveCabinet,
   onSwapColor,
+  onApplyClientChoices,
+  onShowVariant,
   projectPriceEur,
   onUndo,
   onRedo,
@@ -270,6 +275,10 @@ export function RoomPlanView({
   onRemoveCabinet?: (cabinetId: string) => void
   /** Puts one board colour in place of another across the whole project. */
   onSwapColor?: (from: string, to: string) => void
+  /** Puts a client's choice from the shared room (colours and handle) on the whole project. */
+  onApplyClientChoices?: (choices: ClientChoices) => void
+  /** Puts a saved colour variant back on the project. */
+  onShowVariant?: (variant: ColorVariant) => void
   /** The whole project's price, so a colour change shows what it costs. */
   projectPriceEur?: number | null
   /** Steps back one change. Missing when there is nothing to undo. */
@@ -757,10 +766,10 @@ export function RoomPlanView({
       openingDrag.current = null
       setSelected(row.piece.id)
       setSelectedOpening(null)
-    } else if (kind && spot && isFixture(kind)) {
-      // A socket or a switch goes where the click is; holding on, it can be pulled along the wall.
+    } else if (kind && spot && placedByClick(kind)) {
+      // A socket, a switch or a radiator goes where the click is; holding on, it can be pulled along the wall.
       const along = pointerAlong(spot.wall, local.x, local.y, depth)
-      const made = fixtureAt(roomRef.current, kind, spot.wall, along, null, generateId())
+      const made = placeAt(roomRef.current, kind, spot.wall, along, null, generateId())
       commitRef.current([...openingsIn(roomRef.current).filter((item) => item.id !== '__draft__'), made])
       openingDrag.current = { mode: 'move', id: made.id, grab: along - made.along, span: made.span, height: made.height }
       drag.current = null
@@ -952,7 +961,9 @@ export function RoomPlanView({
         ['bump', 'Издатина'],
         ['socket', 'Контакт'],
         ['socket2', 'Двоен контакт'],
+        ['socket3', 'Троен контакт'],
         ['switch', 'Ключ'],
+        ['radiator', 'Радиатор'],
       ] as const
     ).map(([kind, label]) => (
       <Button
@@ -961,7 +972,7 @@ export function RoomPlanView({
         size={size}
         variant={pen === kind ? 'default' : 'outline'}
         title={
-          isFixture(kind)
+          placedByClick(kind)
             ? 'Кликни на стената (на плана или в 3D), където да е. После го мести с Shift + дърпане.'
             : 'Дръпни по стената (на плана или в 3D) от къде до къде да е.'
         }
@@ -1584,7 +1595,16 @@ export function RoomPlanView({
       {openingEditor}
       {removeDialog}
       <div className="mt-6">
-        <RoomLink room={room} cabinets={cabinets} finishes={finishes} userId={userId} pricing={pricing} />
+        <RoomLink
+          room={room}
+          cabinets={cabinets}
+          finishes={finishes}
+          userId={userId}
+          pricing={pricing}
+          onApplyChoices={onApplyClientChoices}
+          onShowVariant={onShowVariant}
+          onVariantsChange={(variants) => onChange({ ...room, variants })}
+        />
       </div>
 
       </div>
@@ -2003,6 +2023,7 @@ function PieceEditor({
   const wallGap = [roomDepth - (y + row.d), roomWidth - (x + row.w), y, x][row.piece.turn] ?? 0
   // A bump behind the back is wall too, when it is nearer than the wall.
   let bumpGap: number | null = null
+  let behindWhat = 'издатината'
   for (const b of bumpsAt(room, lift, row.h)) {
     const besideX = x < b.x1 - 1 && x + row.w > b.x0 + 1
     const besideY = y < b.y1 - 1 && y + row.d > b.y0 + 1
@@ -2017,7 +2038,10 @@ function PieceEditor({
             : turn === 3 && besideY && b.x1 <= x + 1
               ? x - b.x1
               : null
-    if (g != null && (bumpGap == null || g < bumpGap)) bumpGap = g
+    if (g != null && (bumpGap == null || g < bumpGap)) {
+      bumpGap = g
+      behindWhat = b.radiator ? 'радиатора' : 'издатината'
+    }
   }
   const toBump = bumpGap != null && bumpGap < wallGap
   const backGap = Math.round(toBump && bumpGap != null ? bumpGap : wallGap)
@@ -2047,10 +2071,10 @@ function PieceEditor({
         >
           {backGap === 0
             ? toBump
-              ? '✓ Гърбът е до издатината'
+              ? `✓ Гърбът е до ${behindWhat}`
               : '✓ Гърбът е до стената'
             : backGap > 0
-              ? `Гърбът е на ${formatMm(backGap)} мм от ${toBump ? 'издатината' : 'стената'}`
+              ? `Гърбът е на ${formatMm(backGap)} мм от ${toBump ? behindWhat : 'стената'}`
               : `Гърбът е влязъл ${formatMm(-backGap)} мм в нишата`}
         </p>
         {onEdit && (
@@ -2061,10 +2085,10 @@ function PieceEditor({
       </div>
       {/* Each side from the wall, or from a bump that stands between (a bump is wall too). Type 18
           for a gap the drawers need to open beside it. */}
-      {gapField(lim.leftBump ? 'От издатината вляво' : 'От лявата стена', x - lim.left, (n) => onPatch({ x: lim.left + n }))}
-      {gapField(lim.rightBump ? 'От издатината вдясно' : 'От дясната стена', lim.right - x - row.w, (n) => onPatch({ x: lim.right - row.w - n }))}
-      {gapField(lim.frontBump ? 'От издатината отпред' : 'От предната стена', y - lim.front, (n) => onPatch({ y: lim.front + n }))}
-      {gapField(lim.backBump ? 'От издатината отзад' : 'От задната стена', lim.back - y - row.d, (n) => onPatch({ y: lim.back - row.d - n }))}
+      {gapField(lim.leftBump ? `От ${lim.leftWhat} вляво` : 'От лявата стена', x - lim.left, (n) => onPatch({ x: lim.left + n }))}
+      {gapField(lim.rightBump ? `От ${lim.rightWhat} вдясно` : 'От дясната стена', lim.right - x - row.w, (n) => onPatch({ x: lim.right - row.w - n }))}
+      {gapField(lim.frontBump ? `От ${lim.frontWhat} отпред` : 'От предната стена', y - lim.front, (n) => onPatch({ y: lim.front + n }))}
+      {gapField(lim.backBump ? `От ${lim.backWhat} отзад` : 'От задната стена', lim.back - y - row.d, (n) => onPatch({ y: lim.back - row.d - n }))}
       {field('От пода', row.piece.lift, 'lift')}
       <div className="w-full">
         <div className="flex flex-wrap items-center gap-2">

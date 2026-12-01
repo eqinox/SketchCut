@@ -5,6 +5,7 @@ import {
   DoorOpen,
   Footprints,
   GripHorizontal,
+  Layers,
   Lightbulb,
   LightbulbOff,
   Maximize,
@@ -12,6 +13,7 @@ import {
   Moon,
   Palette,
   Rotate3d,
+  Send,
   Sun,
   X,
 } from 'lucide-react'
@@ -20,7 +22,7 @@ import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
 import { PULL_CHOICES, pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
-import { applyClientChoices, NO_CHOICES, type ClientChoices } from '@/lib/client-room'
+import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
 import {
   KRONOSPAN_BOARDS,
   KRONOSPAN_GROUP_ORDER,
@@ -33,6 +35,7 @@ import {
   type KronospanBoard,
 } from '@/lib/kronospan-color'
 import { colorsInUse, PLAIN_BOARD, type ColorUse } from '@/lib/project-colors'
+import { applyVariant, variantFinishIds, variantMatches } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from '@/lib/room-share'
 import type { RoomStudio } from '@/lib/view3d/room-photo'
@@ -63,7 +66,7 @@ export function RoomSharePage({ id }: { id: string }) {
     }
   }, [id])
 
-  if (state === 'ready' && share) return <ClientRoom share={share} />
+  if (state === 'ready' && share) return <ClientRoom share={share} linkId={id} />
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[#e7e1d6] px-4 text-center text-sm text-neutral-900">
       {state === 'loading' && <p>Зарежда се стаята…</p>}
@@ -76,7 +79,7 @@ export function RoomSharePage({ id }: { id: string }) {
 /** What the client will see, opened from this browser's own room before the link is sent. */
 export function RoomPreviewPage() {
   const [share] = useState(loadPreview)
-  if (share) return <ClientRoom share={share} />
+  if (share) return <ClientRoom share={share} linkId="preview" />
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-[#e7e1d6] px-4 text-center text-sm text-neutral-900">
       <p>Няма стая за преглед. Натисни «Виж като клиента» в SketchCut.</p>
@@ -84,7 +87,9 @@ export function RoomPreviewPage() {
   )
 }
 
-type Panel = 'colors' | 'handles' | null
+type Panel = 'variants' | 'colors' | 'handles' | null
+
+const PANEL_TITLE: Record<Exclude<Panel, null>, string> = { variants: 'Варианти', colors: 'Цветове', handles: 'Дръжки' }
 
 const SWATCHES: KronospanBoard[] = (() => {
   const seen = new Set<string>()
@@ -96,6 +101,11 @@ const SWATCHES: KronospanBoard[] = (() => {
   }
   return out
 })()
+
+/** A taste of the range for the welcome card: a couple from each family (plain, wood, stone…). */
+const INVITE_SWATCHES: KronospanBoard[] = KRONOSPAN_GROUP_ORDER.flatMap((kind) =>
+  SWATCHES.filter((swatch) => swatch.group === kind).filter((_, i, all) => i === 0 || i === Math.floor(all.length / 2)),
+).slice(0, 10)
 
 function cabinetsWord(n: number): string {
   return n === 1 ? '1 шкаф' : `${n} шкафа`
@@ -127,13 +137,37 @@ function priceFor(list: CabinetInstance[], pricing: RoomShare['pricing']): numbe
   return projectPriceEur(list, pricing.sheets, { hardware: pricing.hardware, assemblyTime: pricing.assemblyTime }, pricing.dailyRateEur ?? 0)
 }
 
-function ClientRoom({ share }: { share: RoomShare }) {
+/** Whether this browser has already been asked to try colours on this link. */
+function invitedKey(linkId: string) {
+  return `sketchcut:colour-invite:${linkId}`
+}
+function wasInvited(linkId: string): boolean {
+  try {
+    return localStorage.getItem(invitedKey(linkId)) === '1'
+  } catch {
+    return false
+  }
+}
+function markInvited(linkId: string) {
+  try {
+    localStorage.setItem(invitedKey(linkId), '1')
+  } catch {
+    // Private mode: the card just shows again next time.
+  }
+}
+
+function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const base = useMemo(() => asCabinetInstances(share), [share])
-  // The project's own colour groups, numbered once. They keep their number whatever the client picks.
-  const groups = useMemo(() => colorsInUse(base), [base])
   const [choices, setChoices] = useState<ClientChoices>(NO_CHOICES)
+  // The workshop's ready variants; one that looks just like the project is not offered twice.
+  const variants = useMemo(() => (share.room.variants ?? []).filter((variant) => !variantMatches(base, variant)), [share.room.variants, base])
+  const variant = choices.variant ? variants.find((item) => item.id === choices.variant) : undefined
+  // What the colour groups start from: the project, or the variant the client picked.
+  const dressed = useMemo(() => (variant ? applyVariant(base, variant) : base), [base, variant])
+  // The colour groups, numbered once for each variant. They keep their number whatever the client picks.
+  const groups = useMemo(() => colorsInUse(dressed), [dressed])
   const [extraFinishes, setExtraFinishes] = useState<BoardFinish[]>([])
-  const cabinets = useMemo(() => applyClientChoices(base, choices), [base, choices])
+  const cabinets = useMemo(() => applyClientChoices(base, choices, variants), [base, choices, variants])
   const finishes = useMemo(() => {
     const known = new Set(share.finishes.map((finish) => finish.id))
     return [...share.finishes, ...extraFinishes.filter((finish) => !known.has(finish.id))]
@@ -148,6 +182,18 @@ function ClientRoom({ share }: { share: RoomShare }) {
   const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [anyOpen, setAnyOpen] = useState(false)
   const [full, setFull] = useState(false)
+  // The welcome card that invites the client to try other colours: once per link on this device
+  // (the preview shows it every time, so the owner sees what the client will see).
+  const [invite, setInvite] = useState(() => linkId === 'preview' || !wasInvited(linkId))
+  // Until the client has opened the colours once, the button glows.
+  const [triedColors, setTriedColors] = useState(false)
+  // Sending the choice to the person who made the link.
+  const canSend = !!share.ownerId && !!share.id
+  const [sendOpen, setSendOpen] = useState(false)
+  const [clientName, setClientName] = useState('')
+  const [clientNote, setClientNote] = useState('')
+  const [sendState, setSendState] = useState<'idle' | 'sending' | 'sent'>('idle')
+  const [sendError, setSendError] = useState('')
 
   const pricing = share.pricing
   const canPrice = share.client.showPrice && !!pricing?.hardware && !!pricing.assemblyTime
@@ -207,9 +253,56 @@ function ClientRoom({ share }: { share: RoomShare }) {
       return { ...now, colors }
     })
   }
+  const closeInvite = (tryColors: boolean) => {
+    setInvite(false)
+    markInvited(linkId)
+    if (tryColors && variants.length > 0) {
+      setPanel('variants')
+      setTriedColors(true)
+    } else if (tryColors) {
+      setPanel('colors')
+      setTriedColors(true)
+      // The first colour group open at once, so the swatches are right there.
+      if (groups.length > 0) setOpenGroup(groups[0]!.finishId)
+    }
+  }
+  const send = async () => {
+    if (!share.ownerId || !share.id || sendState === 'sending') return
+    if (!clientName.trim()) {
+      setSendError('Напишете името си, за да знам от кого е.')
+      return
+    }
+    setSendState('sending')
+    setSendError('')
+    try {
+      await sendClientChoices({
+        ownerId: share.ownerId,
+        shareId: share.id,
+        name: clientName,
+        note: clientNote,
+        choices,
+        price: canPrice ? price : null,
+        variantName: variant?.name ?? '',
+      })
+      setSendState('sent')
+    } catch (error) {
+      setSendState('idle')
+      setSendError(error instanceof Error && error.message ? error.message : 'Не се изпрати. Опитайте пак.')
+    }
+  }
+  const openSend = () => {
+    setSendError('')
+    if (sendState === 'sent') setSendState('idle')
+    setSendOpen(true)
+  }
   const pickHandle = (sku: PullSku | null) => setChoices((now) => ({ ...now, handle: sku }))
   const usual = useMemo(() => usualHandle(base), [base])
-  const changed = Object.keys(choices.colors).length > 0 || choices.handle !== null
+  const changed = Object.keys(choices.colors).length > 0 || choices.handle !== null || choices.variant !== null
+  // Another variant: its own colours from the start, the client's swaps begin again; the handle stays.
+  const pickVariant = (id: string | null) => {
+    setOpenGroup(null)
+    setChoices((now) => ({ variant: id, colors: {}, handle: now.handle }))
+  }
   const diff = price != null && basePrice != null ? price - basePrice : null
 
   const bar = (
@@ -244,8 +337,31 @@ function ClientRoom({ share }: { share: RoomShare }) {
       >
         {anyOpen ? <DoorOpen className="h-4 w-4" /> : <DoorClosed className="h-4 w-4" />}
       </BarButton>
+      {variants.length > 0 && (
+        <BarButton
+          on={panel === 'variants'}
+          label="Варианти"
+          title="Готовите варианти на цветовете"
+          glow={!triedColors && panel !== 'variants'}
+          onClick={() => {
+            setTriedColors(true)
+            setPanel((now) => (now === 'variants' ? null : 'variants'))
+          }}
+        >
+          <Layers className="h-4 w-4" />
+        </BarButton>
+      )}
       {groups.length > 0 && (
-        <BarButton on={panel === 'colors'} label="Цветове" onClick={() => setPanel((now) => (now === 'colors' ? null : 'colors'))}>
+        <BarButton
+          on={panel === 'colors'}
+          label="Цветове"
+          title="Виж мебелите в други цветове"
+          glow={!triedColors && variants.length === 0 && panel !== 'colors'}
+          onClick={() => {
+            setTriedColors(true)
+            setPanel((now) => (now === 'colors' ? null : 'colors'))
+          }}
+        >
           <Palette className="h-4 w-4" />
         </BarButton>
       )}
@@ -380,6 +496,48 @@ function ClientRoom({ share }: { share: RoomShare }) {
     </div>
   )
 
+  const variantRow = (id: string | null, name: string, finishIds: string[], list: CabinetInstance[]) => {
+    const rowPrice = canPrice ? priceFor(list, pricing) : null
+    const chosen = choices.variant === id
+    return (
+      <button
+        key={id ?? 'project'}
+        type="button"
+        aria-pressed={chosen}
+        className={cn(
+          'flex w-full items-center gap-2 rounded-lg border p-2 text-left',
+          chosen ? 'border-neutral-900 ring-2 ring-neutral-900' : 'border-neutral-300 hover:bg-neutral-50',
+        )}
+        onClick={() => pickVariant(id)}
+      >
+        <span className="flex shrink-0 -space-x-1.5">
+          {finishIds.slice(0, 4).map((finishId) => (
+            <Swatch key={finishId} finish={resolveBoardFinish(finishes, finishId)} />
+          ))}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{name}</span>
+          {rowPrice != null && <span className="block text-xs text-neutral-600 tabular-nums">{formatEur(rowPrice)}</span>}
+        </span>
+        {chosen && <span className="text-xs">✓</span>}
+      </button>
+    )
+  }
+  const variantsPanel = (
+    <div className="flex flex-col gap-2 text-sm">
+      <p className="text-xs text-neutral-600">
+        Готови варианти на цветовете. Изберете един и после, ако искате, сменете още цветове от «Цветове».
+      </p>
+      {variantRow(
+        null,
+        'Както е в проекта',
+        colorsInUse(base).map((use) => use.finishId).filter(Boolean),
+        base,
+      )}
+      {variants.map((item) => variantRow(item.id, item.name, variantFinishIds(item), applyVariant(base, item)))}
+    </div>
+  )
+
   const handlesPanel = (
     <div className="flex flex-col gap-1.5 text-sm">
       <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
@@ -413,8 +571,59 @@ function ClientRoom({ share }: { share: RoomShare }) {
           {bar}
           {priceBox}
         </div>
-        {changed && (
-          <div className="pointer-events-none absolute right-2 bottom-2 z-10 pb-[env(safe-area-inset-bottom)]">
+        {invite && groups.length > 0 && (
+          <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/25 p-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-center">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="colour-invite-title"
+              className="w-full max-w-sm rounded-2xl bg-white p-4 text-neutral-900 shadow-2xl"
+            >
+              <div className="mb-2 flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+                  <Palette className="h-5 w-5" />
+                </span>
+                <h2 id="colour-invite-title" className="text-base font-semibold">
+                  Това са вашите мебели
+                </h2>
+              </div>
+              <p className="text-sm text-neutral-700">
+                Разходете се из стаята, отворете вратите и чекмеджетата. Искате ли да ги видите и в други цветове? Изберете
+                цвят и той се сменя веднага навсякъде, където е{canPrice ? ', а цената отгоре се обновява' : ''}.
+                {variants.length > 0 &&
+                  ` Подготвил съм ${variants.length === 1 ? 'още един вариант' : `${variants.length} варианта`} — в бутона «Варианти».`}
+                {canSend && ' Като харесате нещо, натиснете «Изпрати избора» долу вдясно и ще видя избора ви.'}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-1" aria-hidden>
+                {INVITE_SWATCHES.map((swatch) => (
+                  <span key={swatch.code} className="h-7 w-7 overflow-hidden rounded border border-neutral-300">
+                    <img src={swatch.image} alt="" className="h-full w-full object-cover" />
+                  </span>
+                ))}
+              </div>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse">
+                <button
+                  type="button"
+                  autoFocus
+                  className="flex-1 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white"
+                  onClick={() => closeInvite(true)}
+                >
+                  Пробвай други цветове
+                </button>
+                <button
+                  type="button"
+                  className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm"
+                  onClick={() => closeInvite(false)}
+                >
+                  Само да разгледам
+                </button>
+              </div>
+              <p className="mt-2 text-center text-[11px] text-neutral-500">Винаги може от бутона «Цветове» горе.</p>
+            </div>
+          </div>
+        )}
+        <div className="pointer-events-none absolute right-2 bottom-2 z-10 flex flex-col items-end gap-1.5 pb-[env(safe-area-inset-bottom)]">
+          {changed && (
             <button
               type="button"
               className="pointer-events-auto rounded-lg bg-white/90 px-3 py-1.5 text-xs shadow"
@@ -422,21 +631,106 @@ function ClientRoom({ share }: { share: RoomShare }) {
             >
               Върни всичко както е в проекта
             </button>
+          )}
+          <button
+            type="button"
+            className={cn(
+              'pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium shadow-lg',
+              changed ? 'bg-amber-500 text-neutral-950' : 'bg-neutral-900/85 text-white',
+            )}
+            onClick={openSend}
+          >
+            <Send className="h-4 w-4" />
+            {sendState === 'sent' ? 'Изпратено ✓' : 'Изпрати избора'}
+          </button>
+        </div>
+        {sendOpen && (
+          <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/30 p-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-center">
+            <div role="dialog" aria-modal="true" aria-labelledby="send-title" className="w-full max-w-sm rounded-2xl bg-white p-4 text-neutral-900 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between">
+                <h2 id="send-title" className="text-base font-semibold">
+                  {sendState === 'sent' ? 'Изпратено' : 'Изпрати избора'}
+                </h2>
+                <button type="button" className="rounded p-1 hover:bg-neutral-100" aria-label="Затвори" onClick={() => setSendOpen(false)}>
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              {sendState === 'sent' ? (
+                <>
+                  <p className="text-sm text-neutral-700">Благодаря! Изборът ви е получен. Ако смените нещо, може да изпратите пак.</p>
+                  <button type="button" className="mt-4 w-full rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white" onClick={() => setSendOpen(false)}>
+                    Добре
+                  </button>
+                </>
+              ) : (
+                <>
+                  <ul className="mb-3 space-y-1 text-sm text-neutral-700">
+                    {variant && <li>Вариант: <span className="font-medium">{variant.name}</span></li>}
+                    {Object.keys(choices.colors).length === 0 && <li>Цветовете: {variant ? 'както са във варианта' : 'както са в проекта'}</li>}
+                    {Object.entries(choices.colors).map(([from, to]) => (
+                      <li key={from} className="flex items-center gap-1.5">
+                        <Swatch finish={from ? resolveBoardFinish(finishes, from) : undefined} small />
+                        <span>→</span>
+                        <Swatch finish={to ? resolveBoardFinish(finishes, to) : undefined} small />
+                        <span className="min-w-0 truncate">{to === PLAIN_BOARD ? 'Обикновена плоча' : (resolveBoardFinish(finishes, to)?.name ?? to)}</span>
+                      </li>
+                    ))}
+                    <li>
+                      Дръжки:{' '}
+                      {choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === choices.handle)?.name ?? choices.handle) : 'както са в проекта'}
+                    </li>
+                    {canPrice && price != null && <li>Цена: {formatEur(price)}</li>}
+                  </ul>
+                  <label className="block text-sm">
+                    Вашето име
+                    <input
+                      value={clientName}
+                      maxLength={80}
+                      autoComplete="name"
+                      className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-sm"
+                      onChange={(event) => setClientName(event.target.value)}
+                    />
+                  </label>
+                  <label className="mt-2 block text-sm">
+                    Бележка (по желание)
+                    <textarea
+                      value={clientNote}
+                      maxLength={1000}
+                      rows={3}
+                      placeholder="Например: харесва ми, но искам по-светли врати"
+                      className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 text-sm"
+                      onChange={(event) => setClientNote(event.target.value)}
+                    />
+                  </label>
+                  {!canSend && <p className="mt-2 text-xs text-neutral-600">Това е прегледът: от тук не се праща. Клиентът ще може от своя линк.</p>}
+                  {sendError && <p className="mt-2 text-sm text-red-700">{sendError}</p>}
+                  <button
+                    type="button"
+                    disabled={!canSend || sendState === 'sending'}
+                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+                    onClick={() => void send()}
+                  >
+                    <Send className="h-4 w-4" />
+                    {sendState === 'sending' ? 'Изпраща се…' : 'Изпрати'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
       {panel && (
         <aside
           className="max-h-[55dvh] w-full shrink-0 overflow-y-auto border-t border-neutral-300 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l"
-          aria-label={panel === 'colors' ? 'Цветове' : 'Дръжки'}
+          aria-label={PANEL_TITLE[panel]}
         >
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-base font-semibold">{panel === 'colors' ? 'Цветове' : 'Дръжки'}</h2>
+            <h2 className="text-base font-semibold">{PANEL_TITLE[panel]}</h2>
             <button type="button" className="rounded p-1 hover:bg-neutral-100" aria-label="Затвори" onClick={() => setPanel(null)}>
               <X className="h-5 w-5" />
             </button>
           </div>
-          {panel === 'colors' ? colorsPanel : handlesPanel}
+          {panel === 'variants' ? variantsPanel : panel === 'colors' ? colorsPanel : handlesPanel}
         </aside>
       )}
     </div>
@@ -447,12 +741,15 @@ function BarButton({
   on,
   label,
   title,
+  glow = false,
   onClick,
   children,
 }: {
   on: boolean
   label: string
   title?: string
+  /** Draws the eye: a soft pulsing ring, for something the client has not tried yet. */
+  glow?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -464,6 +761,7 @@ function BarButton({
       className={cn(
         'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap md:px-2.5 md:py-2 md:text-sm',
         on ? 'bg-white text-neutral-900' : 'text-white hover:bg-white/15',
+        glow && 'bg-amber-500/80 ring-2 ring-amber-300 motion-safe:animate-pulse',
       )}
       onClick={onClick}
     >

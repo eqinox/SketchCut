@@ -93,7 +93,8 @@ function share(steps: AssemblyStep[], part: number): AssemblyStep[] {
  * front for the backs, nailed; and the drawers made in front of it and put in their places.
  */
 export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], groups: BenchGroup[]): AssemblyStage[] {
-  const shown = solids.filter((solid) => solid.kind !== 'dim')
+  // The film makes a drawer's bottom and the slides' fine parts itself; the 3D picture's are left out.
+  const shown = solids.filter((solid) => solid.kind !== 'dim' && !(solid.kind === 'box' && solid.assembly === 'detail'))
   const boxes = shown.filter(isBox)
   const pool = [...steps]
   const claim = (test: (step: AssemblyStep) => boolean) => {

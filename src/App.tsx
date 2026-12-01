@@ -34,6 +34,8 @@ import { ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-f
 import { syncSheets } from '@/lib/sheet-sync'
 import { kronospanBoardByFinishId, withKronospanBoard } from '@/lib/kronospan-color'
 import { swapColor } from '@/lib/project-colors'
+import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
+import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import {
@@ -587,6 +589,66 @@ function App() {
     say(count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`)
   }
 
+  /** A client's choice from the shared room, put on the whole project: every colour group and the handle at once. */
+  const handleClientChoices = (choices: ClientChoices) => {
+    const variants = room.variants ?? []
+    const variant = choices.variant ? variants.find((item) => item.id === choices.variant) : undefined
+    if (choices.variant && !variant) say('Вариантът от избора вече го няма в проекта: слагам само смените цветове.', false)
+    putLooks(
+      applyClientChoices(cabinets, choices, variants),
+      [...Object.values(choices.colors), ...(variant ? variantFinishIds(variant) : [])],
+      'В този проект няма какво да се смени: цветовете от избора не са в него.',
+      (n) => (n === 1 ? 'Изборът на клиента е сложен в 1 шкаф' : `Изборът на клиента е сложен в ${n} шкафа`),
+    )
+  }
+
+  /** A saved colour variant put back on the project. */
+  const handleShowVariant = (variant: ColorVariant) => {
+    putLooks(
+      applyVariant(cabinets, variant),
+      variantFinishIds(variant),
+      `Проектът вече е като „${variant.name}“.`,
+      () => `Проектът е в цветовете на „${variant.name}“`,
+    )
+  }
+
+  /** New colours and handles on the cabinets; any Kronospan board among them joins the saved colours. */
+  const putLooks = (next: CabinetInstance[], finishIds: string[], nothing: string, done: (count: number) => string) => {
+    let hardware = settings
+    let boardFinishes = settings.boardFinishes
+    for (const to of finishIds) {
+      const board = to ? kronospanBoardByFinishId(to) : undefined
+      if (board) boardFinishes = withKronospanBoard(boardFinishes, board)
+    }
+    const changed = next.filter((cabinet, index) => cabinet !== cabinets[index])
+    if (changed.length === 0) {
+      say(nothing)
+      return
+    }
+    remember()
+    if (boardFinishes !== settings.boardFinishes) {
+      hardware = { ...settings, boardFinishes }
+      setSettings(hardware)
+      saveSettings(hardware)
+      persistAccountSettings(hardware, assemblyTimeSettings)
+    }
+    let state = cabinetState
+    for (const cabinet of changed) {
+      state = updateCabinetAndLabel(
+        state,
+        cabinet.id,
+        { typeId: cabinet.typeId, params: cabinet.params, quantity: cabinet.quantity },
+        { hardware, assemblyTime: assemblyTimeSettings },
+      )
+    }
+    setCabinets(state.cabinets)
+    setParts(state.parts)
+    setEdgeBanding(state.edgeBanding)
+    setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
+    resetPacking()
+    say(done(changed.length))
+  }
+
   const applyCabinetRebuild = (
     hardware: HardwareSettings,
     assemblyTime: AssemblyTimeSettings,
@@ -790,6 +852,8 @@ function App() {
           onCreateCabinet={handleDrawCabinet}
           onRemoveCabinet={handleRemoveCabinet}
           onSwapColor={handleSwapColor}
+          onApplyClientChoices={handleClientChoices}
+          onShowVariant={handleShowVariant}
           projectPriceEur={projectPrice}
           pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur }}
         />

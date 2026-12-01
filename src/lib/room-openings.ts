@@ -4,23 +4,24 @@
  */
 
 export type RoomWall = 'front' | 'back' | 'left' | 'right'
-export type RoomOpeningKind = 'window' | 'door' | 'niche' | 'bump' | 'socket' | 'socket2' | 'switch'
-export type FixtureKind = 'socket' | 'socket2' | 'switch'
+export type RoomOpeningKind = 'window' | 'door' | 'niche' | 'bump' | 'socket' | 'socket2' | 'socket3' | 'switch' | 'radiator'
+export type FixtureKind = 'socket' | 'socket2' | 'socket3' | 'switch'
 
 /** A socket or a switch: it sits on the wall, it cuts no hole, and its size is fixed. */
 export function isFixture(kind: RoomOpeningKind): kind is FixtureKind {
-  return kind === 'socket' || kind === 'socket2' || kind === 'switch'
+  return kind === 'socket' || kind === 'socket2' || kind === 'socket3' || kind === 'switch'
 }
 
 /** Plate size: width along the wall and height. */
 export const FIXTURE_SIZE: Record<FixtureKind, { span: number; height: number }> = {
   socket: { span: 82, height: 82 },
   socket2: { span: 153, height: 82 },
+  socket3: { span: 224, height: 82 },
   switch: { span: 82, height: 82 },
 }
 
 /** How high it usually goes, to the bottom of the plate. */
-const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, switch: 1060 }
+const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, socket3: 260, switch: 1060 }
 
 export interface RoomOpening {
   id: string
@@ -51,6 +52,42 @@ export interface RoomOpening {
   handle?: 'left' | 'right'
   /** A window's sashes: one or two. Missing: two when it is 800 mm or wider. */
   sashes?: 1 | 2
+  /** A socket's or switch's inner part (the socket face, the rocker). Missing: from the frame colour. */
+  insert?: string
+  /**
+   * A socket or switch on the face of a bump: how far that face stands out from the wall. Worked
+   * out from where it sits, never typed; missing when it is on the wall itself.
+   */
+  offset?: number
+}
+
+/**
+ * How far out the face is that a socket or switch at this spot sits on: the deepest bump on its
+ * wall that covers its middle and its whole height, or 0 for the wall itself.
+ */
+function bumpMount(room: { openings?: RoomOpening[] }, fixture: Pick<RoomOpening, 'wall' | 'along' | 'span' | 'sill' | 'height'>): number {
+  const middle = fixture.along + fixture.span / 2
+  let deepest = 0
+  for (const bump of room.openings ?? []) {
+    if (bump.kind !== 'bump' || bump.wall !== fixture.wall) continue
+    if (middle < bump.along || middle > bump.along + bump.span) continue
+    if (fixture.sill < bump.sill - 1 || fixture.sill + fixture.height > bump.sill + bump.height + 1) continue
+    deepest = Math.max(deepest, bump.depth)
+  }
+  return deepest
+}
+
+/** The grey-blue frame with the dark rocker from the photos of the room. */
+export const FIXTURE_PHOTO_FRAME = '#7f8e98'
+export const FIXTURE_PHOTO_INSERT = '#4a463e'
+
+/** A socket's or switch's inner part: its own colour, the photo's dark one, or the frame a shade darker. */
+export function fixtureInsert(opening: { color?: string; insert?: string; kind: RoomOpeningKind }): string {
+  const own = opening.insert?.trim().toLowerCase() ?? ''
+  if (/^#[0-9a-f]{6}$/.test(own)) return own
+  const frame = openingColor(opening)
+  if (frame === FIXTURE_PHOTO_FRAME) return FIXTURE_PHOTO_INSERT
+  return frame
 }
 
 /** How many sashes a window (or terrace door) has. */
@@ -106,7 +143,7 @@ export interface RoomBox {
 }
 
 const WALLS: RoomWall[] = ['front', 'back', 'left', 'right']
-const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche', 'bump', 'socket', 'socket2', 'switch']
+const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche', 'bump', 'socket', 'socket2', 'socket3', 'switch', 'radiator']
 
 /**
  * A bump: part of the wall stands out into the room (a column, a chimney breast, a pipe box).
@@ -118,7 +155,25 @@ export function isBump(kind: RoomOpeningKind): boolean {
 
 /** Sits on the wall instead of cutting a hole in it. */
 export function onWallFace(kind: RoomOpeningKind): boolean {
-  return isFixture(kind) || isBump(kind)
+  return isFixture(kind) || isBump(kind) || kind === 'radiator'
+}
+
+/** A sectional radiator: one section every 80 mm along, standing 40 mm off the wall, 95 mm deep. */
+export const RADIATOR_SECTION = 80
+export const RADIATOR_DEPTH = 95
+export const RADIATOR_GAP = 40
+
+/** Put where the click is, at its usual size (a socket, a switch, a radiator), not drawn corner to corner. */
+export function placedByClick(kind: RoomOpeningKind): boolean {
+  return isFixture(kind) || kind === 'radiator'
+}
+
+/** A socket, switch or radiator put at a spot on a wall: centred on it along the wall. */
+export function placeAt(room: RoomBox, kind: RoomOpeningKind, wall: RoomWall, along: number, up: number | null, id: string): RoomOpening {
+  if (isFixture(kind)) return fixtureAt(room, kind, wall, along, up, id)
+  // A radiator: ten sections, 580 mm high, 150 mm off the floor (under a window, as usual).
+  const span = 10 * RADIATOR_SECTION
+  return clampOpening(room, { id, kind, wall, along: along - span / 2, span, height: 580, sill: 150, depth: RADIATOR_DEPTH })
 }
 
 export function wallLength(room: Pick<RoomBox, 'width' | 'depth'>, wall: RoomWall): number {
@@ -147,7 +202,17 @@ export function alongForFar(room: Pick<RoomBox, 'width' | 'depth'>, opening: Pic
  * A bump as a block on the floor plan: x from the left wall, y from the front wall, z up from
  * the floor. Cabinets stop at it, and other things on the walls measure from it.
  */
-export type BumpBox = { id: string; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }
+export type BumpBox = {
+  id: string
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+  z0: number
+  z1: number
+  /** What it is, for the words next to a size: a bump or a radiator. Missing: a bump. */
+  radiator?: boolean
+}
 
 export function bumpBoxes(room: Pick<RoomBox, 'width' | 'depth'>, openings: RoomOpening[]): BumpBox[] {
   return openings.flatMap((o): BumpBox[] => {
@@ -164,6 +229,27 @@ export function bumpBoxes(room: Pick<RoomBox, 'width' | 'depth'>, openings: Room
 }
 
 /**
+ * What a cabinet cannot stand in: the bumps, and the radiators (from the wall out to the
+ * radiator's front, from its bottom to its top). Windows and sockets are still measured from the
+ * bumps only, not from a radiator under them.
+ */
+export function obstacleBoxes(room: Pick<RoomBox, 'width' | 'depth'>, openings: RoomOpening[]): BumpBox[] {
+  const radiators = openings.flatMap((o): BumpBox[] => {
+    if (o.kind !== 'radiator') return []
+    const out = RADIATOR_GAP + RADIATOR_DEPTH
+    const z0 = o.sill
+    const z1 = o.sill + o.height
+    const a0 = o.along
+    const a1 = o.along + o.span
+    if (o.wall === 'front') return [{ id: o.id, x0: a0, x1: a1, y0: 0, y1: out, z0, z1, radiator: true }]
+    if (o.wall === 'back') return [{ id: o.id, x0: a0, x1: a1, y0: room.depth - out, y1: room.depth, z0, z1, radiator: true }]
+    if (o.wall === 'left') return [{ id: o.id, x0: 0, x1: out, y0: a0, y1: a1, z0, z1, radiator: true }]
+    return [{ id: o.id, x0: room.width - out, x1: room.width, y0: a0, y1: a1, z0, z1, radiator: true }]
+  })
+  return [...bumpBoxes(room, openings), ...radiators]
+}
+
+/**
  * Where a thing on a wall can be measured from: the wall's two ends, or the face of a bump on
  * either side of it (a bump on this wall, or one on the next wall that reaches into its way). Only bumps at its height count. `start` and `end` are in the
  * thing's own `along`; `startBump` / `endBump` say a bump gives that end.
@@ -176,6 +262,20 @@ export function wallLimits(
   // A bump fills the strip in front of the wall as deep as it stands out: anything in that strip
   // is in its way, even a bump on the next wall that stops short of the corner. A flat thing
   // (window, socket…) only meets what touches the wall itself.
+  // A socket or switch on a bump's face is measured from that face's edges.
+  if (isFixture(opening.kind)) {
+    const middle = opening.along + opening.span / 2
+    const host = openings.find(
+      (b) =>
+        b.kind === 'bump' &&
+        b.wall === opening.wall &&
+        middle >= b.along &&
+        middle <= b.along + b.span &&
+        opening.sill >= b.sill - 1 &&
+        opening.sill + opening.height <= b.sill + b.height + 1,
+    )
+    if (host) return { start: host.along, end: host.along + host.span, startBump: true, endBump: true }
+  }
   const reach = opening.kind === 'bump' ? Math.max(0, opening.depth) : 0
   const length = wallLength(room, opening.wall)
   let start = 0
@@ -231,6 +331,8 @@ export const OPENING_NAME: Record<RoomOpeningKind, string> = {
   bump: 'Издатина',
   socket: 'Контакт',
   socket2: 'Двоен контакт',
+  socket3: 'Троен контакт',
+  radiator: 'Радиатор',
   switch: 'Ключ за лампата',
 }
 
@@ -241,6 +343,8 @@ export const OPENING_COLOR: Record<RoomOpeningKind, string> = {
   bump: '#ebe6dc',
   socket: '#f5f5f4',
   socket2: '#f5f5f4',
+  socket3: '#f5f5f4',
+  radiator: '#f4f4f2',
   switch: '#f5f5f4',
 }
 
@@ -255,6 +359,7 @@ export const OPENING_SWATCHES = [
 
 /** Colours sockets and switches come in. */
 export const FIXTURE_SWATCHES = [
+  { name: 'Сиво-син (като на снимката)', color: '#7f8e98' },
   { name: 'Бял', color: '#f5f5f4' },
   { name: 'Крем', color: '#ede3cf' },
   { name: 'Сребрист', color: '#c3c7cc' },
@@ -273,8 +378,22 @@ export const BUMP_SWATCHES = [
   { name: 'Маслено', color: '#8a9478' },
 ]
 
+/** Radiator paints: white, and the warm cream of the one in the room's photo. */
+export const RADIATOR_SWATCHES = [
+  { name: 'Бял', color: '#f4f4f2' },
+  { name: 'Кремав (като на снимката)', color: '#ece3d2' },
+  { name: 'Сив', color: '#9aa0a6' },
+  { name: 'Антрацит', color: '#43474d' },
+]
+
 export function swatchesFor(kind: RoomOpeningKind) {
-  return isFixture(kind) ? FIXTURE_SWATCHES : kind === 'bump' ? BUMP_SWATCHES : OPENING_SWATCHES
+  return isFixture(kind)
+    ? FIXTURE_SWATCHES
+    : kind === 'bump'
+      ? BUMP_SWATCHES
+      : kind === 'radiator'
+        ? RADIATOR_SWATCHES
+        : OPENING_SWATCHES
 }
 
 /** Gap from the top of the opening (or plate) up to the ceiling. */
@@ -357,8 +476,10 @@ export function clampOpening(room: RoomBox, opening: RoomOpening): RoomOpening {
   const length = wallLength(room, opening.wall)
   if (isFixture(opening.kind)) {
     const size = FIXTURE_SIZE[opening.kind]
-    return {
-      ...opening,
+    const { offset: _offset, ...rest } = opening
+    void _offset
+    const placed = {
+      ...rest,
       span: size.span,
       height: size.height,
       sill: Math.max(0, Math.min(room.height - size.height, Math.round(opening.sill))),
@@ -366,8 +487,13 @@ export function clampOpening(room: RoomBox, opening: RoomOpening): RoomOpening {
       depth: 0,
       color: openingColor(opening),
     }
+    // On a bump's face it stands out with it.
+    const mount = bumpMount(room as { openings?: RoomOpening[] }, placed)
+    return mount > 0 ? { ...placed, offset: mount } : placed
   }
-  const span = Math.max(120, Math.min(Math.max(120, length - 40), Math.round(opening.span)))
+  // A radiator can be a single 80 mm section; an opening is at least 120 mm.
+  const least = opening.kind === 'radiator' ? RADIATOR_SECTION : 120
+  const span = Math.max(least, Math.min(Math.max(least, length - 40), Math.round(opening.span)))
   // A bump may run from the floor right up to the ceiling.
   const height = Math.max(120, Math.min(opening.kind === 'bump' ? room.height : room.height - 40, Math.round(opening.height)))
   const sill = opening.kind === 'door' ? 0 : Math.max(0, Math.min(room.height - height, Math.round(opening.sill)))
@@ -378,7 +504,9 @@ export function clampOpening(room: RoomBox, opening: RoomOpening): RoomOpening {
       ? { image: opening.image, imageSize: Math.max(50, Math.min(5000, Math.round(opening.imageSize ?? 1000))) }
       : {}
   const depth =
-    opening.kind === 'niche'
+    opening.kind === 'radiator'
+      ? RADIATOR_DEPTH
+      : opening.kind === 'niche'
       ? Math.max(40, Math.min(800, Math.round(opening.depth || 220)))
       : opening.kind === 'bump'
         ? Math.max(20, Math.min(2000, Math.round(opening.depth || 300)))
@@ -422,6 +550,7 @@ export function parseOpenings(raw: unknown): RoomOpening[] | undefined {
       ...(kind === 'door' && row.terrace === true ? { terrace: true } : {}),
       ...((kind === 'door' || kind === 'window') && row.handle === 'left' ? { handle: 'left' as const } : {}),
       ...((kind === 'door' || kind === 'window') && (row.sashes === 1 || row.sashes === 2) ? { sashes: row.sashes } : {}),
+      ...(isFixture(kind) && typeof row.insert === 'string' && HEX.test(row.insert) ? { insert: row.insert.toLowerCase() } : {}),
       ...(kind === 'bump' && imageOf(row.image)
         ? { image: imageOf(row.image), imageSize: whole(row.imageSize, 1000) }
         : {}),

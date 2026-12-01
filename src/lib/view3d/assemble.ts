@@ -115,7 +115,9 @@ function addBox(
     geo,
     solid.mirrorGlass
       ? mirrorFaces(bin)
-      : boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor),
+      : solid.metal
+        ? metalMaterial(solid.color, bin, 0.38)
+        : boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor),
   )
   mesh.position.set(solid.x + solid.w / 2, -(solid.y + solid.h / 2), -(solid.z + solid.d / 2))
   mesh.castShadow = true

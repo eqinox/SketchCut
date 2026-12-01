@@ -25,8 +25,14 @@ export type SceneSolid =
       mirrorGlass?: boolean
       /** Which piece of the cabinet this is, so a click can give it its own board. */
       piece?: string
-      /** For the assembly film: a part with no piece name that belongs to this stage. */
-      assembly?: 'feet' | 'mirror' | 'slide'
+      /**
+       * For the assembly film: a part with no piece name that belongs to this stage. 'detail' is
+       * only for the 3D picture (a drawer's bottom, the profiles and rollers of a slide): the film
+       * makes those itself.
+       */
+      assembly?: 'feet' | 'mirror' | 'slide' | 'detail'
+      /** Drawn as metal (a slide's steel), not as a board. */
+      metal?: boolean
     }
   | {
       kind: 'door'

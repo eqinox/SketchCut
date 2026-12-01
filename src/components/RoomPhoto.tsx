@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CabinetPreview } from '@/components/CabinetPreview'
-import { Board, createDrawCam } from '@/lib/cabinets/draw-3d'
-import { DrawPlaceContext, SceneCaptureContext, createCaptureStore, type CaptureStore, type SceneSolid } from '@/lib/cabinets/scene-solids'
+import { HINGE_OPEN_DEG } from '@/lib/cabinets/draw-3d'
+import { hingeOffsetsFromTop } from '@/lib/cabinets/hardware'
+import {
+  DrawPlaceContext,
+  SceneCaptureContext,
+  createCaptureStore,
+  useCaptureSolid,
+  type CaptureStore,
+  type SceneSolid,
+} from '@/lib/cabinets/scene-solids'
 import {
   arrangeMany,
   attachmentTouchesHost,
@@ -20,12 +28,15 @@ import {
   OPENING_NAME,
   WALL_NAME,
   clampOpening,
-  fixtureAt,
   isFixture,
+  placeAt,
+  placedByClick,
+  RADIATOR_SECTION,
   openingColor,
   openingTop,
   openingsIn,
   swatchesFor,
+  fixtureInsert,
   sashCount,
   windowFrame,
   alongForFar,
@@ -117,19 +128,7 @@ function CabinetCapture({
               <MemberPreview cabinet={group.host.cabinet} finishes={finishes} hideDoors={group.host.hideDoors} />
             </DrawPlaceContext.Provider>
             {group.doors.map((door) => (
-              <Board
-                key={`${door.x}-${door.y}-${door.w}`}
-                x={door.x}
-                y={door.y}
-                z={0}
-                w={door.w}
-                h={door.h}
-                d={18}
-                color={group.doorColor}
-                cam={createDrawCam({ ox: 0, oy: 0 })}
-                faces={{ front: true, top: true, right: true }}
-                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
-              />
+              <SpanDoor key={`${door.x}-${door.y}-${door.w}`} door={door} color={group.doorColor} />
             ))}
           </>
         ) : (
@@ -138,6 +137,36 @@ function CabinetCapture({
       </div>
     </SceneCaptureContext.Provider>
   )
+}
+
+/**
+ * A door over the whole joined cabinet (wardrobe and top cabinet together): a real hinged door in
+ * 3D, so a click opens it first, and only then the drawers behind it. The hinges are on the side
+ * away from its handle.
+ */
+function SpanDoor({
+  door,
+  color,
+}: {
+  door: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku }
+  color: string
+}) {
+  const side = door.at === 'left' ? 'right' : 'left'
+  useCaptureSolid({
+    kind: 'door',
+    hingeX: side === 'left' ? door.x : door.x + door.w,
+    y: door.y,
+    z: 0,
+    width: door.w,
+    height: door.h,
+    thickness: 18,
+    side,
+    openDeg: HINGE_OPEN_DEG,
+    color,
+    hingeFromTop: hingeOffsetsFromTop(door.h),
+    pull: door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku },
+  })
+  return null
 }
 
 function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[], finishes: BoardFinish[]) {
@@ -479,7 +508,12 @@ export function RoomPhoto({
       // Ours: the camera must not turn or slide while this drag goes on.
       event.stopPropagation()
       event.preventDefault()
-      if (hit.kind === 'opening') {
+      // A socket or switch tool on a bump puts it on the bump's face, not picks the bump.
+      const onBump =
+        hit.kind === 'opening' &&
+        isFixture(toolRef.current as RoomOpeningKind) &&
+        openingsIn(roomRef.current).some((item) => item.id === hit.id && item.kind === 'bump')
+      if (hit.kind === 'opening' && !onBump) {
         const opening = openingsIn(roomRef.current).find((item) => item.id === hit.id)
         if (!opening) return
         drag = {
@@ -495,10 +529,10 @@ export function RoomPhoto({
       }
       const kind = toolRef.current
       if (kind === 'look') return
-      if (isFixture(kind)) {
-        // A socket or a switch goes where the click is; holding on, it can be pulled to the exact spot.
+      if (placedByClick(kind)) {
+        // A socket, a switch or a radiator goes where the click is; holding on, it can be pulled to the exact spot.
         const roomNow = roomRef.current
-        const made = fixtureAt(roomNow, kind, hit.wall, hit.along, hit.up, generateId())
+        const made = placeAt(roomNow, kind, hit.wall, hit.along, hit.up, generateId())
         onChangeRef.current({ ...roomNow, openings: [...openingsIn(roomNow), made] })
         setSelectedId(made.id)
         drag = {
@@ -536,7 +570,13 @@ export function RoomPhoto({
       const roomNow = roomRef.current
       const kind = held.opening.kind
       if (held.mode === 'move') {
-        const aim = studioRef.current?.aimWall(event.clientX, event.clientY)
+        // A socket or switch follows the face under the pointer (the wall or a bump's face); the
+        // rest follow the wall plane.
+        let aim = studioRef.current?.aimWall(event.clientX, event.clientY) ?? null
+        if (isFixture(kind)) {
+          const under = studioRef.current?.hit(event.clientX, event.clientY, held.opening.id)
+          if (under && under.kind !== 'busy') aim = { wall: under.wall, along: under.along, up: under.up }
+        }
         if (!aim) return
         held.opening = clampOpening(roomNow, {
           ...held.opening,
@@ -635,7 +675,7 @@ export function RoomPhoto({
     // picture holds the picked window, door, socket or switch, and a line says what the tool does.
     const toolHint =
       editOpenings && tool !== 'look'
-        ? isFixture(tool)
+        ? placedByClick(tool)
           ? `Кликни на стената, където да е ${OPENING_NAME[tool].toLowerCase()}. Задръж и дърпай, за да го нагласиш.`
           : tool === 'bump'
             ? 'Дръпни по стената от къде до къде да е издатината. Излиза 30 см и стига до тавана; после го смени в кутийката.'
@@ -865,6 +905,10 @@ function OpeningBox({
         {!fixture && field('Височина', opening.height, (height) => onPatch({ height }))}
         {opening.kind === 'niche' && field('Дълбочина', opening.depth, (depth) => onPatch({ depth }))}
         {opening.kind === 'bump' && field('Колко излиза', opening.depth, (depth) => onPatch({ depth }))}
+        {opening.kind === 'radiator' &&
+          field('Брой секции', Math.max(1, Math.round(opening.span / RADIATOR_SECTION)), (n) =>
+            onPatch({ span: Math.max(1, Math.round(n)) * RADIATOR_SECTION }),
+          )}
       </div>
       <div className={opening.kind === 'door' ? 'hidden' : 'mt-2'}>
         <RoomSwatchPicker
@@ -880,6 +924,18 @@ function OpeningBox({
         {opening.image && (
           <div className="mt-1.5 grid grid-cols-2 gap-1.5">
             {field('Шарката през (мм)', opening.imageSize ?? 1000, (imageSize) => onPatch({ imageSize }))}
+          </div>
+        )}
+        {isFixture(opening.kind) && (
+          <div className="mt-2">
+            <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'switch' ? 'Клавиш' : 'Вътрешна част'}</p>
+            <RoomSwatchPicker
+              label={opening.kind === 'switch' ? 'Клавиш' : 'Вътрешна част'}
+              small
+              value={fixtureInsert(opening)}
+              swatches={INSERT_SWATCHES}
+              onPick={(look) => onPatch({ insert: look.color })}
+            />
           </div>
         )}
         {(opening.kind === 'window' || opening.kind === 'door') && (
@@ -969,6 +1025,15 @@ function OpeningBox({
     </div>
   )
 }
+
+/** Colours for a socket's face or a switch's rocker. */
+const INSERT_SWATCHES = [
+  { name: 'Тъмен (като на снимката)', color: '#4a463e' },
+  { name: 'Като рамката: бял', color: '#f5f5f4' },
+  { name: 'Сиво-син', color: '#7f8e98' },
+  { name: 'Антрацит', color: '#43474d' },
+  { name: 'Черен', color: '#1c1c1f' },
+]
 
 function MmField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
   return (

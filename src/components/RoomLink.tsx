@@ -1,5 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
+import { formatEur } from '@/lib/cabinets'
+import { PULL_CHOICES } from '@/lib/cabinets/pulls'
+import { fetchClientReplies, type ClientChoices, type ClientReply } from '@/lib/client-room'
+import { captureVariant, variantFinishIds, variantMatches, type ColorVariant } from '@/lib/color-variants'
+import { generateId } from '@/lib/utils'
+import { deleteClientReply } from '@/lib/firebase'
+import { resolveBoardFinish } from '@/lib/kronospan-color'
+import { PLAIN_BOARD } from '@/lib/project-colors'
 import { buildRoomShare, publishRoomShare, savePreview, type OwnerPricing } from '@/lib/room-share'
 import type { RoomPlan } from '@/lib/room'
 import type { CabinetInstance } from '@/types'
@@ -14,6 +22,9 @@ export function RoomLink({
   finishes,
   userId,
   pricing,
+  onApplyChoices,
+  onShowVariant,
+  onVariantsChange,
 }: {
   room: RoomPlan
   cabinets: CabinetInstance[]
@@ -21,6 +32,12 @@ export function RoomLink({
   userId: string | null
   /** The workshop's prices. Without them the link cannot show a price. */
   pricing?: OwnerPricing | null
+  /** Puts a client's choice on this project. */
+  onApplyChoices?: (choices: ClientChoices) => void
+  /** Puts a saved variant back on the project. */
+  onShowVariant?: (variant: ColorVariant) => void
+  /** Saves the list of variants with the project. */
+  onVariantsChange?: (variants: ColorVariant[]) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [url, setUrl] = useState('')
@@ -69,6 +86,15 @@ export function RoomLink({
         Клиентът отваря само 3D стаята на цял екран. Ходи из нея като в игра, отваря вратите и чекмеджетата, пали лампата,
         сменя ден и нощ, пробва други цветове и дръжки. В твоя проект нищо не се променя.
       </p>
+      {onVariantsChange && (
+        <VariantList
+          variants={room.variants ?? []}
+          cabinets={cabinets}
+          finishes={finishes}
+          onChange={onVariantsChange}
+          onShow={onShowVariant}
+        />
+      )}
       <div className="mt-2 flex flex-col gap-1.5 text-sm">
         <label className="flex items-center gap-2">
           <input
@@ -127,6 +153,276 @@ export function RoomLink({
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
+      {userId && <ClientReplies userId={userId} finishes={finishes} onApply={onApplyChoices} />}
+    </div>
+  )
+}
+
+/**
+ * Ready colour variants for the client: the project's colours saved as they are now, then changed
+ * (whole colour groups, or one side in another colour) and saved again. They go with the link.
+ */
+function VariantList({
+  variants,
+  cabinets,
+  finishes,
+  onChange,
+  onShow,
+}: {
+  variants: ColorVariant[]
+  cabinets: CabinetInstance[]
+  finishes: BoardFinish[]
+  onChange: (variants: ColorVariant[]) => void
+  onShow?: (variant: ColorVariant) => void
+}) {
+  const [asking, setAsking] = useState<string | null>(null)
+  const current = variants.find((variant) => variantMatches(cabinets, variant))
+  const full = variants.length >= 8
+  const add = () => {
+    if (full) return
+    onChange([...variants, captureVariant(cabinets, generateId(), `Вариант ${variants.length + 1}`)])
+  }
+  const patch = (id: string, next: Partial<ColorVariant>) => onChange(variants.map((variant) => (variant.id === id ? { ...variant, ...next } : variant)))
+  return (
+    <div className="mt-3 rounded-md border border-[var(--color-border)] p-2">
+      <h5 className="text-sm font-semibold">Варианти на цветовете за клиента</h5>
+      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+        Запази цветовете на проекта като вариант. После ги смени — цяла група от «Цветове на проекта» или отделна страница с
+        десен бутон в 3D — и запази следващия. Клиентът превключва вариантите от бутона «Варианти» в линка. След промяна
+        направи линка наново.
+      </p>
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {variants.map((variant) => {
+          const ids = variantFinishIds(variant)
+          const isNow = current?.id === variant.id
+          return (
+            <li key={variant.id} className="rounded-md border border-[var(--color-border)] p-1.5 text-sm">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  value={variant.name}
+                  maxLength={60}
+                  aria-label="Име на варианта"
+                  className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-sm text-neutral-900"
+                  onChange={(event) => patch(variant.id, { name: event.target.value })}
+                />
+                <span className="flex gap-0.5" aria-hidden>
+                  {ids.slice(0, 6).map((id) => (
+                    <FinishDot key={id} finishes={finishes} id={id} />
+                  ))}
+                </span>
+                {isNow && <span className="rounded bg-emerald-100 px-1.5 text-xs text-emerald-900">сега в проекта</span>}
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {onShow && !isNow && (
+                  <button type="button" className="rounded-md border border-neutral-400 bg-white px-2 py-0.5 text-xs text-neutral-900" onClick={() => onShow(variant)}>
+                    Покажи в проекта
+                  </button>
+                )}
+                {!isNow && (
+                  <button
+                    type="button"
+                    className="rounded-md border border-neutral-300 px-2 py-0.5 text-xs"
+                    title="Този вариант става като цветовете в проекта сега"
+                    onClick={() => patch(variant.id, { looks: captureVariant(cabinets, variant.id, variant.name).looks })}
+                  >
+                    Запиши сегашните цветове тук
+                  </button>
+                )}
+                {asking === variant.id ? (
+                  <>
+                    <span className="self-center text-xs">Да го изтрия ли?</span>
+                    <button
+                      type="button"
+                      className="rounded-md border border-red-700 bg-red-700 px-2 py-0.5 text-xs text-white"
+                      onClick={() => {
+                        setAsking(null)
+                        onChange(variants.filter((item) => item.id !== variant.id))
+                      }}
+                    >
+                      Да, изтрий
+                    </button>
+                    <button type="button" className="rounded-md border border-neutral-300 px-2 py-0.5 text-xs" onClick={() => setAsking(null)}>
+                      Не
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="rounded-md border border-neutral-300 px-2 py-0.5 text-xs" onClick={() => setAsking(variant.id)}>
+                    Изтрий
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      <button
+        type="button"
+        className="mt-2 rounded-md border border-neutral-400 bg-white px-3 py-1.5 text-sm text-neutral-900 disabled:opacity-50"
+        disabled={full || !!current}
+        title={current ? `Цветовете сега са като „${current.name}“: смени нещо, за да запазиш нов вариант.` : undefined}
+        onClick={add}
+      >
+        + Запази сегашните цветове като вариант
+      </button>
+      {current && variants.length > 0 && (
+        <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Смени цветове в проекта, за да запазиш следващ вариант.</p>
+      )}
+    </div>
+  )
+}
+
+function finishName(finishes: BoardFinish[], id: string): string {
+  if (id === PLAIN_BOARD) return 'Обикновена плоча'
+  return resolveBoardFinish(finishes, id)?.name ?? (id || 'без цвят')
+}
+
+function FinishDot({ finishes, id }: { finishes: BoardFinish[]; id: string }) {
+  const finish = id ? resolveBoardFinish(finishes, id) : undefined
+  return (
+    <span
+      aria-hidden
+      className="inline-block h-4 w-4 shrink-0 overflow-hidden rounded border border-neutral-400 align-middle"
+      style={{ background: finish?.color ?? '#c4a574' }}
+    >
+      {finish?.image ? <img src={finish.image} alt="" className="h-full w-full object-cover" /> : null}
+    </span>
+  )
+}
+
+/** What clients sent from their links («Изпрати избора»): newest first, to put on the project or delete. */
+function ClientReplies({
+  userId,
+  finishes,
+  onApply,
+}: {
+  userId: string
+  finishes: BoardFinish[]
+  onApply?: (choices: ClientChoices) => void
+}) {
+  const [replies, setReplies] = useState<ClientReply[] | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  // The reply waiting for a second click to be deleted (asked on the page: some browsers block pop-ups).
+  const [asking, setAsking] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      setReplies(await fetchClientReplies(userId))
+    } catch (problem) {
+      setError(problem instanceof Error && problem.message ? problem.message : 'Изборите не се заредиха.')
+    } finally {
+      setLoading(false)
+    }
+  }, [userId])
+
+  useEffect(() => {
+    let cancel = false
+    fetchClientReplies(userId)
+      .then((rows) => {
+        if (!cancel) setReplies(rows)
+      })
+      .catch((problem: unknown) => {
+        if (!cancel) setError(problem instanceof Error && problem.message ? problem.message : 'Изборите не се заредиха.')
+      })
+    return () => {
+      cancel = true
+    }
+  }, [userId])
+
+  const remove = async (id: string) => {
+    setAsking(null)
+    try {
+      await deleteClientReply(userId, id)
+      setReplies((rows) => rows?.filter((row) => row.id !== id) ?? null)
+    } catch (problem) {
+      setError(problem instanceof Error && problem.message ? problem.message : 'Не се изтри.')
+    }
+  }
+
+  return (
+    <div className="mt-4">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold">
+          Избор от клиенти{replies && replies.length > 0 ? ` (${replies.length})` : ''}
+        </h4>
+        <button
+          type="button"
+          className="rounded-md border border-neutral-300 px-2 py-1 text-xs disabled:opacity-50"
+          disabled={loading}
+          onClick={() => void load()}
+        >
+          {loading ? 'Зарежда…' : 'Обнови'}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете и дръжките
+        в този проект (може да се върне с «Назад»).
+      </p>
+      {error && <p className="mt-2 text-sm text-[var(--color-destructive)]">{error}</p>}
+      {replies && replies.length === 0 && <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">Още няма изпратени избори.</p>}
+      <ul className="mt-2 flex flex-col gap-2">
+        {replies?.map((reply) => {
+          const swaps = Object.entries(reply.choices.colors)
+          const handle = reply.choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === reply.choices.handle)?.name ?? reply.choices.handle) : null
+          const nothing = swaps.length === 0 && !handle
+          return (
+            <li key={reply.id} className="rounded-md border border-[var(--color-border)] p-2 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <span className="font-medium">{reply.name || 'Без име'}</span>
+                <span className="text-xs text-[var(--color-muted-foreground)]">
+                  {reply.createdAt ? new Date(reply.createdAt).toLocaleString('bg-BG', { dateStyle: 'short', timeStyle: 'short' }) : ''}
+                </span>
+              </div>
+              {reply.choices.variant && <p className="mt-1">Вариант: <span className="font-medium">{reply.variantName || 'без име'}</span></p>}
+              {nothing && !reply.choices.variant && <p className="mt-1">Харесва го както е в проекта.</p>}
+              {swaps.map(([from, to]) => (
+                <p key={from} className="mt-1 flex flex-wrap items-center gap-1">
+                  <FinishDot finishes={finishes} id={from} />
+                  <span>{finishName(finishes, from)}</span>
+                  <span aria-hidden>→</span>
+                  <FinishDot finishes={finishes} id={to} />
+                  <span className="font-medium">{finishName(finishes, to)}</span>
+                </p>
+              ))}
+              {handle && <p className="mt-1">Дръжки: {handle}</p>}
+              {reply.price != null && <p className="mt-1">Цена, която видя: {formatEur(reply.price)}</p>}
+              {reply.note && <p className="mt-1 rounded bg-[var(--color-muted)] px-2 py-1 whitespace-pre-wrap">{reply.note}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {onApply && (!nothing || !!reply.choices.variant) && (
+                  <button
+                    type="button"
+                    className="rounded-md border border-neutral-400 bg-white px-2 py-1 text-xs text-neutral-900"
+                    onClick={() => onApply(reply.choices)}
+                  >
+                    Сложи в проекта
+                  </button>
+                )}
+                {asking === reply.id ? (
+                  <>
+                    <span className="self-center text-xs">Да го изтрия ли?</span>
+                    <button
+                      type="button"
+                      className="rounded-md border border-red-700 bg-red-700 px-2 py-1 text-xs text-white"
+                      onClick={() => void remove(reply.id)}
+                    >
+                      Да, изтрий
+                    </button>
+                    <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(null)}>
+                      Не
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(reply.id)}>
+                    Изтрий
+                  </button>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

@@ -182,18 +182,122 @@ type DrawerHardware = {
   slideLength: number
   soft: boolean
   sideColor: string
+  /** The drawer's hardboard bottom: the same as the cabinet's back (white in the coloured picture). */
+  bottomColor: string
+}
+
+type Box3 = Extract<SceneSolid, { kind: 'box' }>
+
+/** Colours of the slides: the cream epoxy of roller slides, the zinc of the concealed soft-close ones. */
+const ROLLER_EPOXY = '#eeebe2'
+const ROLLER_NYLON = '#fbfaf7'
+const SOFT_STEEL = '#c3c7cc'
+const SOFT_STEEL_DARK = '#9aa0a7'
+const SOFT_PLASTIC = '#3b3e43'
+
+/**
+ * The cabinet half of one slide, as it looks: `u` runs from the carcass side into the opening, `yBot`
+ * is the lower edge of the drawer box's sides, `z` the front end, `length` along the depth.
+ *
+ * Roller (epoxy): a cream L-profile on the side with a lip below and a white roller at the front.
+ * Soft-close (concealed): a zinc profile under the drawer box, a plastic damper at the back.
+ */
+function slideCabinetParts(
+  kind: 'roller' | 'soft',
+  sideX: number,
+  inward: 1 | -1,
+  yBot: number,
+  z: number,
+  length: number,
+): Box3[] {
+  const at = (u0: number, u1: number) => (inward > 0 ? { x: sideX + u0, w: u1 - u0 } : { x: sideX - u1, w: u1 - u0 })
+  const box = (u0: number, u1: number, y: number, h: number, z0: number, d: number, color: string, extra: Partial<Box3> = {}): Box3 => ({
+    kind: 'box',
+    ...at(u0, u1),
+    y,
+    h,
+    z: z0,
+    d,
+    color,
+    assembly: 'detail',
+    ...extra,
+  })
+  if (kind === 'roller') {
+    return [
+      // The web on the side (the bench line is its lower edge), the bent lip at the top,
+      // the channel at the bottom the drawer's runner rides in, and the roller at the front.
+      box(0, 2, yBot - 28, 28, z, length, ROLLER_EPOXY, { assembly: 'slide' }),
+      box(0, 7, yBot - 28, 2, z, length, ROLLER_EPOXY),
+      box(0, 10, yBot - 2, 2, z, length, ROLLER_EPOXY),
+      box(2, 10, yBot - 20, 17, z + 8, 18, ROLLER_NYLON),
+      box(4, 8, yBot - 13, 4, z + 13, 8, '#c9c6bd'),
+    ]
+  }
+  // Concealed: the bracket on the side (its lower edge is the bench line), the channel under the
+  // drawer box, and the damper at the back.
+  return [
+    box(0, 2, yBot - 18, 18, z, length, SOFT_STEEL, { assembly: 'slide', metal: true }),
+    box(0, 30, yBot + 8, 2, z, length, SOFT_STEEL, { metal: true }),
+    box(24, 30, yBot + 2, 8, z, length, SOFT_STEEL, { metal: true }),
+    box(6, 24, yBot + 10, 7, z + Math.max(0, length - 110), 90, SOFT_PLASTIC),
+  ]
+}
+
+/**
+ * The drawer half of the slide, which comes out with the drawer: `u` from the carcass side, the
+ * box's side starting at `gap`.
+ */
+function slideDrawerParts(
+  kind: 'roller' | 'soft',
+  sideX: number,
+  inward: 1 | -1,
+  gap: number,
+  thickness: number,
+  yBot: number,
+  z: number,
+  length: number,
+  slide: { id: string; travel: number },
+): Box3[] {
+  const at = (u0: number, u1: number) => (inward > 0 ? { x: sideX + u0, w: u1 - u0 } : { x: sideX - u1, w: u1 - u0 })
+  const box = (u0: number, u1: number, y: number, h: number, z0: number, d: number, color: string, metal = false): Box3 => ({
+    kind: 'box',
+    ...at(u0, u1),
+    y,
+    h,
+    z: z0,
+    d,
+    color,
+    slide,
+    assembly: 'detail',
+    ...(metal ? { metal: true } : {}),
+  })
+  if (kind === 'roller') {
+    // An L under the box's side: the flange under it, a short web up its outside, and the roller at the back.
+    return [
+      box(gap - 1.5, gap + thickness, yBot, 1.5, z, length, ROLLER_EPOXY),
+      box(gap - 1.5, gap, yBot - 16, 16, z, length, ROLLER_EPOXY),
+      box(gap - 9, gap - 1.5, yBot - 16, 14, z + length - 24, 18, ROLLER_NYLON),
+    ]
+  }
+  // The inner runner the box sits on, and the locking clip under the front.
+  return [
+    box(4, 24, yBot + 2, 6, z, length, SOFT_STEEL_DARK, true),
+    box(2, 34, yBot, 10, z + 15, 32, SOFT_PLASTIC),
+  ]
 }
 
 const DrawerHardwareContext = React.createContext<DrawerHardware | null>(null)
 
 function drawerHardwareValue(
   p: { width: number; slideLength: number; slideKind: KitchenBaseParams['slideKind']; colors: { side: string } },
+  bottomColor: string = DEFAULT_HARDBOARD_COLOR,
 ): DrawerHardware {
   return {
     cabinetWidth: p.width,
     slideLength: p.slideLength,
     soft: isSoftCloseSlide(p.slideKind),
     sideColor: p.colors.side,
+    bottomColor,
   }
 }
 const HideDoorsContext = React.createContext(false)
@@ -261,6 +365,8 @@ function depthMark(ox: number, edgeY: number, dx: number, dy: number, gap: numbe
   }
 }
 const SLIDE_PROFILE_H = 18
+/** A drawer's hardboard bottom. */
+const DRAWER_BOTTOM_MM = 3
 const SLIDE_FRONT_INSET = 28
 const SLIDE_STROKE = 10
 export const FRONT_FILL = '#c4a06a'
@@ -356,24 +462,31 @@ function drawerSlideWorldX(layout: InteriorLayout, sourceId: string, thickness: 
 }
 
 function SlideBar({
-  x,
-  y,
+  sideX,
+  inward,
+  yBot,
   z,
   length,
-  h,
+  soft,
 }: {
-  x: number
-  y: number
+  /** The carcass side's inner face. */
+  sideX: number
+  /** 1: the opening is to the right of the side; -1: to its left. */
+  inward: 1 | -1
+  /** Lower edge of the drawer box's sides. */
+  yBot: number
   z: number
   length: number
-  h: number
+  soft: boolean
 }) {
-  useCaptureSolid(
-    length > 1
-      ? { kind: 'box', x, y, z, w: 14, h, d: length, color: '#8b919a', assembly: 'slide' }
-      : null,
+  if (length <= 1) return null
+  return (
+    <>
+      {slideCabinetParts(soft ? 'soft' : 'roller', sideX, inward, yBot, z, length).map((part, index) => (
+        <CaptureOnly key={index} solid={part} />
+      ))}
+    </>
   )
-  return null
 }
 
 function columnsWithDrawers(layout: InteriorLayout): Set<number> {
@@ -506,13 +619,14 @@ function DrawerSlidesOnCabinet({
           const slideFont = scaledDimFont(Math.max(32, Math.min(slideLength * 0.1, 56)), fontScale)
           return (
             <g key={`slide-${src.id}-${i}`}>
-              <SlideBar x={x} y={yTopS} z={startZ} length={drawn} h={SLIDE_PROFILE_H} />
+              <SlideBar sideX={x} inward={1} yBot={yBot} z={startZ} length={drawn} soft={isSoftCloseSlide(slideKind)} />
               <SlideBar
-                x={x + Math.max(0, openingW - 14)}
-                y={yTopS}
+                sideX={x + openingW}
+                inward={-1}
+                yBot={yBot}
                 z={startZ}
                 length={drawn}
-                h={SLIDE_PROFILE_H}
+                soft={isSoftCloseSlide(slideKind)}
               />
               <g stroke={SLIDE_STROKE_COLOR} fill="none" strokeWidth={SLIDE_STROKE} strokeLinecap="butt">
                 <line x1={a0.x} y1={a0.y} x2={a1.x} y2={a1.y} />
@@ -806,7 +920,7 @@ function CabinetPreviewView({
   const drawerViews = uniqueDrawerViews(p, layout)
 
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <CoveredTopContext.Provider value={coveredTop}>
     <SuppressOuterDims.Provider value={suppressOuter}>
     <ShowCabinetMarks.Provider value={showMarks}>
@@ -2188,6 +2302,26 @@ function DrawerFront({
       { kind: 'box', x: left + thickness, y: innerTop, z: z0, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
       { kind: 'box', x: left + thickness, y: innerTop, z: z0 + depth - thickness, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
     )
+    // The hardboard bottom, nailed on from below over the whole box (as in the assembly film).
+    const yBot = railTop + sideH
+    parts.push({
+      kind: 'box',
+      x: left,
+      y: yBot,
+      z: z0,
+      w: box.drawerOuterW,
+      h: DRAWER_BOTTOM_MM,
+      d: depth,
+      color: hardware.bottomColor,
+      slide,
+      assembly: 'detail',
+    })
+    // The drawer half of each slide.
+    const kind = hardware.soft ? 'soft' : 'roller'
+    parts.push(
+      ...slideDrawerParts(kind, openingX, 1, box.sideGapEach, thickness, yBot, z0, depth, slide),
+      ...slideDrawerParts(kind, openingX + openingW, -1, box.sideGapEach, thickness, yBot, z0, depth, slide),
+    )
   }
   return (
     <>
@@ -3321,7 +3455,7 @@ function KitchenWallPreview({
   const shelfHole = wallShelfHole(p, m.innerW, shelfPanelDepth(m.sideD, p.thickness, shelfFrontInsetMm(p)))
 
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <div className={cn('flex flex-col gap-3', className)}>
       <FrontDrawing title="3D Изглед отпред">
           <WallFront3DView
@@ -3841,7 +3975,7 @@ function PlinthBoxPreview({
   const counts = layoutCounts(layout)
   const drawerViews = uniqueDrawerViews(p, layout)
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <div className={cn('flex flex-col gap-3', className)}>
       <FrontDrawing title="3D Изглед отпред">
           <PlinthBoxFront3DView

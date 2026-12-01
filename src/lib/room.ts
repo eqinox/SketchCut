@@ -1,4 +1,5 @@
-import { bumpBoxes, openingsIn, parseOpenings, type BumpBox, type RoomOpening, type RoomWall } from '@/lib/room-openings'
+import { parseColorVariants, type ColorVariant } from '@/lib/color-variants'
+import { obstacleBoxes, openingsIn, parseOpenings, type BumpBox, type RoomOpening, type RoomWall } from '@/lib/room-openings'
 
 /** A room the project cabinets are arranged in. Sizes are the clear opening, in mm. */
 
@@ -38,6 +39,8 @@ export interface RoomPlan {
    * An empty list means the walls are plain.
    */
   openings?: RoomOpening[]
+  /** Ready colour variants for the client, saved with the project and sent with the link. */
+  variants?: ColorVariant[]
 }
 
 export const DEFAULT_ROOM: RoomPlan = {
@@ -122,6 +125,7 @@ export function parseRoomPlan(raw: unknown): RoomPlan {
       : {}),
     pieces,
     ...(openings !== undefined ? { openings } : {}),
+    ...(parseColorVariants(rec.variants).length > 0 ? { variants: parseColorVariants(rec.variants) } : {}),
   }
 }
 
@@ -339,7 +343,8 @@ export function clampPiece(
 
 /** The bumps a cabinet standing from `lift` up `h` mm would run into. */
 export function bumpsAt(room: RoomBox, lift: number, h: number): BumpBox[] {
-  return bumpBoxes(room, openingsIn(room)).filter((b) => b.z0 < lift + h - 1 && b.z1 > lift + 1)
+  // Bumps and radiators: a cabinet stops at either as at a wall.
+  return obstacleBoxes(room, openingsIn(room)).filter((b) => b.z0 < lift + h - 1 && b.z1 > lift + 1)
 }
 
 /**
@@ -434,26 +439,58 @@ export function pieceLimits(
   box: { w: number; d: number },
   lift: number,
   h: number,
-): { left: number; right: number; front: number; back: number; leftBump: boolean; rightBump: boolean; frontBump: boolean; backBump: boolean } {
-  const out = { left: 0, right: room.width, front: 0, back: room.depth, leftBump: false, rightBump: false, frontBump: false, backBump: false }
+): {
+  left: number
+  right: number
+  front: number
+  back: number
+  leftBump: boolean
+  rightBump: boolean
+  frontBump: boolean
+  backBump: boolean
+  leftWhat: string
+  rightWhat: string
+  frontWhat: string
+  backWhat: string
+} {
+  const out = {
+    left: 0,
+    right: room.width,
+    front: 0,
+    back: room.depth,
+    leftBump: false,
+    rightBump: false,
+    frontBump: false,
+    backBump: false,
+    /** What stands on each side when it is not the wall: 'издатината' or 'радиатора'. */
+    leftWhat: '',
+    rightWhat: '',
+    frontWhat: '',
+    backWhat: '',
+  }
+  const what = (b: BumpBox) => (b.radiator ? 'радиатора' : 'издатината')
   for (const b of bumpsAt(room, lift, h)) {
     const besideY = spot.y < b.y1 - 1 && spot.y + box.d > b.y0 + 1
     const besideX = spot.x < b.x1 - 1 && spot.x + box.w > b.x0 + 1
     if (besideY && b.x1 <= spot.x + 1 && b.x1 > out.left) {
       out.left = b.x1
       out.leftBump = true
+      out.leftWhat = what(b)
     }
     if (besideY && b.x0 >= spot.x + box.w - 1 && b.x0 < out.right) {
       out.right = b.x0
       out.rightBump = true
+      out.rightWhat = what(b)
     }
     if (besideX && b.y1 <= spot.y + 1 && b.y1 > out.front) {
       out.front = b.y1
       out.frontBump = true
+      out.frontWhat = what(b)
     }
     if (besideX && b.y0 >= spot.y + box.d - 1 && b.y0 < out.back) {
       out.back = b.y0
       out.backBump = true
+      out.backWhat = what(b)
     }
   }
   return out

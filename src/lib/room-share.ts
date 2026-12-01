@@ -37,6 +37,10 @@ export type SharePricing = {
 }
 
 export type RoomShare = {
+  /** Who made the link: the client's choice is sent to them. Missing in the preview. */
+  ownerId?: string
+  /** The link's own id. Missing in the preview. */
+  id?: string
   room: RoomPlan
   cabinets: SharedCabinet[]
   finishes: BoardFinish[]
@@ -255,6 +259,7 @@ export function parseRoomShare(raw: unknown): RoomShare | null {
   if (cabinets.length === 0) return null
   const client = parseClientOptions(row.client)
   return {
+    ...(typeof row.ownerId === 'string' && row.ownerId ? { ownerId: row.ownerId } : {}),
     room: parseRoomPlan(row.room),
     cabinets,
     finishes: parseBoardFinishes(row.finishes),
@@ -278,5 +283,6 @@ export async function fetchRoomShare(id: string): Promise<RoomShare | null> {
   if (!SHARE_ID.test(id)) return null
   const raw = await loadPublicShare(id)
   if (!raw) return null
-  return parseRoomShare(raw)
+  const share = parseRoomShare(raw)
+  return share ? { ...share, id } : null
 }
