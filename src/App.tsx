@@ -791,6 +791,7 @@ function App() {
           onRemoveCabinet={handleRemoveCabinet}
           onSwapColor={handleSwapColor}
           projectPriceEur={projectPrice}
+          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur }}
         />
 
         <div className="flex flex-wrap gap-3">

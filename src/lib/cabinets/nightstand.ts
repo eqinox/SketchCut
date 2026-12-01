@@ -32,6 +32,7 @@ import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS, omitsCuttingEdgingLabor } from '@/lib/settings'
 import {
   collectCabinetAssembly,
+  parseDrawerMeasureLevel,
   type AssemblyTimeSettings,
 } from '@/lib/assembly-time'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
@@ -316,7 +317,13 @@ export function generateNightstand(
 export function generatePlinthCabinet(
   raw: Record<string, unknown>,
   settings: unknown,
-  opts: { topInner: boolean; label: string; forcePlinth?: boolean },
+  opts: {
+    topInner: boolean
+    label: string
+    forcePlinth?: boolean
+    /** Separate boxes side by side (a vanity's pedestals): see `appendZonedInterior`. */
+    benchBoxes?: { x0: number; x1: number }[]
+  },
 ): CabinetGeneratorResult {
   const hardwareSettings = (settings as { hardware?: HardwareSettings; assemblyTime?: AssemblyTimeSettings })?.hardware ?? DEFAULT_HARDWARE_SETTINGS
   const assemblyTimeSettings = (settings as { hardware?: HardwareSettings; assemblyTime?: AssemblyTimeSettings })?.assemblyTime ?? DEFAULT_ASSEMBLY_TIME_SETTINGS
@@ -568,6 +575,7 @@ export function generatePlinthCabinet(
       partitionD: m.partitionD,
       shelfD: m.shelfD,
       frontHeight: m.sliding ? m.innerH : m.frontHeight,
+      benchBoxes: opts.benchBoxes,
     },
     panels,
     hardware,
@@ -610,10 +618,13 @@ export function generatePlinthCabinet(
     shelfCount: interior.shelfCount,
     doorCount: m.sliding ? 0 : interior.doorCount,
     drawerCount: interior.drawerCount,
+    drawerMeasureLevel: parseDrawerMeasureLevel(raw.drawerMeasureLevel),
+    slideStrokes: interior.slideStrokes,
     hasClothesRail: interior.clothesRailCount > 0,
     clothesRailCount: interior.clothesRailCount,
     clothesRailLengthMm: m.innerW,
     fixedShelfCount: interior.fixedShelfCount,
+    bottomBetweenSides: !p.useLegs || opts.topInner === true,
     partitionCount: interior.partitionCount,
     softCloseDrawers: isSoftCloseSlide(p.slideKind),
     externalDoors: p.externalDoors === true || hardwareSettings.externalDoors,

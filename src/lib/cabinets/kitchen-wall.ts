@@ -25,6 +25,7 @@ import { formatMm } from '../utils'
 import type { RuleBlock } from './rule-text'
 import {
   collectCabinetAssembly,
+  parseDrawerMeasureLevel,
   type AssemblyTimeSettings,
 } from '@/lib/assembly-time'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
@@ -284,10 +285,13 @@ export function generateKitchenWall(
     shelfCount: interior.shelfCount,
     doorCount: interior.doorCount,
     drawerCount: interior.drawerCount,
+    drawerMeasureLevel: parseDrawerMeasureLevel(raw.drawerMeasureLevel),
+    slideStrokes: interior.slideStrokes,
     hasClothesRail: interior.clothesRailCount > 0,
     clothesRailCount: interior.clothesRailCount,
     clothesRailLengthMm: m.innerW,
     fixedShelfCount: interior.fixedShelfCount,
+    bottomBetweenSides: KITCHEN_WALL_JOINERY.bottomSides === 'sides-cover-bottom',
     partitionCount: interior.partitionCount,
     softCloseDrawers: isSoftCloseSlide(p.slideKind),
     externalDoors: p.externalDoors === true || hardwareSettings.externalDoors,

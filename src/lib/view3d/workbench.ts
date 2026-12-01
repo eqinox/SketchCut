@@ -14,6 +14,8 @@ import {
   PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
+  SphereGeometry,
   SRGBColorSpace,
   Scene,
   Vector3,
@@ -21,18 +23,57 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { attachJoysticks } from '@/lib/view3d/joysticks'
-import { benchJobs, type BenchGroup, type BenchJob } from '@/lib/bench-plan'
+import { BENCH_TABLE, benchJobs, benchLayout, type BenchGroup, type BenchJob, type BenchLineKind } from '@/lib/bench-plan'
+import { createToolTag } from '@/lib/view3d/tool-tag'
+
+/** What one moment of the bench film is: the label beside the tool says what it costs. */
+export type BenchOp =
+  | `line:${BenchLineKind}`
+  | 'measure'
+  | 'try'
+  | 'cross'
+  | 'point'
+  | 'dent'
+  | 'drill'
+  | 'pin'
+  | 'slide'
+  | 'screw'
+  | 'swap'
 
 export type Workbench = {
+  /** The text beside the tool for each kind of job (null: no label). */
+  setDescribe(describe: ((op: BenchOp, part: number, piece: { index: number; count: number } | null) => string | null) | null): void
   /** Lays the boards out again with the earlier jobs done, and plays job `index` of `benchJobs(group)`. */
   play(index: number, onDone: () => void): void
   /** 1 is the normal pace; higher is faster. */
   setSpeed(speed: number): void
+  /** Jumps the job now playing to this point (0 → 1), back or forward, like a video. */
+  seek(fraction: number): void
+  /** On: every repeat at the slow pace of the first ones, none hurried. Takes effect from the same point. */
+  setAllSlow(on: boolean): void
+  /** On: before each slide line, the fronts are measured with the tape and a slide is tried (the first time). */
+  setMeasureFronts(on: boolean): void
+  /** How far the job has played, 0 → 1. */
+  progress(): number
   dispose(): void
 }
 
 /** One timed piece of a film: `run` is called with 0 → 1 as it goes, and with 1 at the end. */
-type Action = { seconds: number; run: (p: number) => void; focus?: Vector3 | (() => Vector3) }
+type Action = {
+  seconds: number
+  run: (p: number) => void
+  focus?: Vector3 | (() => Vector3)
+  /** How far the camera stays from the focus (default: close in on the tool). */
+  distance?: number
+  /** What is being done, for the label beside the tool. */
+  op?: BenchOp
+  /** The share of the scene's work of this kind that this action is part of (1: all of it). */
+  part?: number
+  /** Which piece of that work this is: the 2nd fixed shelf of 3, the 5th point of 8. */
+  piece?: { index: number; count: number }
+  /** A pencil line: where it runs across the bench, and which board batch it belongs to. */
+  line?: { x: number; batch: number }
+}
 
 /** Boards lie side by side, this far apart. */
 const GAP_MM = 6
@@ -49,6 +90,10 @@ const span = (p: number, a: number, b: number) => clamp01((p - a) / (b - a))
 export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boolean): Workbench {
   const boards = group.boards
   const jobs: BenchJob[] = benchJobs(group)
+  /** Every repeat at the slow pace of the first ones (set from the film's „Всичко бавно“). */
+  let allSlow = false
+  /** The slide spots are new: measure the fronts and try a slide before each line. */
+  let measureFronts = false
   const renderer = new WebGLRenderer({ antialias: true })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
   renderer.outputColorSpace = SRGBColorSpace
@@ -60,6 +105,10 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
   renderer.domElement.style.height = '100%'
   renderer.domElement.style.display = 'block'
   host.appendChild(renderer.domElement)
+  // Beside the tool: what the job is, its time and its price.
+  const tag = createToolTag(host, 76)
+  let describe: ((op: BenchOp, part: number, piece: { index: number; count: number } | null) => string | null) | null = null
+  const tagAt = new Vector3()
 
   const scene = new Scene()
   scene.add(new HemisphereLight(0xffffff, 0xb9b2a6, 1.1))
@@ -114,8 +163,6 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
   const slideMat = soft ? mat('#a9aeb3', 0.35, 0.7) : mat('#f3f2ee', 0.45)
   const wheelMat = mat('#e6d9bb', 0.6)
   const red = mat('#d62a2a', 0.5)
-  const toolBody = mat('#2f6e4a', 0.5)
-  const toolGrip = mat('#25272a', 0.8)
 
   // Tools: each group's origin is the working tip, pointing down.
   const pencil = new Group()
@@ -141,39 +188,90 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
   }
   const hammer = new Group()
   {
-    // Origin at the face of the head; the handle runs off to the right, away from the view.
-    const head = box(28, 28, 110, darkSteel)
-    head.position.y = 14
-    const handle = box(300, 20, 26, wood)
-    handle.position.set(165, 20, 0)
-    hammer.add(head, handle)
+    // Origin at the striking face: the square face points down, the tapered peen up,
+    // and the handle runs off to the right through the middle of the head.
+    const face = box(30, 10, 30, darkSteel)
+    face.position.y = 5
+    const neck = box(24, 60, 24, darkSteel)
+    neck.position.y = 10 + 30
+    // Square frustum: tapers from the body to a narrow peen.
+    const peen = cyl(3, 24 / Math.SQRT2, 38, darkSteel, 4)
+    peen.rotation.y = Math.PI / 4
+    peen.position.y = 70 + 19
+    const handle = box(300, 22, 28, wood)
+    handle.position.set(12 + 150, 52, 0)
+    hammer.add(face, neck, peen, handle)
   }
-  const drill = new Group()
-  {
-    const bit = cyl(2.25, 2.25, 60, steel, 10)
-    bit.position.y = 30
-    const chuck = cyl(13, 13, 40, darkSteel)
-    chuck.position.y = 60 + 20
-    const body = box(64, 64, 170, toolBody)
-    body.position.set(0, 60 + 40 + 32, -40)
-    const grip = box(44, 130, 50, toolGrip)
-    grip.position.set(0, 60 + 40 - 10, -110)
-    drill.add(bit, chuck, body, grip)
+
+  // Cordless drill-driver, standing chuck down: a black ribbed chuck in front of the clutch
+  // ring, the motor housing above, the grip and battery off to the right.
+  // Only `spin` (the bit and the chuck) turns.
+  const toolShell = mat('#e07a1f', 0.55)
+  const rubber = mat('#232427', 0.85)
+  const makeDriver = (bitRadius: number, bitLength: number) => {
+    const tool = new Group()
+    const spin = new Group()
+    const shank = bitLength * 0.55
+    const tip = cyl(bitRadius, bitRadius * 0.35, bitLength - shank, steel, 10)
+    tip.position.y = (bitLength - shank) / 2
+    const hex = cyl(3.2, 3.2, shank, steel, 6)
+    hex.position.y = bitLength - shank / 2
+    const nose = cyl(8, 9, 8, steel, 20)
+    nose.position.y = bitLength + 4
+    const chuck = cyl(17, 13, 42, rubber, 24)
+    chuck.position.y = bitLength + 8 + 21
+    spin.add(tip, hex, nose, chuck)
+    // Ribs on the chuck show it turning.
+    for (let i = 0; i < 8; i++) {
+      const rib = box(3, 36, 5, rubber)
+      const angle = (i / 8) * Math.PI * 2
+      rib.position.set(Math.cos(angle) * 16, bitLength + 8 + 21, Math.sin(angle) * 16)
+      rib.rotation.y = -angle
+      spin.add(rib)
+    }
+    const base = bitLength + 50
+    const clutch = cyl(21, 21, 16, rubber, 24)
+    clutch.position.y = base + 8
+    for (let i = 0; i < 5; i++) {
+      const tick = box(2, 5, 1, toolShell)
+      const angle = Math.PI * 0.15 + i * 0.28
+      tick.position.set(Math.cos(angle) * 21.3, base + 8, Math.sin(angle) * 21.3)
+      tick.rotation.y = -angle
+      tool.add(tick)
+    }
+    const gear = cyl(26, 24, 26, rubber, 24)
+    gear.position.y = base + 16 + 13
+    const housing = cyl(31, 29, 104, toolShell, 24)
+    housing.scale.z = 0.85
+    housing.position.y = base + 42 + 52
+    const cap = cyl(24, 31, 14, rubber, 24)
+    cap.scale.z = 0.85
+    cap.position.y = base + 146 + 7
+    for (let i = 0; i < 3; i++) {
+      const vent = box(1, 18, 22, rubber)
+      vent.position.set(-31.5, base + 118 + i * 9, 0)
+      tool.add(vent)
+    }
+    // Grip: leaves the housing to the right, leaning back toward the rear cap.
+    const lean = 0.28
+    const gripLength = 150
+    const grip = box(gripLength, 46, 40, rubber)
+    grip.rotation.z = lean
+    const root = new Vector3(18, base + 92, 0)
+    grip.position.set(root.x + (Math.cos(lean) * gripLength) / 2, root.y + (Math.sin(lean) * gripLength) / 2, 0)
+    const trigger = box(22, 16, 14, rubber)
+    trigger.rotation.z = lean
+    trigger.position.set(root.x + 22, root.y - 26, 0)
+    const end = new Vector3(root.x + Math.cos(lean) * gripLength, root.y + Math.sin(lean) * gripLength, 0)
+    const pack = box(34, 120, 82, toolShell)
+    pack.position.set(end.x + 6, end.y - 10, 0)
+    const packBase = box(26, 124, 84, rubber)
+    packBase.position.set(end.x + 6 + 30, end.y - 10, 0)
+    tool.add(spin, clutch, gear, housing, cap, grip, trigger, pack, packBase)
+    return { tool, spin }
   }
-  const driver = new Group()
-  {
-    const bit = cyl(3, 3, 40, steel, 8)
-    bit.position.y = 20
-    const chuck = cyl(11, 11, 30, toolGrip)
-    chuck.position.y = 40 + 15
-    const body = box(56, 56, 150, toolBody)
-    body.position.set(0, 40 + 30 + 28, -30)
-    const grip = box(40, 120, 46, toolGrip)
-    grip.position.set(0, 40 + 30 - 20, -90)
-    const battery = box(70, 30, 90, toolGrip)
-    battery.position.set(0, 40 + 30 - 85, -95)
-    driver.add(bit, chuck, body, grip, battery)
-  }
+  const { tool: drill, spin: drillSpin } = makeDriver(2.25, 60)
+  const { tool: driver, spin: driverSpin } = makeDriver(3, 30)
   const tools = [pencil, awl, hammer, drill, driver]
   for (const tool of tools) {
     tool.visible = false
@@ -183,11 +281,14 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
   const table = new Group()
   scene.add(table)
 
-  // The boards side by side across the bench, their top edges (u = 0) in a row.
+  const layout = benchLayout(group)
+  const oneByOne = layout === 'one-by-one'
+  // The boards side by side across the bench, their top edges (u = 0) in a row. One by one,
+  // every board takes the same spot in turn.
   const placed = boards.map((board, index) => {
-    const z = boards.slice(0, index).reduce((sum, item) => sum + item.v + GAP_MM, 0)
+    const z = oneByOne ? 0 : boards.slice(0, index).reduce((sum, item) => sum + item.v + GAP_MM, 0)
     // The two sides: the first one turned round, so the front edges meet in the middle.
-    const mirror = group.mirrorSecond && index === 0 && boards.length > 1
+    const mirror = !oneByOne && group.mirrorSecond && index === 0 && boards.length > 1
     return { board, z, mirror, center: new Vector3(board.u / 2, board.thickness / 2, z + board.v / 2) }
   })
   const totalU = boards.reduce((most, board) => Math.max(most, board.u), 0)
@@ -210,23 +311,189 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
     return local
   }
 
+  // The workshop bench: 2 m long, 90 cm deep, its top level with the boards' underside (y = 0).
+  // Lengthwise the boards run along it; across, the bench is turned and you stand at their bottom edge.
+  const TABLE_H = BENCH_TABLE.heightMm
+  const floorY = -TABLE_H
+  const tableX = layout === 'across' ? BENCH_TABLE.depthMm : BENCH_TABLE.widthMm
+  const tableZ = layout === 'across' ? BENCH_TABLE.widthMm : BENCH_TABLE.depthMm
+  const tableCenter = new Vector3(totalU / 2, 0, totalV / 2)
+  {
+    const benchWood = mat('#8a6a45', 0.75)
+    const top = box(tableX, 40, tableZ, benchWood)
+    top.position.set(tableCenter.x, -20, tableCenter.z)
+    table.add(top)
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const leg = box(60, TABLE_H - 40, 60, benchWood)
+        leg.position.set(tableCenter.x + sx * (tableX / 2 - 60), floorY + (TABLE_H - 40) / 2, tableCenter.z + sz * (tableZ / 2 - 60))
+        table.add(leg)
+      }
+    }
+  }
+  // One by one: the board not being worked on leans on the wall past the right end of the bench.
+  const wallX = tableCenter.x + tableX / 2 + 900
+  const LEAN = (84 * Math.PI) / 180
+  const leanTurn = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), LEAN)
+  const wallSpot = (index: number) => {
+    const { board } = placed[index]
+    const step = boards.reduce((most, item) => Math.max(most, item.v), 0) + 200
+    const z = tableCenter.z + (index - (boards.length - 1) / 2) * step
+    const x = wallX - (board.u / 2) * Math.cos(LEAN) - (board.thickness / 2) * Math.sin(LEAN) - 4
+    const y = floorY + (board.u / 2) * Math.sin(LEAN) + (board.thickness / 2) * Math.cos(LEAN)
+    return new Vector3(x, y, z)
+  }
+  if (oneByOne) {
+    const wall = box(40, 2600, Math.max(3000, boards.length * 900), mat('#e4e0d8', 0.9))
+    wall.position.set(wallX + 20, floorY + 1300, tableCenter.z)
+    table.add(wall)
+  }
+
+  // Someone at the bench: on the far side facing you, or, across, at the boards' bottom edge.
+  const person = new Group()
+  const upper = new Group()
+  const arms: Group[] = []
+  {
+    const skin = mat('#d8a585', 0.8)
+    const shirt = mat('#46658c', 0.85)
+    const trousers = mat('#33373e', 0.85)
+    const shoes = mat('#1c1c1c', 0.7)
+    for (const side of [-1, 1]) {
+      const leg = cyl(62, 50, 800, trousers, 12)
+      leg.position.set(side * 95, 400 + 40, 0)
+      const shoe = box(110, 50, 260, shoes)
+      shoe.position.set(side * 95, 25, 50)
+      person.add(leg, shoe)
+    }
+    // The upper body bends at the hips toward the work.
+    upper.position.y = 840
+    const hips = box(330, 140, 200, trousers)
+    hips.position.y = 30
+    const torso = box(380, 520, 220, shirt)
+    torso.position.y = 100 + 260
+    const neck = cyl(45, 45, 70, skin, 10)
+    neck.position.y = 620 + 35
+    const headGeo = new SphereGeometry(105, 18, 14)
+    bin.push(headGeo)
+    const head = new Mesh(headGeo, skin)
+    head.castShadow = true
+    head.scale.y = 1.15
+    head.position.y = 690 + 110
+    upper.add(hips, torso, neck, head)
+    for (const side of [-1, 1]) {
+      // Each arm points along its +z from the shoulder, so it can be aimed with lookAt.
+      const arm = new Group()
+      arm.position.set(side * 225, 580, 0)
+      const sleeve = cyl(48, 42, 300, shirt, 10)
+      sleeve.rotation.x = Math.PI / 2
+      sleeve.position.z = 150
+      const forearm = cyl(38, 32, 300, skin, 10)
+      forearm.rotation.x = Math.PI / 2
+      forearm.position.z = 450
+      const hand = box(70, 40, 90, skin)
+      hand.position.z = 640
+      arm.add(sleeve, forearm, hand)
+      upper.add(arm)
+      arms.push(arm)
+    }
+    person.add(upper)
+    scene.add(person)
+  }
+  const ARM_MM = 660
+  /** Where the person stands while following the work, and which way they face. */
+  const standAt = (work: Vector3) =>
+    layout === 'across'
+      ? { spot: new Vector3(tableCenter.x + tableX / 2 + 260, floorY, work.z), facing: -Math.PI / 2 }
+      : { spot: new Vector3(work.x, floorY, tableCenter.z - tableZ / 2 - 260), facing: 0 }
+  /** Where the hand holds each tool, in the tool's own space. */
+  const gripOf = new Map<Object3D, Vector3>([
+    [pencil, new Vector3(0, 80, 0)],
+    [awl, new Vector3(0, 105, 0)],
+    [hammer, new Vector3(250, 52, 0)],
+    [drill, new Vector3(95, 225, 0)],
+    [driver, new Vector3(95, 195, 0)],
+  ])
+  /** Set by the job that moves a board: the person carries it instead of following the tools. */
+  let carrying: { spot: Vector3; facing: number; hands: [Vector3, Vector3] } | null = null
+  const personAt = new Vector3()
+  const shoulder = new Vector3()
+  const aim = new Vector3()
+  const reach = (hands: [Vector3, Vector3]) => {
+    // Bend at the hips toward the hands, then point each arm at its hand.
+    const mid = hands[0].clone().add(hands[1]).multiplyScalar(0.5)
+    const local = person.worldToLocal(mid.clone())
+    const flat = Math.hypot(local.x, local.z)
+    upper.rotation.x = Math.min(0.75, Math.max(0, (flat - 380) / 900)) * Math.sign(local.z || 1)
+    upper.updateMatrixWorld(true)
+    arms.forEach((arm, i) => {
+      arm.getWorldPosition(shoulder)
+      aim.copy(hands[i]).sub(shoulder)
+      if (aim.length() > ARM_MM) aim.setLength(ARM_MM)
+      arm.lookAt(shoulder.clone().add(aim))
+    })
+  }
+  const restHands = (): [Vector3, Vector3] => {
+    const front = new Vector3(0, 0, 1).applyAxisAngle(new Vector3(0, 1, 0), person.rotation.y)
+    const side = new Vector3(1, 0, 0).applyAxisAngle(new Vector3(0, 1, 0), person.rotation.y)
+    const base = person.position.clone().add(new Vector3(0, 900, 0)).addScaledVector(front, 120)
+    return [base.clone().addScaledVector(side, -260), base.clone().addScaledVector(side, 260)]
+  }
+  const placePerson = (delta: number) => {
+    const tool = tools.find((item) => item.visible)
+    let hands: [Vector3, Vector3]
+    if (carrying) {
+      person.position.copy(carrying.spot)
+      person.rotation.y = carrying.facing
+      person.updateMatrixWorld(true)
+      hands = carrying.hands
+    } else {
+      const work = tool ? tool.position : personAt.lengthSq() > 0 ? personAt : tableCenter
+      const { spot, facing } = standAt(work)
+      const k = 1 - Math.exp(-delta * 5)
+      if (person.position.lengthSq() === 0) person.position.copy(spot)
+      person.position.lerp(spot, k)
+      person.rotation.y = facing
+      person.updateMatrixWorld(true)
+      if (tool) {
+        personAt.copy(tool.position)
+        // One hand on the tool, the other on the board beside it.
+        tool.updateMatrixWorld(true)
+        const grip = tool.localToWorld(gripOf.get(tool)?.clone() ?? new Vector3(0, 150, 0))
+        const other = tool.position.clone().add(layout === 'across' ? new Vector3(0, 10, 180) : new Vector3(-200, 10, 0))
+        hands = [other, grip]
+      } else {
+        hands = restHands()
+      }
+    }
+    reach(hands)
+  }
+
+  // Everything in view: the bench, the boards, the person and the wall.
+  const minX = Math.min(0, tableCenter.x - tableX / 2, layout === 'across' ? tableCenter.x : 0)
+  const maxX = Math.max(totalU, tableCenter.x + tableX / 2 + (layout === 'across' ? 600 : 0), oneByOne ? wallX : 0)
+  const minZ = Math.min(0, tableCenter.z - tableZ / 2 - 500)
+  const maxZ = Math.max(totalV, tableCenter.z + tableZ / 2)
+  const spanX = maxX - minX
+  const spanZ = maxZ - minZ
+
   const floor = new Mesh(new PlaneGeometry(1, 1), mat('#cbb48f', 0.85))
   bin.push(floor.geometry)
   floor.rotation.x = -Math.PI / 2
   floor.receiveShadow = true
-  floor.scale.set(totalU + 1600, totalV + 1600, 1)
-  floor.position.set(totalU / 2, -0.5, totalV / 2)
+  floor.scale.set(spanX + 3000, spanZ + 3000, 1)
+  floor.position.set((minX + maxX) / 2, floorY - 0.5, (minZ + maxZ) / 2)
   table.add(floor)
 
-  const radius = Math.max(totalU, totalV, 600)
+  // The standing person reaches well above the bench: leave room for them too.
+  const radius = Math.max(spanX, spanZ, 600) + 700
   /** Where the camera looks from when it shows all the boards. */
-  const home = { target: new Vector3(totalU / 2, 0, totalV / 2), camera: new Vector3() }
+  const home = { target: new Vector3((minX + maxX) / 2, -150, (minZ + maxZ) / 2), camera: new Vector3() }
   /** Far enough back that the whole length fits, on a narrow phone screen too. */
   const placeHome = () => {
     const look = new Vector3(0, 0.75, 0.72).normalize()
     const half = Math.tan(((camera.fov / 2) * Math.PI) / 180)
     const across = half * Math.max(0.3, camera.aspect)
-    const distance = Math.max(radius * 1.04, (totalU / 2) * 1.12 / across + totalV / 2)
+    const distance = Math.max(radius * 1.04, ((spanX / 2) * 1.12) / across + spanZ / 2 + 900)
     home.camera.copy(home.target).addScaledVector(look, distance)
   }
   placeHome()
@@ -235,15 +502,15 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
     camera.position.copy(home.camera)
     camera.updateProjectionMatrix()
     controls.update()
-    sun.position.set(totalU * 0.3, radius * 1.4, totalV + radius * 0.6)
-    sun.target.position.set(totalU / 2, 0, totalV / 2)
+    sun.position.set(minX + spanX * 0.3, radius * 1.4, maxZ + radius * 0.6)
+    sun.target.position.set((minX + maxX) / 2, floorY, (minZ + maxZ) / 2)
     const cam = sun.shadow.camera
     cam.left = -radius
     cam.right = radius
     cam.top = radius
     cam.bottom = -radius
     cam.near = 10
-    cam.far = radius * 5
+    cam.far = radius * 6
     cam.updateProjectionMatrix()
   }
   frame()
@@ -301,20 +568,96 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
     })
 
     const film: Action[][] = jobs.map(() => [])
-    const slow = (count: number) => (count < SLOW_REPEATS ? 1 : FAST)
+    const slow = (count: number) => (allSlow || count < SLOW_REPEATS ? 1 : FAST)
     let count = 0
+
+    // One by one: the first board on the bench, the others leaning on the wall.
+    let onTable = 0
+    const turnedTo = placed.map(() => 0)
+    const flipOf = (index: number) => new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), turnedTo[index] * Math.PI)
+    const leanPose = (flip: Quaternion) => leanTurn.clone().multiply(flip)
+    if (oneByOne) {
+      for (let index = 1; index < placed.length; index++) {
+        slabs[index].position.copy(wallSpot(index))
+        slabs[index].quaternion.copy(leanPose(flipOf(index)))
+      }
+    }
+    /** Carries the board on the bench to the wall, then brings `next` from the wall to the bench. */
+    const swap = (next: number): Action => {
+      const away = onTable
+      const awayFlip = flipOf(away)
+      const nextFlip = flipOf(next)
+      const benchSpot = (index: number) => placed[index].center.clone()
+      const moveBoard = (index: number, flip: Quaternion, from: 'bench' | 'wall', t: number) => {
+        const q = from === 'bench' ? t : 1 - t
+        const a = benchSpot(index)
+        const b = wallSpot(index)
+        const pos = a.clone().lerp(b, ease(q))
+        pos.y += Math.sin(Math.PI * t) * 380
+        slabs[index].position.copy(pos)
+        slabs[index].quaternion.copy(new Quaternion().slerp(leanTurn, ease(span(q, 0.35, 1))).multiply(flip))
+        return pos
+      }
+      const holding = (pos: Vector3, index: number) => {
+        // Hands on the board's far long edge (on the bench) or its ends (going up against the wall).
+        const half = placed[index].board.u / 4
+        return {
+          // Never inside the wall: at the wall they stand beside the board.
+          spot: new Vector3(Math.min(pos.x, wallX - 420), floorY, pos.z - placed[index].board.v / 2 - 240),
+          facing: 0,
+          hands: [pos.clone().add(new Vector3(-half, 30, -placed[index].board.v / 2)), pos.clone().add(new Vector3(half, 30, -placed[index].board.v / 2))] as [Vector3, Vector3],
+        }
+      }
+      let watch = benchSpot(away)
+      onTable = next
+      return {
+        seconds: 5,
+        op: 'swap',
+        distance: Math.max(2600, radius * 1.1),
+        focus: () => watch,
+        run: (p) => {
+          const t1 = span(p, 0.04, 0.46)
+          const t2 = span(p, 0.54, 0.96)
+          const awayPos = moveBoard(away, awayFlip, 'bench', t1)
+          const nextPos = moveBoard(next, nextFlip, 'wall', t2)
+          if (p >= 1) {
+            carrying = null
+            watch = benchSpot(next)
+            return
+          }
+          if (p < 0.5) {
+            watch = awayPos
+            carrying = holding(awayPos, away)
+          } else {
+            watch = nextPos
+            carrying = holding(nextPos, next)
+          }
+        },
+      }
+    }
 
     jobs.forEach((job, jobIndex) => {
       const actions = film[jobIndex]
       const face = job.face
-      const onFace = placed.flatMap(({ board }, index) => (board.faces[face] ? [{ index, marks: board.faces[face] }] : []))
+      const all = placed.flatMap(({ board }, index) => (board.faces[face] ? [{ index, marks: board.faces[face] }] : []))
+      // One by one: the board on the bench first, then each of the others brought over in turn.
+      const batches = oneByOne
+        ? [...all].sort((a, b) => (a.index === onTable ? -1 : b.index === onTable ? 1 : a.index - b.index)).map((item) => [item])
+        : [all]
+      let batchNo = -1
+      /** Slide lines already measured (one-by-one, the second board just gets its lines). */
+      const measured = new Set<number>()
+      for (const onFace of batches) {
+        batchNo += 1
+        if (oneByOne && onFace[0] && onFace[0].index !== onTable) actions.push(swap(onFace[0].index))
 
       if (job.phase === 'mark') {
         // The second face: each board that has work on it is lifted and turned over.
         if (face > 0) {
           const turning = onFace.map((item) => item.index)
+          for (const index of turning) turnedTo[index] = face
           actions.push({
-            focus: new Vector3(totalU / 2, 0, totalV / 2),
+            focus: placed[turning[0] ?? 0].center.clone(),
             seconds: 1.8,
             run: (p) => {
               const q = ease(p)
@@ -327,7 +670,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
           })
         }
         // Pencil lines: a line at the same place on boards lying side by side is one stroke.
-        const strokes: { x: number; z0: number; z1: number; parts: { index: number; a: Vector3; b: Vector3 }[] }[] = []
+        const strokes: { x: number; z0: number; z1: number; kind: BenchLineKind; parts: { index: number; a: Vector3; b: Vector3 }[] }[] = []
         for (const { index, marks } of onFace) {
           for (const line of marks.lines) {
             const a = at(index, face, line.u0, line.v0)
@@ -341,7 +684,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
               joined.z1 = Math.max(joined.z1, p1.z)
               joined.parts.push({ index, a: p0, b: p1 })
             } else {
-              strokes.push({ x: p0.x, z0: p0.z, z1: p1.z, parts: [{ index, a: p0, b: p1 }] })
+              strokes.push({ x: p0.x, z0: p0.z, z1: p1.z, kind: line.kind ?? 'bottom', parts: [{ index, a: p0, b: p1 }] })
             }
           }
         }
@@ -350,8 +693,99 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
           const draws = stroke.parts.map((part) => ({ part, draw: pencilLine(part.index, face, part.a, part.b) }))
           const y = stroke.parts[0].a.y
           const length = stroke.z1 - stroke.z0
+          if (stroke.kind === 'slide') {
+            const key = Math.round(stroke.x)
+            if (measureFronts && !measured.has(key)) {
+              measured.add(key)
+              // The tape from the board's bottom edge up to the front, two pencil marks: the
+              // top of the front and the 3 mm gap; then a slide tried just above the gap.
+              const first = stroke.parts[0]
+              const board = placed[first.index].board
+              const near = first.a.z <= first.b.z ? first.a.z + 30 : first.a.z - 30
+              const bottomX = board.u
+              const gapX = stroke.x + 6
+              const tape = new Group()
+              const tapeCase = box(70, 38, 70, mat('#e7b416', 0.5))
+              tapeCase.position.set(35, 19, 0)
+              const blade = box(1, 1, 19, mat('#f2d24b', 0.4, 0.2))
+              tape.add(tapeCase, blade)
+              tape.visible = false
+              tape.position.set(bottomX, y, near)
+              built.add(tape)
+              const ticks = [gapX, gapX + 3].map((x) => {
+                const tick = box(1.8, 0.3, 16, graphite)
+                tick.position.set(x, y + 0.15, near)
+                tick.visible = false
+                built.add(tick)
+                return tick
+              })
+              actions.push({
+                focus: new Vector3((bottomX + gapX) / 2, y, near),
+                op: 'measure',
+                seconds: 2.4 * slow(count),
+                run: (p) => {
+                  tape.visible = p < 1
+                  // The blade runs out from the case to the mark.
+                  const out = ease(span(p, 0.05, 0.45)) * (bottomX - gapX)
+                  blade.scale.x = Math.max(1, out)
+                  blade.position.set(-out / 2, 0.6, 0)
+                  ticks[0].visible = p >= 0.6
+                  ticks[1].visible = p >= 0.8
+                  pencil.visible = p > 0.5 && p < 1
+                  pencil.position.set(p < 0.7 ? ticks[0].position.x : ticks[1].position.x, y + (p < 0.55 ? 30 : 0), near)
+                },
+              })
+              const trial = box(soft ? 38 : 28, soft ? 14 : 12, Math.min(length, 450), slideMat)
+              trial.visible = false
+              built.add(trial)
+              actions.push({
+                focus: new Vector3(stroke.x, y, near),
+                op: 'try',
+                seconds: 1.8 * slow(count),
+                run: (p) => {
+                  trial.visible = p < 1
+                  // Laid just above the gap, held, lifted away again.
+                  const down = span(p, 0, 0.3) - span(p, 0.75, 1)
+                  trial.position.set(stroke.x - (soft ? 19 : 14), y + (soft ? 7 : 6) + (1 - down) * 80, near + (first.a.z <= first.b.z ? 1 : -1) * Math.min(length, 450) / 2)
+                },
+              })
+            }
+            // A mark at the front and the back, the ruler on both, the pencil along it.
+            const ruler = box(28, 3, length + 60, mat('#c9ccd1', 0.3, 0.8))
+            ruler.visible = false
+            built.add(ruler)
+            const ends = [stroke.z0, stroke.z1].map((z) => {
+              const tick = box(14, 0.3, 1.8, graphite)
+              tick.position.set(stroke.x, y + 0.15, z)
+              tick.visible = false
+              built.add(tick)
+              return tick
+            })
+            actions.push({
+              focus: () => new Vector3(pencil.position.x, y, pencil.position.z),
+              op: `line:${stroke.kind}`,
+              line: { x: stroke.x, batch: batchNo },
+              seconds: (2.6 + length / 700) * slow(count++),
+              run: (p) => {
+                ends[0].visible = p >= 0.12
+                ends[1].visible = p >= 0.27
+                const lay = span(p, 0.3, 0.42) - span(p, 0.9, 1)
+                ruler.visible = lay > 0 && p < 1
+                ruler.position.set(stroke.x - 15, y + 1.5 + (1 - lay) * 60, (stroke.z0 + stroke.z1) / 2)
+                const q = ease(span(p, 0.45, 0.88))
+                const z = stroke.z0 + length * q
+                for (const { part, draw } of draws) draw(span(z, part.a.z, part.b.z))
+                pencil.visible = p < 0.9
+                const tickAt = p < 0.15 ? stroke.z0 : p < 0.3 ? stroke.z1 : z
+                pencil.position.set(stroke.x, y + (p > 0.27 && p < 0.45 ? 40 : 0), tickAt)
+              },
+            })
+            continue
+          }
           actions.push({
             focus: () => new Vector3(pencil.position.x, y, pencil.position.z),
+            op: `line:${stroke.kind}`,
+            line: { x: stroke.x, batch: batchNo },
             seconds: (1.2 + length / 900) * slow(count++),
             run: (p) => {
               const q = ease(span(p, 0.15, 0.9))
@@ -365,8 +799,8 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
         // A cross where the clothes rail's holder goes, then a small one at every shelf-pin point.
         for (const { index, marks } of onFace) {
           const spots = [
-            ...marks.crosses.map((item) => ({ ...item, half: 14 })),
-            ...marks.points.map((item) => ({ ...item, half: 7 })),
+            ...marks.crosses.map((item) => ({ ...item, half: 14, op: 'cross' as const })),
+            ...marks.points.map((item) => ({ ...item, half: 7, op: 'point' as const })),
           ]
           for (const spot of spots) {
             const c = at(index, face, spot.u, spot.v)
@@ -374,6 +808,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
             const two = pencilTick(index, face, c, 'z', spot.half)
             actions.push({
               focus: c,
+              op: spot.op,
               seconds: 0.9 * slow(count++),
               run: (p) => {
                 one(span(p, 0.1, 0.5))
@@ -399,7 +834,8 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
         })
         points.forEach(({ c }, i) => {
           actions.push({
-            focus: c,
+            focus: c.clone().add(new Vector3(0, 90, 0)),
+            op: 'dent',
             seconds: 1.3 * slow(i),
             run: (p) => {
               awl.visible = p < 1
@@ -420,13 +856,14 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
         })
         points.forEach(({ c }, i) => {
           actions.push({
-            focus: c,
+            focus: c.clone().add(new Vector3(0, 90, 0)),
+            op: 'drill',
             seconds: 1.3 * slow(i),
             run: (p) => {
               drill.visible = p < 1
               const down = span(p, 0.15, 0.6) - span(p, 0.7, 1)
               drill.position.set(c.x, c.y + 40 - down * 52, c.z)
-              drill.rotation.y = p * 40
+              drillSpin.rotation.y = p * 60
               if (p >= 0.55) {
                 holes[i].visible = true
                 dents[i].visible = false
@@ -447,6 +884,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
           const up = face % 2 === 1 ? -1 : 1
           actions.push({
             focus: c,
+            op: 'pin',
             seconds: 1.1 * slow(i),
             run: (p) => {
               pin.visible = true
@@ -498,6 +936,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
             const top = soft ? 14 : 1.4
             actions.push({
               focus: front.clone().add(new Vector3(0, 0, (toBack * slide.length) / 2)),
+              op: 'slide',
               seconds: 0.9 * slow(screwCount),
               run: (p) => {
                 inner.visible = true
@@ -519,7 +958,8 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
               put(screw, index, face, spot)
               const seat = screw.position.clone()
               actions.push({
-                focus: spot,
+                focus: spot.clone().add(new Vector3(0, 90, 0)),
+                op: 'screw',
                 seconds: 1.2 * slow(screwCount++),
                 run: (p) => {
                   screw.visible = true
@@ -529,12 +969,55 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
                   screw.position.y += up * (1 - sink) * 16
                   screw.rotation.y = sink * 30
                   driver.position.set(spot.x, spot.y + (1 - sink) * 16 + 2.6 + (1 - span(p, 0, 0.25)) * 60, spot.z)
-                  driver.rotation.y = sink * 30
+                  driverSpin.rotation.y = sink * 30
                 },
               })
             }
           }
         }
+      }
+      }
+      // Each piece of work gets its own share of the scene's time: the two lines of one fixed
+      // shelf (or of the bottom, or of a divider), one slide line, one point, one hole, one slide
+      // with its screws. The label beside the tool then tells the time of just that.
+      const byOp = new Map<BenchOp, Action[]>()
+      for (const action of actions) {
+        if (!action.op || action.op === 'swap') continue
+        const key: BenchOp = action.op === 'screw' ? 'slide' : action.op
+        byOp.set(key, [...(byOp.get(key) ?? []), action])
+      }
+      for (const [op, list] of byOp) {
+        const pairs = op === 'line:fixed' || op === 'line:bottom' || op === 'line:divider'
+        if (op === 'slide') {
+          // A slide and its three screws are one piece of work.
+          const count = list.filter((action) => action.op === 'slide').length
+          let at = -1
+          for (const action of list) {
+            if (action.op === 'slide') at += 1
+            action.part = count > 0 ? 1 / count : 1
+            action.piece = { index: Math.max(0, at), count }
+          }
+          continue
+        }
+        if (op.startsWith('line:')) {
+          // One line may be drawn in several strokes (one per board); the same place on the same
+          // boards is one line, and a pair of lines side by side is one shelf, bottom or divider.
+          const keyOf = (action: Action) => `${action.line?.batch ?? 0}:${Math.round(action.line?.x ?? 0)}`
+          const lines = [...new Map(list.map((action) => [keyOf(action), action.line ?? { x: 0, batch: 0 }])).entries()]
+            .sort((a, b) => a[1].batch - b[1].batch || a[1].x - b[1].x)
+            .map(([key]) => key)
+          const size = pairs ? 2 : 1
+          const count = Math.ceil(lines.length / size)
+          for (const action of list) {
+            action.part = 1 / count
+            action.piece = { index: Math.floor(lines.indexOf(keyOf(action)) / size), count }
+          }
+          continue
+        }
+        list.forEach((action, i) => {
+          action.part = 1 / list.length
+          action.piece = { index: i, count: list.length }
+        })
       }
     })
     return film
@@ -592,7 +1075,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
           offset.copy(camera.position).sub(controls.target)
           controls.target.lerp(typeof action.focus === 'function' ? action.focus() : action.focus, k)
           const length = offset.length()
-          offset.setLength(length + (FOLLOW_MM - length) * k)
+          offset.setLength(length + ((action.distance ?? FOLLOW_MM) - length) * k)
           camera.position.copy(controls.target).add(offset)
         }
       }
@@ -612,30 +1095,101 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
       camera.position.lerp(home.camera, k)
       if (backOut >= 1) backOut = -1
     }
+    placePerson(delta)
     controls.update()
+    const working = current < queue.length ? queue[current] : null
+    const anchor = working?.focus ? (typeof working.focus === 'function' ? working.focus() : working.focus) : null
+    tag.place(
+      working?.op && describe ? describe(working.op, working.part ?? 1, working.piece ?? null) : null,
+      anchor ? tagAt.copy(anchor).add(new Vector3(0, 40, 0)) : null,
+      camera,
+    )
     renderer.render(scene, camera)
   }
   frameId = requestAnimationFrame(tick)
 
+  let lastJob = -1
+  let lastDone: (() => void) | null = null
+  const start = (index: number, onDone: () => void) => {
+    lastJob = index
+    lastDone = onDone
+    film = script()
+    carrying = null
+    for (const tool of tools) tool.visible = false
+    // Earlier jobs are already done when this one starts.
+    for (const earlier of film.slice(0, index)) {
+      for (const action of earlier) action.run(1)
+    }
+    for (const tool of tools) tool.visible = false
+    queue = film[index] ?? []
+    follow = true
+    backOut = -1
+    current = 0
+    elapsed = 0
+    done = onDone
+    if (queue.length === 0) {
+      done = null
+      onDone()
+    }
+  }
+
+  const progressNow = () => {
+    const total = queue.reduce((sum, action) => sum + action.seconds, 0)
+    if (total <= 0) return 1
+    let doneSeconds = 0
+    for (let i = 0; i < current && i < queue.length; i++) doneSeconds += queue[i].seconds
+    if (current < queue.length) doneSeconds += elapsed
+    return Math.min(1, doneSeconds / total)
+  }
+
   return {
-    play(index, onDone) {
-      film = script()
-      for (const tool of tools) tool.visible = false
-      // Earlier jobs are already done when this one starts.
-      for (const earlier of film.slice(0, index)) {
-        for (const action of earlier) action.run(1)
+    play: start,
+    seek(fraction) {
+      if (lastJob < 0 || !lastDone) return
+      // Laid out again from the start of the job, then run on to that point.
+      start(lastJob, lastDone)
+      const total = queue.reduce((sum, action) => sum + action.seconds, 0)
+      elapsed = Math.max(0, Math.min(1, fraction)) * total
+      // Run on to that point now, and put the camera on the work there (also while paused).
+      while (current < queue.length && elapsed >= queue[current].seconds) {
+        queue[current].run(1)
+        elapsed -= queue[current].seconds
+        current += 1
       }
-      for (const tool of tools) tool.visible = false
-      queue = film[index] ?? []
+      const action = queue[current]
+      if (!action) return
+      action.run(elapsed / action.seconds)
+      if (!action.focus) return
+      const focus = typeof action.focus === 'function' ? action.focus() : action.focus
+      const back = camera.position.clone().sub(controls.target).setLength(action.distance ?? FOLLOW_MM)
+      controls.target.copy(focus)
+      camera.position.copy(focus).add(back)
       follow = true
-      backOut = -1
-      current = 0
-      elapsed = 0
-      done = onDone
-      if (queue.length === 0) {
-        done = null
-        onDone()
+    },
+    setAllSlow(on) {
+      if (on === allSlow) return
+      // Built again at the new pace, at the same point of the job.
+      const at = progressNow()
+      allSlow = on
+      if (lastJob >= 0 && lastDone) {
+        start(lastJob, lastDone)
+        elapsed = at * queue.reduce((sum, action) => sum + action.seconds, 0)
       }
+    },
+    progress() {
+      return progressNow()
+    },
+    setMeasureFronts(on) {
+      if (on === measureFronts) return
+      const at = progressNow()
+      measureFronts = on
+      if (lastJob >= 0 && lastDone) {
+        start(lastJob, lastDone)
+        elapsed = at * queue.reduce((sum, action) => sum + action.seconds, 0)
+      }
+    },
+    setDescribe(next) {
+      describe = next
     },
     setSpeed(next) {
       speed = next
@@ -643,6 +1197,7 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
     dispose() {
       disposed = true
       stopSticks()
+      tag.dispose()
       cancelAnimationFrame(frameId)
       observer.disconnect()
       controls.dispose()

@@ -2,9 +2,11 @@ import type { AssemblyStep } from '@/lib/assembly-time'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
 import {
   benchJobs,
+  benchLayout,
   isFixedShelf,
   jobCounts,
   mainBoxes,
+  separateBoxes,
   splitDividers,
   type BenchGroup,
 } from '@/lib/bench-plan'
@@ -76,9 +78,10 @@ function moved(solid: Box, dx: number, dy: number, dz: number, tag: string): Box
 }
 
 /** Splits the minutes of a step evenly over the scenes that share it. */
-function share(steps: AssemblyStep[], parts: number): AssemblyStep[] {
-  if (parts <= 1) return steps
-  return steps.map((step) => ({ ...step, minutes: Math.round((step.minutes / parts) * 10) / 10 }))
+/** This stage's part of the steps: `part` of the whole (by how much of the work it shows). */
+function share(steps: AssemblyStep[], part: number): AssemblyStep[] {
+  if (part >= 1) return steps
+  return steps.map((step) => ({ ...step, minutes: Math.round(step.minutes * part * 100) / 100 }))
 }
 
 /**
@@ -150,9 +153,16 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
         if (counts.lines > 0) what.push(`${counts.lines} ${counts.lines === 1 ? 'линия' : 'линии'}`)
         if (counts.crosses > 0) what.push(`${counts.crosses} ${counts.crosses === 1 ? 'кръстче за лоста' : 'кръстчета за лоста'}`)
         if (counts.points > 0) what.push(`${counts.points} точки за рафтоносачи`)
-        if (group.key === 'sides') {
+        const pair = group.key === 'sides' || group.key === 'box'
+        if (pair && other) {
+          title = `${group.title}: обръщаш и чертаеш другата страна`
+          note = `С молив: къде идват водачите. ${what.join(', ')}.`
+        } else if (pair && benchLayout(group) === 'one-by-one') {
+          title = `${group.title} една по една: чертаене`
+          note = `Двете не се събират на масата (90 см): чертаеш едната, вдигаш я и я облягаш на стената, после слагаш другата на масата. С молив: къде идва дъното, фиксираните рафтове и рафтовете, къде седи лостът. ${what.join(', ')}.`
+        } else if (pair) {
           title = `${group.title} една до друга: чертаене`
-          note = `Лежат една до друга с вътрешната страна нагоре, една линия минава и през двете. С молив: къде идва дъното, фиксираните рафтове и рафтовете, къде седи лостът. ${what.join(', ')}.`
+          note = `Лежат една до друга на масата с вътрешната страна нагоре${benchLayout(group) === 'across' ? ', долният край към теб' : ''}, една линия минава и през двете. С молив: къде идва дъното, фиксираните рафтове и рафтовете, къде седи лостът. ${what.join(', ')}.`
         } else if (group.key === 'bottom' || group.key === 'top') {
           title = `${group.title}: къде стоят разделителните страници`
           note = `С молив двете линии на всяка разделителна страница, която стои ${group.key === 'bottom' ? 'на дъното' : 'под плота'}. ${what.join(', ')}.`
@@ -173,21 +183,35 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     })
   })
   // The bench steps go to the scenes that show them.
-  const giveTo = (taken: AssemblyStep[], targets: AssemblyStage[]) => {
+  type BenchItem = (typeof benchStages)[number]
+  /** Split between the scenes that show the work, by how much of it each shows (`weight`), else evenly. */
+  const giveTo = (taken: AssemblyStep[], targets: BenchItem[], weight?: (item: BenchItem) => number) => {
     if (taken.length === 0) return
     if (targets.length === 0) {
       pool.push(...taken)
       return
     }
-    for (const target of targets) target.steps.push(...share(taken, targets.length))
+    const weights = targets.map((item) => (weight ? Math.max(0, weight(item)) : 1))
+    const total = weights.reduce((sum, value) => sum + value, 0)
+    targets.forEach((item, i) => item.stage.steps.push(...share(taken, total > 0 ? weights[i] / total : 1 / targets.length)))
   }
-  const benchWhere = (test: (item: (typeof benchStages)[number]) => boolean) => benchStages.filter(test).map((item) => item.stage)
-  giveTo(claimIds('mark-fixed-shelf', 'mark-clothes-rail', 'mark-shelf'), benchWhere((item) => item.group.key === 'sides' && item.phase === 'mark'))
-  giveTo(claimIds('mark-drawer-guides', 'mark-drawer'), benchWhere((item) => item.phase === 'mark' && item.counts.slides > 0))
+  const benchWhere = (test: (item: BenchItem) => boolean) => benchStages.filter(test)
+  // Each bench scene gets the time of what it shows: its own lines, crosses and pin points.
+  const marking = (item: BenchItem) => item.phase === 'mark'
+  giveTo(claimIds('mark-bottom'), benchWhere((item) => marking(item) && item.counts.linesOf('bottom') > 0), (item) => item.counts.linesOf('bottom'))
+  giveTo(claimIds('mark-fixed-shelf'), benchWhere((item) => marking(item) && item.counts.linesOf('fixed') > 0), (item) => item.counts.linesOf('fixed'))
+  giveTo(claimIds('mark-sides-swap'), benchWhere((item) => (item.group.key === 'sides' || item.group.key === 'box') && item.face === 0 && marking(item)))
+  giveTo(claimIds('mark-clothes-rail'), benchWhere((item) => marking(item) && item.counts.crosses > 0), (item) => item.counts.crosses)
+  giveTo(claimIds('mark-shelf'), benchWhere((item) => marking(item) && item.counts.points > 0), (item) => item.counts.points)
+  // Measuring the fronts and trying a slide are done once, on the first boards with slides; the
+  // lines are drawn on every board, so they are shared by how many each has.
+  const slideMarks = benchWhere((item) => item.phase === 'mark' && item.counts.slides > 0)
+  giveTo(claimIds('mark-drawer-fronts', 'mark-drawer-try'), slideMarks.slice(0, 1))
+  giveTo(claimIds('mark-drawer-guides', 'mark-drawer'), slideMarks, (item) => item.counts.slideLineSeconds)
   giveTo(claimIds('mark-partition-bottom'), benchWhere((item) => item.group.key === 'bottom'))
   giveTo(claimIds('mark-partition-top'), benchWhere((item) => item.group.key === 'top'))
-  giveTo(claimIds('shelf-pins'), benchWhere((item) => item.phase === 'pins'))
-  giveTo(claimIds('drawer-guides'), benchWhere((item) => item.phase === 'slides'))
+  giveTo(claimIds('shelf-pins'), benchWhere((item) => item.phase === 'pins'), (item) => item.counts.points)
+  giveTo(claimIds('drawer-guides'), benchWhere((item) => item.phase === 'slides'), (item) => item.counts.slides)
 
   // 2. The carcass, piece by piece.
   const sides = mainBoxes(shown, (name) => name === 'side-left' || name === 'side-right')
@@ -206,8 +230,106 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
   const withSlides = (board: Box) => [...allOf(pieceOf(board)), ...(slideOwner.get(board) ?? [])]
   const floorY = boxes.reduce((most, box) => Math.max(most, box.y + box.h), 0)
 
+  // Separate boxes (a vanity's two pedestals): each is put together on its own, like a nightstand —
+  // the bottom upside down with its plinths, turned over, its two sides, the two rails on top.
+  // While one is made the other stands aside; then they stand side by side for the top.
+  const separate = separateBoxes(shown)
+  if (separate.length > 0) {
+    const n = separate.length
+    const plinthSteps = claimIds('plinth')
+    const sideSteps = claimIds('sides-bottom')
+    const railTopSteps = claimIds('top-rails')
+    const boxBackSteps = claimIds('back')
+    const made: SceneSolid[][] = []
+    separate.forEach((box, k) => {
+      const word = k === 0 ? 'Лявото шкафче' : k === n - 1 ? 'Дясното шкафче' : `Шкафче ${k + 1}`
+      standing = []
+      const plinthParts = allOf(`plinth-${box.key}`).sort((a, b) => a.z - b.z)
+      if (plinthParts.length > 0) {
+        build(`box-${k}-bottom-down`, `${word}: дъното с лицето надолу`, [], [{ solids: allOf(`bottom-${box.key}`) }], { pose: UPSIDE_DOWN })
+        plinthParts.forEach((plinth, i) => {
+          const which =
+            plinthParts.length === 2 ? (i === 0 ? 'предният цокъл' : 'задният цокъл') : plinthParts.length === 1 ? 'цокълът' : `цокъл ${i + 1}`
+          build(`box-${k}-plinth-${i}`, `${word}: ${which} към дъното`, share(plinthSteps, 1 / (n * plinthParts.length)), [{ solids: [plinth] }], {
+            pose: UPSIDE_DOWN,
+            note: 'Цокълът е с канта надолу, винтовете 5×60 минават през дъното.',
+          })
+        })
+        build(`box-${k}-bottom-turn`, `${word}: обръщаш дъното с ${plinthParts.length === 1 ? 'цокъла' : 'цоклите'}`, [], [], { fromPose: UPSIDE_DOWN, pose: UPRIGHT })
+      } else {
+        build(`box-${k}-bottom`, `${word}: дъното`, [], [{ solids: allOf(`bottom-${box.key}`) }])
+      }
+      const boards = [box.left, box.right].filter((board): board is Box => board != null)
+      boards.forEach((board, i) => {
+        const left = board === box.left
+        build(`box-${k}-side-${i}`, `${word}: ${left ? 'лявата' : 'дясната'} страница`, share(sideSteps, 1 / (n * boards.length)), [{ solids: withSlides(board), from: [left ? -600 : 600, 0, 0] }], {
+          note: 'Хваща се към дъното с 2 винта 5×60 през страницата.',
+        })
+      })
+      const rails = [...allOf(`rail-back-${box.key}`), ...allOf(`rail-front-${box.key}`)]
+      if (rails.length > 0) {
+        build(`box-${k}-rails`, `${word}: двете бленди горе`, share(railTopSteps, 1 / n), rails.map((rail) => ({ solids: [rail], from: [0, 400, 0] as [number, number, number] })), {
+          note: 'Предна и задна бленда между страниците, с винтове 5×60 през тях.',
+        })
+      }
+      // Its back, before the top: the box laid on its front, the hardboard stapled all round.
+      const x0 = Math.min(...boards.map((board) => board.x))
+      const x1 = Math.max(...boards.map((board) => board.x + board.w))
+      const myBacks = boxes.filter(
+        (solid) => pieceOf(solid).startsWith('back') && !used.has(solid) && solid.x + solid.w / 2 > x0 && solid.x + solid.w / 2 < x1,
+      )
+      if (myBacks.length > 0) {
+        for (const solid of myBacks) used.add(solid)
+        build(`box-${k}-lay-down`, `${word}: обръщаш го с лицето надолу`, [], [], { fromPose: UPRIGHT, pose: FACE_DOWN })
+        const sheets: Box[] = myBacks.map((solid, i) => ({ ...solid, d: HARDBOARD_MM, piece: `back-film-box-${k}-${i}` }))
+        const nails = uniqueNails(
+          sheets.flatMap((sheet) => {
+            const face = sheet.z + HARDBOARD_MM
+            const [a, b, y0, y1] = [sheet.x, sheet.x + sheet.w, sheet.y, sheet.y + sheet.h]
+            const lines: [[number, number, number], [number, number, number]][] = [
+              [[a + 9, y0, face], [a + 9, y1, face]],
+              [[b - 9, y0, face], [b - 9, y1, face]],
+              [[a, y0 + 9, face], [b, y0 + 9, face]],
+              [[a, y1 - 9, face], [b, y1 - 9, face]],
+            ]
+            return lines.flatMap(([p, q]) => nailLine(p, q, BACK_NAIL_STEP, 'back'))
+          }),
+        )
+        const stapled = boxBackSteps.some((step) => step.id.startsWith('back-nails'))
+        build(
+          `box-${k}-back`,
+          stapled ? `${word}: гърбът, фазер с такер` : `${word}: гърбът`,
+          share(boxBackSteps, 1 / n),
+          sheets.map((sheet) => ({ solids: [sheet] })),
+          stapled
+            ? { pose: FACE_DOWN, nails, tool: 'stapler', note: `${nails.length} телчета с такера по ръба на фазера.` }
+            : { pose: FACE_DOWN },
+        )
+        build(`box-${k}-stand-up`, `${word}: изправяш го`, [], [], { fromPose: FACE_DOWN, pose: UPRIGHT })
+      }
+      made.push([...standing])
+    })
+    if (n > 1) {
+      build(
+        'boxes-together',
+        'Шкафчетата едно до друго',
+        [],
+        made.slice(0, -1).map((solids, k) => ({ solids, from: [k === 0 ? -900 : 900, 0, 0] as [number, number, number] })),
+        { note: 'Двете кутии застават на местата си, с отвора за краката между тях.' },
+      )
+    }
+    if (boxBackSteps.length > 0 && !stages.some((stage) => stage.key.endsWith('-back'))) pool.push(...boxBackSteps)
+    const fasciaParts = allOf('fascia-knee')
+    if (fasciaParts.length > 0) {
+      build('knee-fascia', 'Блендата отзад на отвора', claimIds('knee-fascia'), [{ solids: fasciaParts, from: [0, 0, 700] }], {
+        note: 'Между двете шкафчета отзад, с винтове 5×60 през страниците им.',
+      })
+    }
+    if (railTopSteps.length > 0 && separate.every((box) => allOf(`rail-back-${box.key}`).length === 0)) pool.push(...railTopSteps)
+  }
+
   const bottom = allOf('bottom')
-  const plinths = mainBoxes(shown, (name) => name.startsWith('plinth'))
+  const plinths = mainBoxes(shown, (name) => name.startsWith('plinth') && !used.has(allOf(name)[0]))
     .flatMap((main) => [allOf(pieceOf(main))])
     .sort((a, b) => a[0].z - b[0].z)
   // Plinth pieces can share one name: then each box is its own plinth.
@@ -219,31 +341,54 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     plinthList.forEach((plinth, index) => {
       const title =
         plinthList.length === 2 ? (index === 0 ? 'Предният цокъл към дъното' : 'Задният цокъл към дъното') : `Цокъл ${index + 1} към дъното`
-      build(`plinth-${index}`, title, share(plinthSteps, plinthList.length), [{ solids: plinth }], {
+      build(`plinth-${index}`, title, share(plinthSteps, 1 / plinthList.length), [{ solids: plinth }], {
         pose: UPSIDE_DOWN,
         note: 'Цокълът е с канта надолу, винтовете 5×60 минават през дъното.',
       })
     })
     build('bottom-turn', 'Обръщаш дъното с цоклите', [], [], { fromPose: UPSIDE_DOWN, pose: UPRIGHT })
   } else if (bottom.length > 0) {
-    build('bottom', 'Дъното', [], [{ solids: bottom }])
+    build('bottom', 'Дъното', claimIds('mark-bed-bottom'), [{ solids: bottom }])
     pool.push(...plinthSteps)
   } else {
     pool.push(...plinthSteps)
   }
 
-  sides.forEach((side, index) => {
+  // What separate boxes already put in is left out from here on.
+  const looseSides = sides.filter((side) => !used.has(side))
+  const looseFull = full.filter((divider) => !used.has(divider))
+  const looseShort = short.filter((divider) => !used.has(divider))
+  looseSides.forEach((side, index) => {
     const left = pieceOf(side) === 'side-left'
-    const title = sides.length === 2 ? (index === 0 ? 'Едната страница' : 'Другата страница') : 'Страницата'
-    build(`side-${index}`, title, share(sideSteps, sides.length), [{ solids: withSlides(side), from: [left ? -600 : 600, 0, 0] }], {
+    const title = looseSides.length === 2 ? (index === 0 ? 'Едната страница' : 'Другата страница') : 'Страницата'
+    build(`side-${index}`, title, share(sideSteps, 1 / looseSides.length), [{ solids: withSlides(side), from: [left ? -600 : 600, 0, 0] }], {
       note: 'Хваща се към дъното с 2 винта 5×60 през страницата.',
     })
   })
-  if (sides.length === 0) pool.push(...sideSteps)
+  if (looseSides.length === 0) pool.push(...sideSteps)
+
+  // A bed: the boards inside, one by one, each with its share of the time.
+  const bedBoards: [string, string, string][] = [
+    ['inner-left', 'Лявата вътрешна страница', 'bed-inner'],
+    ['middle', 'Средната страница', 'bed-inner'],
+    ['inner-right', 'Дясната вътрешна страница', 'bed-inner'],
+    ['support-left', 'Лявата плоскост под рамката', 'bed-supports'],
+    ['support-right', 'Дясната плоскост под рамката', 'bed-supports'],
+    ['lift-left', 'Лявата плоскост за механизма', 'bed-lift-boards'],
+    ['lift-right', 'Дясната плоскост за механизма', 'bed-lift-boards'],
+  ]
+  const bedPresent = bedBoards.filter(([name]) => allOf(name).length > 0)
+  for (const stepId of new Set(bedPresent.map(([, , id]) => id))) {
+    const boards = bedPresent.filter(([, , id]) => id === stepId)
+    const taken = claimIds(stepId)
+    boards.forEach(([name, title]) => {
+      build(`bed-${name}`, title, share(taken, 1 / boards.length), [{ solids: allOf(name), from: [0, 0, -700] }])
+    })
+  }
 
   const tops = boxes.filter((box) => /^(top|rail-|fascia)/.test(pieceOf(box)) && !used.has(box))
   if (tops.length > 0) {
-    build('top', tops.some((box) => pieceOf(box) === 'top') ? 'Плотът' : 'Бленди', claimIds('top-rails', 'front-fascia', 'top'), [{ solids: tops }], {
+    build('top', tops.some((box) => pieceOf(box) === 'top') ? 'Плотът' : 'Бленди', claimIds('top-rails', 'front-fascia', 'knee-fascia', 'top'), [{ solids: tops }], {
       note: 'Влиза между страниците и се хваща с винтове 5×60 през тях.',
     })
   }
@@ -253,26 +398,26 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     Math.abs(rail.x - (board.x + board.w)) <= 30 || Math.abs(rail.x + rail.w - board.x) <= 30
   const partitionSteps = claimIds('partition')
   const railSteps = claimIds('clothes-rail')
-  const dividerScenes = full.length + (short.length > 0 ? 1 : 0)
+  const dividerScenes = looseFull.length + (looseShort.length > 0 ? 1 : 0)
   let railsPlaced = false
-  full.forEach((divider, index) => {
+  looseFull.forEach((divider, index) => {
     const mine = rails.filter((rail) => !used.has(rail) && railTouches(rail, divider))
     const batches: FilmBatch[] = [{ solids: withSlides(divider), from: [0, 0, -900] }]
     for (const rail of mine) batches.push({ solids: [rail], from: [0, 0, -700] })
     const title =
-      (full.length > 1 ? `Разделителна страница ${index + 1}` : 'Средната разделителна страница') + (mine.length > 0 ? ' и лостовете' : '')
-    const taken = [...share(partitionSteps, dividerScenes), ...(mine.length > 0 && !railsPlaced ? railSteps : [])]
+      (looseFull.length > 1 ? `Разделителна страница ${index + 1}` : 'Средната разделителна страница') + (mine.length > 0 ? ' и лостовете' : '')
+    const taken = [...share(partitionSteps, 1 / dividerScenes), ...(mine.length > 0 && !railsPlaced ? railSteps : [])]
     if (mine.length > 0) railsPlaced = true
     build(`divider-${index}`, title, taken, batches, {
       note: mine.length > 0 ? 'Страницата сяда на дъното и под плота; лостовете влизат между нея и страниците.' : 'Сяда на дъното и под плота, винтове 5×60.',
     })
   })
-  if (short.length > 0) {
+  if (looseShort.length > 0) {
     build(
       'short-dividers',
-      short.length > 1 ? 'Малките разделителни страници' : 'Малката разделителна страница',
-      share(partitionSteps, dividerScenes),
-      short.map((divider) => ({ solids: withSlides(divider), from: [0, 0, -900] as [number, number, number] })),
+      looseShort.length > 1 ? 'Малките разделителни страници' : 'Малката разделителна страница',
+      share(partitionSteps, 1 / dividerScenes),
+      looseShort.map((divider) => ({ solids: withSlides(divider), from: [0, 0, -900] as [number, number, number] })),
       { note: 'Сядат на дъното, с водачите вече на тях.' },
     )
   }
@@ -304,10 +449,14 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     solid.kind === 'glow' ||
     (solid.kind === 'box' && (!!solid.slide || solid.mirrorGlass === true || solid.assembly === 'mirror' || starts(pieceOf(solid), 'drawer', 'box-', 'mirror', 'back')))
   const rest = shown.filter((solid) => !used.has(solid) && !isFront(solid))
-  if (rest.length > 0) build('carcass-rest', 'Останалото от корпуса', [], [{ solids: rest }])
+  // On a bed, what is left is the slat frame: it goes on last, with its own time.
+  const frameSteps = claimIds('bed-frame')
+  if (rest.length > 0) {
+    build('carcass-rest', frameSteps.length > 0 ? 'Подматрачната рамка' : 'Останалото от корпуса', frameSteps, [{ solids: rest }])
+  } else pool.push(...frameSteps)
 
   // 3. The backs: the cabinet laid on its front, each back nailed on.
-  const backBoxes = boxes.filter((box) => pieceOf(box).startsWith('back'))
+  const backBoxes = boxes.filter((box) => pieceOf(box).startsWith('back') && !used.has(box))
   const backSteps = claimIds('back')
   if (backBoxes.length > 0) {
     const nailed = backSteps.some((step) => step.id.startsWith('back-nails'))
@@ -329,7 +478,14 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
         const nearest = [...full].sort((a, b) => Math.abs(a.x + a.w / 2 - middle) - Math.abs(b.x + b.w / 2 - middle))[0]
         cuts.splice(1, 0, nearest.x + nearest.w / 2)
       }
-      const pieces = cuts.slice(0, -1).map((a, index) => [a, cuts[index + 1]] as const)
+      // Separate boxes: each has its own back, only behind it (none over the knee opening).
+      const boxBacks = separate.length > 0 ? [...backBoxes].sort((a, b) => a.x - b.x) : []
+      const pieces: (readonly [number, number])[] =
+        boxBacks.length > 0
+          ? boxBacks.map((box) => [box.x, box.x + box.w] as const)
+          : cuts.slice(0, -1).map((a, index) => [a, cuts[index + 1]] as const)
+      const boxWord = (index: number) =>
+        index === 0 ? 'Гърбът на лявото шкафче' : index === pieces.length - 1 ? 'Гърбът на дясното шкафче' : `Гърбът на шкафче ${index + 1}`
       build('lay-down', 'Обръщаш шкафа с лицето надолу', [], [], { fromPose: UPRIGHT, pose: FACE_DOWN })
       const face = z + HARDBOARD_MM
       const reachesBack = (box: Box) => box.z + box.d >= z - 5
@@ -354,8 +510,13 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
         const nails = uniqueNails(lines.flatMap(([p, q]) => nailLine(p, q, BACK_NAIL_STEP, 'back')))
         build(
           `back-${index}`,
-          pieces.length > 1 ? `Гръб ${index + 1} от ${pieces.length}: фазер с пирони` : 'Гърбът: фазер с пирони',
-          share(backSteps, pieces.length),
+          boxBacks.length > 1
+            ? `${boxWord(index)}: фазер с пирони`
+            : pieces.length > 1
+              ? `Гръб ${index + 1} от ${pieces.length}: фазер с пирони`
+              : 'Гърбът: фазер с пирони',
+          // Each back its part by width (two equal boxes: half each).
+          share(backSteps, (b - a) / pieces.reduce((sum, [p, q]) => sum + (q - p), 0)),
           [{ solids: [sheet] }],
           { pose: FACE_DOWN, nails, note: `${nails.length} пирона по ръба, по рафтовете и по разделителните страници.` },
         )
@@ -442,7 +603,7 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
         ].flatMap(([p, q]) => nailLine(p as [number, number, number], q as [number, number, number], DRAWER_NAIL_STEP, 'up')),
       )
       const final = [...body, bottomSheet, ...runners, ...(drawer.front ? [drawer.front] : [])]
-      return { downBody, downSheet, upBody, upRunners, upFront, nails, final, move: [spotX, upDy, spotZ] as [number, number, number], body, sidesOfBox }
+      return { downBody, downSheet, upBody, upRunners, upFront, front: drawer.front, nails, final, move: [spotX, upDy, spotZ] as [number, number, number], body, sidesOfBox }
     })
     const count = drawers.length
     const word = count === 1 ? 'чекмеджето' : 'чекмеджетата'
@@ -453,14 +614,15 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
       claimIds('drawer-box'),
       made.flatMap((item) => {
         const sidesFirst = [...item.downBody].sort((a, b) => Number(b.w < b.d) - Number(a.w < a.d))
-        return sidesFirst.map((box) => ({ solids: [box] }))
+        return sidesFirst.map((box) => ({ solids: [box], unit: made.indexOf(item) }))
       }),
       { note: 'Страниците и царгите с винтове 5×60. Кутията се сглобява обърната, с горния ръб на масата.' },
     )
-    // The hardboard bottom on the upturned box, nailed all round.
-    build('drawer-bottom', `Дъно от фазер на ${word} с пирони`, claimIds('drawer-back', 'drawer-bottom'), made.map((item) => ({ solids: [item.downSheet] })), {
-      nails: made.flatMap((item) => item.nails),
-      note: 'Фазерът се кове с пирони по страниците и по царгите.',
+    // The hardboard bottom on the upturned box, stapled all round.
+    build('drawer-bottom', `Дъно от фазер на ${word} с такер`, claimIds('drawer-back', 'drawer-bottom'), made.map((item, unit) => ({ solids: [item.downSheet], unit })), {
+      nails: made.flatMap((item, unit) => item.nails.map((nail) => ({ ...nail, unit }))),
+      tool: 'stapler',
+      note: 'Фазерът се кове с такер по страниците и по царгите.',
     })
     // Turned the right way up; then the drawer half of each slide.
     standing = standing.filter((solid) => !made.some((item) => item.downBody.includes(solid as Box) || item.downSheet === solid))
@@ -468,29 +630,36 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
       'drawer-runners',
       `Обръщаш ${word} и слагаш водачите`,
       claimIds('drawer-runners'),
-      made.flatMap((item) => [
-        { solids: item.upBody, mode: 'flip' as const },
+      made.flatMap((item, unit) => [
+        { solids: item.upBody, mode: 'flip' as const, unit },
         ...item.upRunners.map((runner) => ({
+          unit,
           solids: [runner],
           from: [runner.x + runner.w / 2 < (Math.min(...item.upBody.map((b) => b.x)) + Math.max(...item.upBody.map((b) => b.x + b.w))) / 2 ? -150 : 150, 0, 0] as [number, number, number],
         })),
       ]),
       { note: 'На всеки водач по 3 винтчета 3,5×20 по долния ръб на страницата.' },
     )
-    const fronts = made.filter((item) => item.upFront)
-    if (fronts.length > 0) {
-      build('drawer-fronts', 'Челата', claimIds('drawer-front', 'front-edge-take-drawer'), fronts.map((item) => ({ solids: [item.upFront!], from: [0, 0, -300] as [number, number, number] })), {
-        note: 'Челото с дръжката се хваща към кутията отвътре.',
-      })
-    }
-    standing = standing.filter((solid) => !made.some((item) => item.upBody.includes(solid as Box) || item.upRunners.includes(solid as Box) || item.upFront === solid))
+    // The boxes go in without their fronts; then each front is put on its drawer in the cabinet,
+    // so it lines up with the gaps around it.
+    standing = standing.filter((solid) => !made.some((item) => item.upBody.includes(solid as Box) || item.upRunners.includes(solid as Box)))
     build(
       'drawer-in',
-      `${count === 1 ? 'Чекмеджето' : 'Чекмеджетата'} по местата`,
+      `${count === 1 ? 'Чекмеджето' : 'Чекмеджетата'} по местата, без челата`,
       claimIds('soft-close'),
-      made.map((item) => ({ solids: item.final, from: item.move, via: 'front' as const })),
+      made.map((item, unit) => ({ solids: item.final.filter((solid) => solid !== item.front), from: item.move, via: 'front' as const, unit })),
       { note: 'Всяко чекмедже се вдига пред мястото си и се плъзга по водачите.' },
     )
+    const fronts = made.filter((item) => item.front)
+    if (fronts.length > 0) {
+      build(
+        'drawer-fronts',
+        'Челата на чекмеджетата в шкафа',
+        claimIds('drawer-front', 'front-edge-take-drawer'),
+        fronts.map((item, unit) => ({ solids: [item.front!], from: [0, 0, -300] as [number, number, number], unit })),
+        { note: 'Чекмеджето е на мястото си: челото се нагласява по фугите и се хваща към кутията отвътре.' },
+      )
+    }
   }
 
   // 5. The rest in the old order: doors, a bed's lift, a mirror.

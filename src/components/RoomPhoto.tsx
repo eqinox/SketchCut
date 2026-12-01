@@ -18,15 +18,23 @@ import { mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } f
 import { pieceSpan, type RoomPlan } from '@/lib/room'
 import {
   OPENING_NAME,
-  OPENING_SWATCHES,
   WALL_NAME,
   clampOpening,
+  fixtureAt,
+  isFixture,
   openingColor,
+  openingTop,
   openingsIn,
+  swatchesFor,
+  sashCount,
+  windowFrame,
   alongForFar,
+  limitEndLabel,
+  limitStartLabel,
   openingFar,
   wallAlongLabel,
   wallFarLabel,
+  wallLimits,
   type RoomOpening,
   type RoomOpeningKind,
   type RoomWall,
@@ -34,6 +42,7 @@ import {
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { generateId } from '@/lib/utils'
 import { DraftNumber } from '@/components/DraftNumber'
+import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import { Button } from '@/components/ui/button'
 import type { CabinetInstance } from '@/types'
 
@@ -193,6 +202,15 @@ export function RoomPhoto({
   onSketch,
   onMovePiece,
   lighting,
+  walk = false,
+  onStudio,
+  sizes = true,
+  keyFly = false,
+  moveOn = true,
+  openingTool,
+  selectedOpeningId,
+  onSelectOpening,
+  editOpenings = false,
 }: {
   room: RoomPlan
   cabinets: CabinetInstance[]
@@ -218,7 +236,34 @@ export function RoomPhoto({
   onMovePiece?: (id: string, x: number, y: number) => void
   /** Ceiling lamp on or off, day or night outside. Missing: lamp on, day. */
   lighting?: RoomLighting
+  /** Walk round the room as in a game (W A S D and the mouse, a thumb stick on a phone). 'free': the walls do not stop it. */
+  walk?: boolean | 'free'
+  /** Gets the 3D picture once it is up (and null when it goes), for buttons laid over it. */
+  onStudio?: (studio: RoomStudio | null) => void
+  /** Write each cabinet's width, height and depth on the picture. Off for the client's link. */
+  sizes?: boolean
+  /** W A S D move the camera where it looks, while the mouse turns round the room as usual. */
+  keyFly?: boolean
+  /**
+   * With `onMovePiece`: a plain drag moves the picked cabinet. Off: only Shift + drag moves one
+   * (any cabinet), a plain drag turns the view.
+   */
+  moveOn?: boolean
+  /** Design view: the tool from its menu. A window, door or niche is dragged along a wall; a socket or switch is put with a click. */
+  openingTool?: RoomOpeningKind | null
+  /** The picked window, door, niche, socket or switch, when the page keeps it (the design view). */
+  selectedOpeningId?: string | null
+  onSelectOpening?: (id: string | null) => void
+  /**
+   * Design view: Shift + drag moves a window, door, socket or switch, and a box over the picture
+   * shows how far the picked one is from the walls, the floor and the ceiling, to type in.
+   */
+  editOpenings?: boolean
 }) {
+  const onStudioRef = useRef(onStudio)
+  useEffect(() => {
+    onStudioRef.current = onStudio
+  }, [onStudio])
   const onSketchRef = useRef(onSketch)
   const onMoveRef = useRef(onMovePiece)
   useEffect(() => {
@@ -238,8 +283,21 @@ export function RoomPhoto({
   onChangeRef.current = onChange
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
-  const [tool, setTool] = useState<WallTool>('look')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [ownTool, setTool] = useState<WallTool>('look')
+  // In the design view the tool comes from its menu.
+  const tool: WallTool = bare && openingTool !== undefined ? (openingTool ?? 'look') : ownTool
+  const [ownSelectedId, setOwnSelectedId] = useState<string | null>(null)
+  const selectedId = onSelectOpening ? (selectedOpeningId ?? null) : ownSelectedId
+  const setSelectedId = (id: string | null) => {
+    if (onSelectOpening) onSelectOpening(id)
+    else setOwnSelectedId(id)
+  }
+  const selectRef = useRef(setSelectedId)
+  const editRef = useRef(editOpenings)
+  useEffect(() => {
+    selectRef.current = setSelectedId
+    editRef.current = editOpenings
+  })
   toolRef.current = tool
   const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
   const [sheets, setSheets] = useState<ReadonlyMap<string, DecorSheet>>(new Map())
@@ -300,7 +358,9 @@ export function RoomPhoto({
     }
     studioRef.current = studio
     setReady(true)
+    onStudioRef.current?.(studio)
     return () => {
+      onStudioRef.current?.(null)
       studio.dispose()
       studioRef.current = null
     }
@@ -322,11 +382,12 @@ export function RoomPhoto({
           d: box.d,
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
+          dims: sizes ? ('outer' as const) : ('none' as const),
         }
       }),
       sheets,
     )
-  }, [room, placed, packs, sheets])
+  }, [room, placed, packs, sheets, sizes])
 
   useEffect(() => {
     const studio = studioRef.current
@@ -339,13 +400,23 @@ export function RoomPhoto({
     studioRef.current?.setPicked(pickedId)
   }, [pickedId, ready])
 
-  const movable = !!onMovePiece
+  useEffect(() => {
+    studioRef.current?.setWalk(walk)
+  }, [walk, ready])
+
+  useEffect(() => {
+    studioRef.current?.setKeyFly(keyFly)
+  }, [keyFly, ready])
+
+  const movable = !!onMovePiece && moveOn
+  const shiftMove = !!onMovePiece
   useEffect(() => {
     const studio = studioRef.current
     if (!studio) return
     studio.setDrawing(drawing)
     studio.setMovable(movable)
-  }, [drawing, movable, ready])
+    studio.setShiftMove(shiftMove)
+  }, [drawing, movable, shiftMove, ready])
 
   useEffect(() => {
     studioRef.current?.showSketch(sketch)
@@ -353,9 +424,10 @@ export function RoomPhoto({
 
   const lampOn = lighting?.lamp ?? true
   const night = lighting?.night ?? false
+  const blindsDown = lighting?.blinds ?? true
   useEffect(() => {
-    studioRef.current?.setLighting({ lamp: lampOn, night })
-  }, [lampOn, night, ready])
+    studioRef.current?.setLighting({ lamp: lampOn, night, blinds: blindsDown })
+  }, [lampOn, night, blindsDown, ready])
 
   useEffect(() => {
     const studio = studioRef.current
@@ -380,8 +452,11 @@ export function RoomPhoto({
   }, [ready, picks])
 
   useEffect(() => {
-    const canvas = hostRef.current?.querySelector('canvas')
-    if (!canvas || !ready) return
+    const host = hostRef.current
+    const canvas = host?.querySelector('canvas')
+    if (!host || !canvas || !ready) return
+    const setSelectedId = (id: string | null) => selectRef.current(id)
+    let pressAt: { x: number; y: number } | null = null
     let drag: {
       mode: 'move' | 'draw'
       opening: RoomOpening
@@ -392,9 +467,18 @@ export function RoomPhoto({
     } | null = null
 
     const down = (event: PointerEvent) => {
-      if (event.button !== 0 || toolRef.current === 'look' || !onChangeRef.current) return
+      if (event.button !== 0) return
+      pressAt = { x: event.clientX, y: event.clientY }
+      if (!onChangeRef.current) return
+      // Shift + drag moves a window, door, niche, socket or switch without picking a tool.
+      const shiftMove = toolRef.current === 'look' && event.shiftKey && editRef.current
+      if (toolRef.current === 'look' && !shiftMove) return
       const hit = studioRef.current?.hit(event.clientX, event.clientY)
       if (!hit || hit.kind === 'busy') return
+      if (shiftMove && hit.kind !== 'opening') return
+      // Ours: the camera must not turn or slide while this drag goes on.
+      event.stopPropagation()
+      event.preventDefault()
       if (hit.kind === 'opening') {
         const opening = openingsIn(roomRef.current).find((item) => item.id === hit.id)
         if (!opening) return
@@ -410,6 +494,23 @@ export function RoomPhoto({
         return
       }
       const kind = toolRef.current
+      if (kind === 'look') return
+      if (isFixture(kind)) {
+        // A socket or a switch goes where the click is; holding on, it can be pulled to the exact spot.
+        const roomNow = roomRef.current
+        const made = fixtureAt(roomNow, kind, hit.wall, hit.along, hit.up, generateId())
+        onChangeRef.current({ ...roomNow, openings: [...openingsIn(roomNow), made] })
+        setSelectedId(made.id)
+        drag = {
+          mode: 'move',
+          opening: made,
+          grabAlong: hit.along - made.along,
+          grabUp: hit.up - made.sill,
+          rawSpan: made.span,
+          rawHeight: made.height,
+        }
+        return
+      }
       drag = {
         mode: 'draw',
         opening: {
@@ -418,9 +519,9 @@ export function RoomPhoto({
           wall: hit.wall,
           along: hit.along,
           span: 0,
-          sill: kind === 'door' ? 0 : hit.up,
-          height: 0,
-          depth: kind === 'niche' ? 220 : 0,
+          sill: kind === 'door' || kind === 'bump' ? 0 : hit.up,
+          height: kind === 'bump' ? roomRef.current.height : 0,
+          depth: kind === 'niche' ? 220 : kind === 'bump' ? 300 : 0,
         },
         grabAlong: hit.along,
         grabUp: hit.up,
@@ -442,16 +543,19 @@ export function RoomPhoto({
           wall: aim.wall,
           span: held.rawSpan,
           height: held.rawHeight,
-          along: aim.along - held.grabAlong,
-          sill: kind === 'door' ? 0 : aim.up - held.grabUp,
+          // Whole centimetres while dragging; exact millimetres can be typed in the box.
+          along: Math.round((aim.along - held.grabAlong) / 10) * 10,
+          sill: kind === 'door' ? 0 : Math.round((aim.up - held.grabUp) / 10) * 10,
         })
       } else {
         const spot = studioRef.current?.aimOn(event.clientX, event.clientY, held.opening.wall)
         if (!spot) return
         const along = Math.min(held.grabAlong, spot.along)
         const span = Math.abs(spot.along - held.grabAlong)
-        const height = kind === 'door' ? Math.max(held.grabUp, spot.up) : Math.abs(spot.up - held.grabUp)
-        const sill = kind === 'door' ? 0 : Math.min(held.grabUp, spot.up)
+        // A bump runs from the floor to the ceiling at first; the box over the picture changes that.
+        const height =
+          kind === 'bump' ? roomNow.height : kind === 'door' ? Math.max(held.grabUp, spot.up) : Math.abs(spot.up - held.grabUp)
+        const sill = kind === 'door' || kind === 'bump' ? 0 : Math.min(held.grabUp, spot.up)
         held.rawSpan = span
         held.rawHeight = height
         held.opening = clampOpening(roomNow, {
@@ -490,16 +594,23 @@ export function RoomPhoto({
 
     const lookClick = (event: PointerEvent) => {
       if (event.button !== 0 || drag) return
+      const press = pressAt
+      pressAt = null
+      // A drag that turned the view is not a click.
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
       const hit = studioRef.current?.hit(event.clientX, event.clientY)
       if (hit?.kind === 'opening') setSelectedId(hit.id)
+      // In the design view a click anywhere else lets the picked one go.
+      else if (editRef.current && toolRef.current === 'look') setSelectedId(null)
     }
 
-    canvas.addEventListener('pointerdown', down)
+    // Capture on the box round the picture: this runs before the camera controls on the picture.
+    host.addEventListener('pointerdown', down, true)
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     canvas.addEventListener('pointerup', lookClick)
     return () => {
-      canvas.removeEventListener('pointerdown', down)
+      host.removeEventListener('pointerdown', down, true)
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       canvas.removeEventListener('pointerup', lookClick)
@@ -520,13 +631,39 @@ export function RoomPhoto({
   ))
 
   if (bare) {
-    // Doors, drawers and bed frames open by clicking them in 3D; nothing is laid over the picture.
+    // Doors, drawers and bed frames open by clicking them in 3D. In the design view a box over the
+    // picture holds the picked window, door, socket or switch, and a line says what the tool does.
+    const toolHint =
+      editOpenings && tool !== 'look'
+        ? isFixture(tool)
+          ? `Кликни на стената, където да е ${OPENING_NAME[tool].toLowerCase()}. Задръж и дърпай, за да го нагласиш.`
+          : tool === 'bump'
+            ? 'Дръпни по стената от къде до къде да е издатината. Излиза 30 см и стига до тавана; после го смени в кутийката.'
+            : `Дръпни по стената от единия до другия ъгъл на ${tool === 'window' ? 'прозореца' : tool === 'door' ? 'вратата' : 'нишата'}.`
+        : null
     return (
       <div className="relative h-full">
         {failed ? (
           <p className="py-8 text-center text-sm text-neutral-600">Браузърът не пуска 3D картината.</p>
         ) : (
           <div ref={hostRef} className={`${heightClass ?? 'h-full'} w-full overflow-hidden rounded-md bg-[#c9d3dc]`} />
+        )}
+        {toolHint && (
+          <p className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto w-fit max-w-[90%] rounded-md bg-black/65 px-3 py-1.5 text-center text-xs text-white">
+            {toolHint}
+          </p>
+        )}
+        {editOpenings && onChange && selected && (
+          <OpeningBox
+            opening={selected}
+            room={room}
+            onPatch={patchOpening}
+            onRemove={() => {
+              onChange({ ...room, openings: openingsIn(room).filter((opening) => opening.id !== selected.id) })
+              setSelectedId(null)
+            }}
+            onClose={() => setSelectedId(null)}
+          />
         )}
         {captures}
       </div>
@@ -604,7 +741,7 @@ export function RoomPhoto({
           <label className="text-xs text-neutral-600">
             Цвят
             <span className="mt-1 flex items-center gap-1">
-              {OPENING_SWATCHES.map((swatch) => (
+              {swatchesFor(selected.kind).map((swatch) => (
                 <button
                   key={swatch.color}
                   type="button"
@@ -657,6 +794,179 @@ export function RoomPhoto({
       )}
       {captures}
     </figure>
+  )
+}
+
+/**
+ * The picked window, door, niche, socket or switch, over the 3D picture: how far it is from each
+ * wall end, from the floor and from the ceiling, to read and to type in. The same sizes are drawn
+ * on the wall in orange.
+ */
+function OpeningBox({
+  opening,
+  room,
+  onPatch,
+  onRemove,
+  onClose,
+}: {
+  opening: RoomOpening
+  room: RoomPlan
+  onPatch: (part: Partial<RoomOpening>) => void
+  onRemove: () => void
+  onClose: () => void
+}) {
+  const fixture = isFixture(opening.kind)
+  const door = opening.kind === 'door'
+  // Measured from a bump when one stands between it and the wall end.
+  const lim = wallLimits(room, opening, openingsIn(room))
+  const field = (label: string, value: number, commit: (value: number) => void) => (
+    <label className="text-[11px] text-[var(--color-muted-foreground)]">
+      {label}
+      <DraftNumber className="mt-0.5 h-8 w-full text-sm text-[var(--color-foreground)]" inputMode="numeric" value={Math.round(value)} onCommit={commit} />
+    </label>
+  )
+  return (
+    <div
+      className="absolute top-2 left-2 z-20 w-[17rem] max-w-[calc(100%-1rem)] rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-2.5 text-[var(--color-foreground)] shadow-lg"
+      // Typing and clicking here must not reach the picture underneath.
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div className="mb-1.5 flex items-start justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold">{OPENING_NAME[opening.kind]}</p>
+          <select
+            aria-label="Стена"
+            className="mt-0.5 h-7 rounded border border-[var(--color-border)] bg-[var(--color-card)] px-1 text-xs text-[var(--color-foreground)]"
+            value={opening.wall}
+            onChange={(event) => onPatch({ wall: event.target.value as RoomWall })}
+          >
+            {(['front', 'back', 'left', 'right'] as RoomWall[]).map((wall) => (
+              <option key={wall} value={wall}>
+                {WALL_NAME[wall]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="button" aria-label="Затвори" className="rounded px-1.5 text-lg leading-none text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)]" onClick={onClose}>
+          ×
+        </button>
+      </div>
+      <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">Разстояния в мм. Shift + дърпане го мести.</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {field(limitStartLabel(opening.wall, lim.startBump), opening.along - lim.start, (gap) => onPatch({ along: lim.start + gap }))}
+        {field(limitEndLabel(opening.wall, lim.endBump), lim.end - opening.along - opening.span, (gap) =>
+          onPatch({ along: lim.end - opening.span - gap }),
+        )}
+        {!door && field('От пода', opening.sill, (sill) => onPatch({ sill }))}
+        {field('До тавана', openingTop(room, opening), (top) =>
+          door ? onPatch({ height: room.height - top }) : onPatch({ sill: room.height - opening.height - top }),
+        )}
+        {!fixture && field('Широчина', opening.span, (span) => onPatch({ span }))}
+        {!fixture && field('Височина', opening.height, (height) => onPatch({ height }))}
+        {opening.kind === 'niche' && field('Дълбочина', opening.depth, (depth) => onPatch({ depth }))}
+        {opening.kind === 'bump' && field('Колко излиза', opening.depth, (depth) => onPatch({ depth }))}
+      </div>
+      <div className={opening.kind === 'door' ? 'hidden' : 'mt-2'}>
+        <RoomSwatchPicker
+          label="Цвят"
+          small
+          value={openingColor(opening)}
+          image={opening.image}
+          swatches={swatchesFor(opening.kind)}
+          // A bump can wear a pattern photo; the rest take a colour.
+          allowPhoto={opening.kind === 'bump'}
+          onPick={(look) => onPatch({ color: look.color, image: look.image })}
+        />
+        {opening.image && (
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            {field('Шарката през (мм)', opening.imageSize ?? 1000, (imageSize) => onPatch({ imageSize }))}
+          </div>
+        )}
+        {(opening.kind === 'window' || opening.kind === 'door') && (
+          <div className="mt-2">
+            <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'window' ? 'Рамка и перваз' : 'Рамка'}</p>
+            <WindowFramePicker small value={windowFrame(opening)} onPick={(frame) => onPatch({ frame })} />
+            {opening.kind === 'door' && (
+              <>
+                <label className="mt-1.5 flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={opening.terrace === true} onChange={(event) => onPatch({ terrace: event.target.checked })} />
+                  Към тераса: стъклена, в дълбочината на стената
+                </label>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
+                  {(['left', 'right'] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      aria-pressed={(opening.handle ?? 'right') === side}
+                      className={`rounded border px-2 py-0.5 ${
+                        (opening.handle ?? 'right') === side
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ handle: side })}
+                    >
+                      {side === 'left' ? 'отляво' : 'отдясно'}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {opening.kind === 'window' && (
+              <>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Крила:</span>
+                  {([1, 2] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={sashCount(opening) === n}
+                      className={`rounded border px-2 py-0.5 ${
+                        sashCount(opening) === n
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ sashes: n })}
+                    >
+                      {n === 1 ? 'единичен' : 'двоен'}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex items-center gap-1 text-xs">
+                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
+                  {(['left', 'right'] as const).map((side) => (
+                    <button
+                      key={side}
+                      type="button"
+                      aria-pressed={(opening.handle ?? 'right') === side}
+                      className={`rounded border px-2 py-0.5 ${
+                        (opening.handle ?? 'right') === side
+                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                          : 'border-[var(--color-border)]'
+                      }`}
+                      onClick={() => onPatch({ handle: side })}
+                    >
+                      {side === 'left' ? 'отляво' : 'отдясно'}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+            {(opening.kind === 'window' || opening.terrace === true) && (
+              <label className="mt-1.5 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={opening.blinds !== false} onChange={(event) => onPatch({ blinds: event.target.checked })} />
+                Щори (кликни го в разходка, за да ги вдигнеш или спуснеш)
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="mt-1 flex">
+        <button type="button" className="ml-auto rounded px-2 py-1 text-xs text-[var(--color-destructive)] hover:bg-[var(--color-muted)]" onClick={onRemove}>
+          Изтрий
+        </button>
+      </div>
+    </div>
   )
 }
 

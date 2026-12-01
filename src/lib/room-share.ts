@@ -3,19 +3,53 @@ import { isCombinationType, parseCombination } from '@/lib/cabinets/compose'
 import { loadPublicShare, savePublicShare } from '@/lib/firebase'
 import { parseRoomPlan, type RoomPlan } from '@/lib/room'
 import { generateId } from '@/lib/utils'
-import type { CabinetInstance } from '@/types'
+import { parseAssemblyTimeSettings, type AssemblyTimeSettings } from '@/lib/assembly-time'
+import { normalizeSheet } from '@/lib/cabinets/materials'
+import { parseHardwareSettings, type HardwareSettings } from '@/lib/settings'
+import type { CabinetInstance, Sheet } from '@/types'
 
 export type SharedCabinet = {
   id: string
   typeId: string
   name: string
   params: Record<string, unknown>
+  /** How many of this cabinet the order has, for the price. */
+  quantity?: number
+}
+
+/** What the person who opens the link may see. Chosen when the link is made. */
+export type ClientOptions = {
+  /** The whole price, and how it changes with the colour and the handles. */
+  showPrice: boolean
+  /** The price of one board, next to each colour. */
+  showBoardPrice: boolean
+}
+
+export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false }
+
+/** What the price is worked out from. Sent with the link only when a price is shown. */
+export type SharePricing = {
+  sheets: Sheet[]
+  /** Missing when only the board price is shown. */
+  hardware?: HardwareSettings
+  assemblyTime?: AssemblyTimeSettings
+  dailyRateEur?: number
 }
 
 export type RoomShare = {
   room: RoomPlan
   cabinets: SharedCabinet[]
   finishes: BoardFinish[]
+  client: ClientOptions
+  pricing?: SharePricing
+}
+
+/** The workshop's prices, for a link that shows the client a price. */
+export type OwnerPricing = {
+  sheets: Sheet[]
+  hardware: HardwareSettings
+  assemblyTime: AssemblyTimeSettings
+  dailyRateEur: number
 }
 
 const SHARE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -26,11 +60,43 @@ export function shareIdFromLocation(): string | null {
   return match && SHARE_ID.test(match[1]) ? match[1] : null
 }
 
+const PREVIEW_KEY = 'sketchcut:client-preview'
+
+/** `#preview`: the client view of this browser's own room, before any link is made. */
+export function isPreviewLocation(): boolean {
+  return window.location.hash === '#preview'
+}
+
+/** Keeps the room for the client preview in this browser and gives its address. */
+export function savePreview(share: RoomShare): string {
+  window.localStorage.setItem(PREVIEW_KEY, JSON.stringify(withoutPhotosIfBig(share)))
+  return `${window.location.origin}${window.location.pathname}#preview`
+}
+
+export function loadPreview(): RoomShare | null {
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_KEY)
+    return raw ? parseRoomShare(JSON.parse(raw)) : null
+  } catch {
+    return null
+  }
+}
+
+function withoutPhotosIfBig(share: RoomShare): RoomShare {
+  return encodedBytes(share) > 3_000_000 ? withoutPhotos(share) : share
+}
+
 export function shareUrl(id: string): string {
   return `${window.location.origin}${window.location.pathname}#view=${id}`
 }
 
-export function buildRoomShare(room: RoomPlan, cabinets: CabinetInstance[], finishes: BoardFinish[]): RoomShare {
+export function buildRoomShare(
+  room: RoomPlan,
+  cabinets: CabinetInstance[],
+  finishes: BoardFinish[],
+  client: ClientOptions = NO_CLIENT_PRICES,
+  owner?: OwnerPricing | null,
+): RoomShare {
   const placed = new Set(room.pieces.map((piece) => piece.cabinetId))
   const needed = new Set<string>()
   for (const cabinet of cabinets) {
@@ -56,6 +122,24 @@ export function buildRoomShare(room: RoomPlan, cabinets: CabinetInstance[], fini
       }
     }
   }
+  let pricing: SharePricing | undefined
+  if (owner && (client.showPrice || client.showBoardPrice)) {
+    pricing = { sheets: owner.sheets.map((sheet) => ({ ...sheet })) }
+    if (client.showPrice) {
+      pricing.hardware = {
+        ...owner.hardware,
+        // Only the colours, not their photos: the link stays small.
+        boardFinishes: owner.hardware.boardFinishes.map((finish) => ({
+          id: finish.id,
+          name: finish.name,
+          color: finish.color,
+          sheetPriceEur: finish.sheetPriceEur,
+        })),
+      }
+      pricing.assemblyTime = owner.assemblyTime
+      pricing.dailyRateEur = owner.dailyRateEur
+    }
+  }
   return {
     room: parseRoomPlan(room),
     cabinets: kept.map((cabinet) => ({
@@ -63,8 +147,11 @@ export function buildRoomShare(room: RoomPlan, cabinets: CabinetInstance[], fini
       typeId: cabinet.typeId,
       name: cabinet.name,
       params: JSON.parse(JSON.stringify(cabinet.params)) as Record<string, unknown>,
+      quantity: Math.max(1, Math.round(cabinet.quantity || 1)),
     })),
     finishes: parseBoardFinishes(finishes.filter((finish) => finishIds.has(finish.id))),
+    client: { ...client },
+    pricing,
   }
 }
 
@@ -99,13 +186,17 @@ export async function publishRoomShare(
     throw new Error('Стаята е твърде голяма за един линк.')
   }
   const id = generateId()
-  await savePublicShare(ownerId, id, {
-    ownerId,
-    room: body.room,
-    cabinets: body.cabinets,
-    finishes: body.finishes,
-    createdAt: Date.now(),
-  })
+  // JSON drops empty (undefined) fields, which the database does not take.
+  const plain = JSON.parse(
+    JSON.stringify({
+      room: body.room,
+      cabinets: body.cabinets,
+      finishes: body.finishes,
+      client: body.client,
+      ...(body.pricing ? { pricing: body.pricing } : {}),
+    }),
+  ) as Record<string, unknown>
+  await savePublicShare(ownerId, id, { ownerId, ...plain, createdAt: Date.now() })
   return { id, url: shareUrl(id), droppedPhotos }
 }
 
@@ -122,7 +213,37 @@ function parseCabinets(raw: unknown): SharedCabinet[] {
       typeId: row.typeId.slice(0, 40),
       name: typeof row.name === 'string' && row.name.trim() ? row.name.trim().slice(0, 80) : 'Шкаф',
       params: row.params as Record<string, unknown>,
+      quantity:
+        typeof row.quantity === 'number' && Number.isFinite(row.quantity)
+          ? Math.max(1, Math.min(999, Math.round(row.quantity)))
+          : 1,
     })
+  }
+  return out
+}
+
+function parseClientOptions(raw: unknown): ClientOptions {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...NO_CLIENT_PRICES }
+  const row = raw as Record<string, unknown>
+  return { showPrice: row.showPrice === true, showBoardPrice: row.showBoardPrice === true }
+}
+
+function parsePricing(raw: unknown): SharePricing | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const row = raw as Record<string, unknown>
+  const sheets = Array.isArray(row.sheets)
+    ? row.sheets.flatMap((item): Sheet[] => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+        const sheet = item as Partial<Sheet>
+        if (typeof sheet.width !== 'number' || typeof sheet.height !== 'number') return []
+        return [normalizeSheet({ ...(sheet as Sheet), id: typeof sheet.id === 'string' ? sheet.id : generateId() })]
+      })
+    : []
+  const out: SharePricing = { sheets }
+  if (row.hardware && typeof row.hardware === 'object') {
+    out.hardware = parseHardwareSettings(row.hardware)
+    out.assemblyTime = parseAssemblyTimeSettings(row.assemblyTime)
+    out.dailyRateEur = typeof row.dailyRateEur === 'number' && Number.isFinite(row.dailyRateEur) ? row.dailyRateEur : 0
   }
   return out
 }
@@ -132,10 +253,13 @@ export function parseRoomShare(raw: unknown): RoomShare | null {
   const row = raw as Record<string, unknown>
   const cabinets = parseCabinets(row.cabinets)
   if (cabinets.length === 0) return null
+  const client = parseClientOptions(row.client)
   return {
     room: parseRoomPlan(row.room),
     cabinets,
     finishes: parseBoardFinishes(row.finishes),
+    client,
+    pricing: client.showPrice || client.showBoardPrice ? parsePricing(row.pricing) : undefined,
   }
 }
 
@@ -144,7 +268,7 @@ export function asCabinetInstances(share: RoomShare): CabinetInstance[] {
     id: cabinet.id,
     typeId: cabinet.typeId,
     name: cabinet.name,
-    quantity: 1,
+    quantity: cabinet.quantity ?? 1,
     params: cabinet.params,
     partIds: [],
   }))

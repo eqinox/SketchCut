@@ -28,6 +28,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { attachJoysticks } from '@/lib/view3d/joysticks'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { constantWheelZoom } from '@/lib/view3d/wheel-zoom'
+import { createToolTag } from '@/lib/view3d/tool-tag'
 import { addDimensions } from '@/lib/view3d/dimensions'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import type { DecorSheet } from '@/lib/finish-photo'
@@ -85,11 +86,26 @@ export type CabinetStudio = {
   ): void
   /** 1 is the normal pace of the film; higher is faster. */
   setSpeed(speed: number): void
+  /** The label beside the work in the assembly film (null: none). */
+  setTag(text: string | null | ((piece: { index: number; count: number } | null) => string | null)): void
+  /** Jumps the scene to this point (0 → 1), back or forward, like a video. */
+  seekFilm(fraction: number): void
+  /** How far the scene has played, 0 → 1 (1 when nothing moves in it). */
+  filmProgress(): number
+  /** On: every piece and nail at the slow pace of the first ones. Takes effect from the same point. */
+  setFilmAllSlow(on: boolean): void
   dispose(): void
 }
 
 /** A nail on a back or a drawer bottom, in drawing millimetres; its head faces `dir`. */
-export type FilmNail = { x: number; y: number; z: number; dir: 'back' | 'up' }
+export type FilmNail = {
+  x: number
+  y: number
+  z: number
+  dir: 'back' | 'up'
+  /** Which piece (drawer) the nail belongs to, for the label's „1 от N“. */
+  unit?: number
+}
 /**
  * Pieces arriving together. `drop` (the default without `from`): from above. `from`: from that
  * offset (drawing mm), straight, or `via: 'front'` first up in front of the place, then pushed in.
@@ -100,10 +116,26 @@ export type FilmBatch = {
   mode?: 'drop' | 'flip'
   from?: [number, number, number]
   via?: 'front'
+  /** Which piece this batch is part of (one drawer's sides and ends), for the label's „1 от N“. */
+  unit?: number
 }
 /** `pose`: the whole cabinet turned about the x axis (0 standing, π upside down, π/2 on its front). */
-export type FilmMotion = { batches: FilmBatch[]; pose?: number; fromPose?: number; nails?: FilmNail[] }
-type FilmAction = { seconds: number; run: (p: number) => void }
+export type FilmMotion = {
+  batches: FilmBatch[]
+  pose?: number
+  fromPose?: number
+  nails?: FilmNail[]
+  /** What drives the nails: the hammer (backs) or the stapler (drawer bottoms). */
+  tool?: 'hammer' | 'stapler'
+}
+type FilmAction = {
+  seconds: number
+  run: (p: number) => void
+  /** Where the label goes while this plays: the piece moving in, or the hammer. */
+  anchor?: () => Vector3 | null
+  /** Which of the scene's pieces this is, when it brings in one of several. */
+  piece?: { index: number; count: number }
+}
 
 function movingKeyOf(object: Object3D | null): { kind: 'door' | 'drawer'; animKey: string; pullKey: string } | null {
   let current = object
@@ -164,6 +196,16 @@ export function mountCabinetStudio(
   labels.domElement.style.inset = '0'
   labels.domElement.style.pointerEvents = 'none'
   host.appendChild(labels.domElement)
+  // Beside the piece going in: what the step is, its time and its price.
+  const tag = createToolTag(host, 76)
+  let tagText: string | null | ((piece: { index: number; count: number } | null) => string | null) = null
+  let tagPiece: { index: number; count: number } | null = null
+  const tagPoint = new Vector3()
+  let tagShown = false
+  const centerOf = (object: Object3D): Vector3 | null => {
+    const box = new Box3().setFromObject(object)
+    return box.isEmpty() ? null : box.getCenter(new Vector3())
+  }
   renderer.setSize(host.clientWidth || 640, host.clientHeight || 520, false)
   renderer.setClearColor(0xe6dfd4)
 
@@ -282,6 +324,22 @@ export function mountCabinetStudio(
     hammer.add(head, handle)
     hammer.visible = false
     scene.add(hammer)
+  }
+  // The stapler (такер) for hardboard: origin at its nose, the body lying along x.
+  const stapler = new Group()
+  {
+    const shell = new MeshStandardMaterial({ color: 0xc23b22, roughness: 0.5 })
+    const metal = new MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.35, metalness: 0.8 })
+    const base = new Mesh(new BoxGeometry(170, 22, 34), metal)
+    base.position.set(70, 11, 0)
+    const body = new Mesh(new BoxGeometry(150, 40, 30), shell)
+    body.position.set(75, 22 + 20, 0)
+    const grip = new Mesh(new BoxGeometry(120, 18, 26), shell)
+    grip.position.set(100, 22 + 40 + 22, 0)
+    for (const mesh of [base, body, grip]) mesh.castShadow = true
+    stapler.add(base, body, grip)
+    stapler.visible = false
+    scene.add(stapler)
   }
   let assemblyFramed = false
   let assemblyShape = ''
@@ -508,9 +566,18 @@ export function mountCabinetStudio(
         filmElapsed -= filmActions[filmAt].seconds
         filmAt += 1
       }
-      if (filmAt < filmActions.length) filmActions[filmAt].run(filmElapsed / filmActions[filmAt].seconds)
+      if (filmAt < filmActions.length) {
+        filmActions[filmAt].run(filmElapsed / filmActions[filmAt].seconds)
+        const at = filmActions[filmAt].anchor?.()
+        tagPiece = filmActions[filmAt].piece ?? null
+        if (at) {
+          tagPoint.copy(at)
+          tagShown = true
+        }
+      }
       else {
         hammer.visible = false
+      stapler.visible = false
         const finish = filmDone
         filmDone = null
         finish?.()
@@ -518,6 +585,7 @@ export function mountCabinetStudio(
       moving = true
       shadowUntil = now + 300
     }
+    tag.place(tagShown ? (typeof tagText === 'function' ? tagText(tagPiece) : tagText) : null, tagPoint, camera)
     // Draw only when something changed: the camera turned, a door is moving, or the picture was
     // touched or updated a moment ago. A still picture costs nothing, which matters with mirrors.
     const turned = controls.update()
@@ -575,7 +643,10 @@ export function mountCabinetStudio(
       }
     })
   }
-  return wakeOnCall({
+  let lastAssembly: Parameters<CabinetStudio['setAssembly']> | null = null
+  let filmAllSlow = false
+  const filmTotal = () => filmActions.reduce((sum, action) => sum + action.seconds, 0)
+  const api: CabinetStudio = wakeOnCall({
     toggle,
     setSeeThroughMirrors(on) {
       seeThrough = on
@@ -585,6 +656,7 @@ export function mountCabinetStudio(
       filmSpeed = speed
     },
     setAssembly(standing, motion, all, sheets, onDone) {
+      lastAssembly = [standing, motion, all, sheets, onDone]
       const build = (list: SceneSolid[], parent: Group) =>
         buildCabinet(parent, list.filter((solid) => solid.kind !== 'dim'), sheets, anisotropy, bin)
       for (const item of bin) item.dispose()
@@ -623,8 +695,10 @@ export function mountCabinetStudio(
       const nailGeo = new CylinderGeometry(3.2, 3.2, 1.6, 12)
       const nailMat = new MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.35, metalness: 0.8 })
       bin.push(nailGeo, nailMat)
+      const stapleGeo = new BoxGeometry(11, 0.8, 1.6)
+      bin.push(stapleGeo)
       const nails = (motion.nails ?? []).map((nail) => {
-        const mesh = new Mesh(nailGeo, nailMat)
+        const mesh = new Mesh(motion.tool === 'stapler' ? stapleGeo : nailGeo, nailMat)
         if (nail.dir === 'back') {
           mesh.rotation.x = Math.PI / 2
           mesh.position.set(nail.x, -nail.y, -nail.z - 0.8)
@@ -662,6 +736,11 @@ export function mountCabinetStudio(
       const endPose = motion.pose ?? 0
       restAt(motion.fromPose ?? endPose)
       pose.updateMatrixWorld(true)
+      // Until something moves, the label sits on what stands already.
+      const standingAt = centerOf(pose)
+      tagPiece = null
+      tagShown = !!standingAt
+      if (standingAt) tagPoint.copy(standingAt)
 
       const actions: FilmAction[] = []
       const flips = motion.batches.map((batch, index) => {
@@ -677,6 +756,7 @@ export function mountCabinetStudio(
         const from = motion.fromPose
         actions.push({
           seconds: 2,
+          anchor: () => centerOf(pose),
           run: (p) => {
             const q = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2
             restAt(from + (endPose - from) * q, Math.sin(Math.PI * q) * 160)
@@ -685,15 +765,25 @@ export function mountCabinetStudio(
         })
       }
       const out = (p: number) => 1 - (1 - p) ** 3
+      // Pieces for the label: by the batches' `unit` when given (one drawer of several boards), else
+      // one per batch brought in.
+      const units = motion.batches.some((batch) => batch.unit !== undefined)
+      const pieceCount = units
+        ? new Set(motion.batches.map((batch) => batch.unit ?? -1)).size
+        : motion.batches.filter((batch) => batch.mode !== 'flip').length
+      let pieceIndex = 0
+      const pieceOf = (batch: FilmBatch) =>
+        pieceCount > 1 ? { piece: { index: units ? (batch.unit ?? 0) : pieceIndex++, count: pieceCount } } : {}
       motion.batches.forEach((batch, index) => {
         const group = batchGroups[index]
-        const quick = index >= 4
+        const quick = !filmAllSlow && index >= 4
         if (batch.mode === 'flip') {
           // Turned over about its own middle, lifted clear of the floor while it turns.
           const { center, size } = flips[index]!
           const clear = Math.max(size.y, size.z) / 2 + 20
           actions.push({
             seconds: quick ? 0.6 : 1.3,
+            anchor: () => centerOf(group),
             run: (p) => {
               const q = out(p)
               const angle = Math.PI * (1 - q)
@@ -712,6 +802,9 @@ export function mountCabinetStudio(
         const from = batch.from ? new Vector3(batch.from[0], -batch.from[1], -batch.from[2]) : null
         actions.push({
           seconds: quick ? 0.45 : 1.1,
+          anchor: () => centerOf(group),
+          // One of several pieces brought in: the label tells its own share of the time.
+          ...pieceOf(batch),
           run: (p) => {
             group.visible = true
             const q = out(p)
@@ -732,13 +825,25 @@ export function mountCabinetStudio(
           },
         })
       })
+      const nailUnits = new Set((motion.nails ?? []).map((nail) => nail.unit ?? -1)).size
+      const stapling = motion.tool === 'stapler'
       nails.forEach((nail, index) => {
-        const slow = index < 3
+        const slow = filmAllSlow || index < 3
+        const unit = motion.nails?.[index]?.unit
         actions.push({
-          seconds: slow ? 0.7 : 0.09,
+          seconds: slow ? 0.7 : stapling ? 0.12 : 0.09,
+          anchor: () => (stapling ? stapler : hammer).position.clone().add(new Vector3(0, 60, 0)),
+          ...(unit !== undefined && nailUnits > 1 ? { piece: { index: unit, count: nailUnits } } : {}),
           run: (p) => {
             if (p >= 0.5) nail.visible = true
             const spot = nail.getWorldPosition(new Vector3())
+            if (stapling) {
+              // Set down on the edge, pressed once, lifted to the next staple.
+              stapler.visible = p < 1
+              const press = Math.sin(Math.min(1, p / 0.9) * Math.PI) ** 2
+              stapler.position.set(spot.x, spot.y + 1 + (1 - press) * (slow ? 50 : 14), spot.z)
+              return
+            }
             hammer.visible = p < 1
             const blow = slow ? Math.sin(Math.min(1, p / 0.95) * Math.PI * 2) ** 2 : Math.sin(p * Math.PI) ** 2
             hammer.position.set(spot.x, spot.y + 2 + (1 - blow) * (slow ? 110 : 45), spot.z)
@@ -750,6 +855,7 @@ export function mountCabinetStudio(
       filmElapsed = 0
       filmDone = onDone ?? null
       hammer.visible = false
+      stapler.visible = false
       shadowUntil = performance.now() + 1500
       if (actions.length === 0) {
         filmDone = null
@@ -757,10 +863,12 @@ export function mountCabinetStudio(
       }
     },
     setContent(solids, sheets) {
+      tagShown = false
       assemblyFramed = false
       filmActions = []
       filmDone = null
       hammer.visible = false
+      stapler.visible = false
       for (const item of bin) item.dispose()
       bin = []
       root.clear()
@@ -782,8 +890,32 @@ export function mountCabinetStudio(
       if (seeThrough) applySeeThrough()
       frameCabinet()
     },
+    setTag(text) {
+      tagText = text
+    },
+    seekFilm(fraction) {
+      if (!lastAssembly) return
+      // Built again from the start of the scene, then run on to that point.
+      api.setAssembly(...lastAssembly)
+      filmElapsed = Math.max(0, Math.min(1, fraction)) * filmTotal()
+    },
+    setFilmAllSlow(on) {
+      if (on === filmAllSlow) return
+      const at = api.filmProgress()
+      filmAllSlow = on
+      if (lastAssembly) api.seekFilm(at)
+    },
+    filmProgress() {
+      const total = filmTotal()
+      if (total <= 0) return 1
+      let done = 0
+      for (let i = 0; i < filmAt && i < filmActions.length; i++) done += filmActions[i].seconds
+      if (filmAt < filmActions.length) done += filmElapsed
+      return Math.min(1, done / total)
+    },
     dispose() {
       disposed = true
+      tag.dispose()
       stopSticks()
       cancelAnimationFrame(frame)
       observer.disconnect()
@@ -808,4 +940,5 @@ export function mountCabinetStudio(
       if (labels.domElement.parentElement === host) host.removeChild(labels.domElement)
     },
   })
+  return api
 }
