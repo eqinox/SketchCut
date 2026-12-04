@@ -22,16 +22,15 @@ export function projectPriceEur(
   // Shelf pins at a spot an earlier cabinet already marked go quicker.
   const known = new Set<string>()
   const rows = cabinets.flatMap((cabinet) => {
-    if (isCombinationType(cabinet.typeId)) return []
     try {
       const result = repriceShelfPins(
-        scaleCabinetResult(generateCabinet(cabinet.typeId, cabinet.params, settings), cabinet.quantity),
+        scaleCabinetResult(generateCabinet(cabinet.typeId, cabinet.params, settings, cabinets), cabinet.quantity),
         known,
       )
       for (const key of shelfPinSpots(result)) known.add(key)
       return [
         {
-          label: getCabinetType(cabinet.typeId)?.name ?? cabinet.name,
+          label: isCombinationType(cabinet.typeId) ? 'Общи врати' : getCabinetType(cabinet.typeId)?.name ?? cabinet.name,
           panels: result.panels,
           hardware: result.hardware,
           assemblyMinutes: result.labor.assemblyMinutes,

@@ -535,6 +535,7 @@ export function HingedDoor({
   pick,
   mirror,
   noPull = false,
+  numberKey,
 }: {
   hingeX: number
   y: number
@@ -552,8 +553,12 @@ export function HingedDoor({
   mirror?: { x: number; y: number; width: number; height: number }
   /** No handle on this door, whatever the cabinet's handle choice (a door with a mirror). */
   noPull?: boolean
+  /** The door's key in the list of doors, for its number. Defaults to `pick`. */
+  numberKey?: string
 }) {
   const paint = usePiecePaint(pick, color)
+  const numbers = useContext(DoorNumbersContext)
+  const number = numbers?.[numberKey ?? pick ?? '']
   const tone = paint.color
   const ink = paint.chosen ? '#1d4ed8' : DRAW_STROKE
   const line = paint.chosen ? 2.8 : 1.1
@@ -577,6 +582,7 @@ export function HingedDoor({
     pull: sku === 'none' ? undefined : { key: pullKey, sku },
     ...(mirror && mirror.width > 1 && mirror.height > 1 ? { mirror } : {}),
     ...(pick ? { piece: pick } : {}),
+    ...(number ? { number } : {}),
   })
   const rad = (HINGE_OPEN_DEG * Math.PI) / 180
   const c = Math.cos(rad)
@@ -826,6 +832,12 @@ export function DimLine({
 
 /** Grouped drawings drop the paper fill and stretch to the box they sit in. */
 export const SketchGroupContext = createContext(false)
+
+/**
+ * The numbers to write on the doors in the 3D picture, by door key, the same numbers as in the
+ * dialog's list of doors. Null when the numbers are turned off.
+ */
+export const DoorNumbersContext = createContext<Readonly<Record<string, number>> | null>(null)
 
 export function SketchSvg({
   vbW,

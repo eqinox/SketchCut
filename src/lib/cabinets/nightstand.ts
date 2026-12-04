@@ -202,7 +202,8 @@ export function parseNightstandParams(raw: Record<string, unknown>): NightstandP
   const thickness = num('thickness', d.thickness)
   const sliding = raw.doorStyle === 'sliding'
   const provisional = parseInteriorFittings(raw, Math.max(thickness, depth))
-  const boxDepth = sliding ? depth : flushCarcassDepth(depth, thickness, provisional.depthMode)
+  // The typed depth is the whole cabinet: the overlay front's 18 mm + 2 mm come off the sides once, below.
+  const boxDepth = depth
   const sideD = Math.max(thickness, boxDepth - plinthFrontOverhang(provisional, thickness))
   const partitionD = sliding ? Math.max(thickness, sideD - SLIDING_PARTITION_SETBACK_MM) : sideD
   const overlayFront =
@@ -234,7 +235,8 @@ export function measureNightstand(p: NightstandParams, topInner = false) {
   const coveringTop = hasTopPanel && !topInner
   const innerTopPanel = hasTopPanel && topInner
   const sliding = p.doorStyle === 'sliding'
-  const boxDepth = sliding ? p.depth : flushCarcassDepth(p.depth, T, p.depthMode)
+  // The typed depth is the whole cabinet: the overlay front's 18 mm + 2 mm come off the sides once, below.
+  const boxDepth = p.depth
   const frontOverhang = plinthFrontOverhang(p, T)
   const sideD = Math.max(T, boxDepth - frontOverhang)
   const partitionD = sliding ? Math.max(T, sideD - SLIDING_PARTITION_SETBACK_MM) : sideD

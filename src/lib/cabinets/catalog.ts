@@ -1,6 +1,7 @@
 import { stampPanelFinishes } from '@/lib/board-finishes'
 import { applyCabinetMirrors } from './mirror'
 import { COMBINATION_TYPE } from './compose'
+import { combinationResult, type CombinationMemberCabinet } from './combination'
 import { kitchenBaseType } from './kitchen-base'
 import { kitchenWallType } from './kitchen-wall'
 import { nightstandType } from './nightstand'
@@ -29,20 +30,17 @@ export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
   return CABINET_TYPES.find((t) => t.id === id)
 }
 
+/**
+ * `cabinets` are the project's cabinets. Only a combination needs them: it prices the doors over
+ * two of its cabinets, and without them it adds nothing.
+ */
 export function generateCabinet(
   typeId: string,
   params: Record<string, unknown>,
   settings?: unknown,
+  cabinets?: readonly CombinationMemberCabinet[],
 ): CabinetGeneratorResult {
-  if (typeId === COMBINATION_TYPE) {
-    return {
-      panels: [],
-      joinery: { bottomSides: 'sides-cover-bottom', topSides: 'rails-between-sides', depth: 'flush' },
-      hardware: [],
-      labor: { cuttingMinutes: 0, edgingMinutes: 0, assemblyMinutes: 0, assemblySteps: [] },
-      notes: [],
-    }
-  }
+  if (typeId === COMBINATION_TYPE) return combinationResult(params, cabinets, settings)
   const type = getCabinetType(typeId)
   if (!type) {
     throw new Error(`Непознат тип шкаф: ${typeId}`)

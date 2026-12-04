@@ -8,6 +8,7 @@ import {
   type Material,
 } from 'three'
 import type { DecorSheet } from '@/lib/finish-photo'
+import { HARDBOARD_EDGE_COLOR } from '@/lib/cabinets/colors'
 
 const METAL = new Set(['#c5cad3', '#94a3b8', '#8b919a', '#9aa3ad'])
 
@@ -120,10 +121,11 @@ export function boardMaterials(
   const thin = w <= h && w <= d ? 0 : h <= w && h <= d ? 1 : 2
   const big = thin === 0 ? [0, 1] : thin === 1 ? [2, 3] : [4, 5]
 
-  const band = rearColor ? matte(rearColor, bin) : laminate(color, undefined, bin)
+  // Hardboard: its cut edge is the pale fibre, the far face (the back's outside, a bottom's underside) bare.
+  const band = rearColor ? matte(HARDBOARD_EDGE_COLOR, bin) : laminate(color, undefined, bin)
   const broad = new Map<number, Material>()
   for (const index of big) {
-    if (rearColor && index === 5) {
+    if (rearColor && index === big[1]) {
       broad.set(index, matte(rearColor, bin))
       continue
     }

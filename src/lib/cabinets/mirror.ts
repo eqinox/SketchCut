@@ -4,6 +4,7 @@ import type { AssemblyStep } from '@/lib/assembly-time'
 import type { CabinetGeneratorResult, GeneratedPanel, HardwareItem } from './types'
 import { pricedLine } from './hardware'
 import { vanityMirrorArea } from './vanity'
+import { mirrorOnDoor } from './door-hinges'
 
 /** 3 mm rectangular mirror, EUR per square metre. */
 export const MIRROR_EUR_PER_M2 = 38.4
@@ -98,9 +99,7 @@ export const MIRROR_GLASS_COLOR = '#f7fcff'
 
 /** True when this door id carries the glass. */
 export function mirrorCoversDoor(spec: MirrorSpec, id: string): boolean {
-  if (!spec.enabled) return false
-  if (!spec.on) return true
-  return spec.on.includes(id)
+  return mirrorOnDoor(spec, id)
 }
 
 export interface MirrorDoorTarget {
@@ -113,6 +112,8 @@ export interface MirrorDoorTarget {
 function doorLeafLabel(name: string, index: number, count: number): string {
   if (/лява|дясна|средна/i.test(name)) return name
   if (count <= 1) return name
+  // Four doors or more: "средна" twice says nothing, so they are counted from the left.
+  if (count > 3) return `${name} · ${index + 1} отляво`
   const side = count === 2 ? (index === 0 ? 'лява' : 'дясна') : index === 0 ? 'лява' : index === count - 1 ? 'дясна' : 'средна'
   return `${name} · ${side}`
 }
@@ -200,6 +201,41 @@ function doorPanel(panel: GeneratedPanel): boolean {
   if (panel.role !== 'door' && panel.role !== 'sliding-door') return false
   if (panel.name.includes('след разрязване')) return false
   return true
+}
+
+/**
+ * Glass on the doors that cover two joined cabinets. They are added after the cabinet itself is
+ * made, so the cabinet's own mirror pass never saw them; the same door mirror settings apply.
+ */
+export function withSpanDoorMirrors(
+  result: CabinetGeneratorResult,
+  params: Record<string, unknown>,
+  settings?: unknown,
+): CabinetGeneratorResult {
+  const spec = parseMirrorSpec(params.doorMirror)
+  const doors = result.panels.filter((panel) => panel.pieceKeys?.some((key) => key.startsWith('door-span-')))
+  if (!spec.enabled || doors.length === 0) return result
+  const only = applyCabinetMirrors(
+    {
+      ...result,
+      panels: doors,
+      hardware: [],
+      notes: [],
+      labor: { ...result.labor, assemblyMinutes: 0, assemblySteps: [] },
+    },
+    { doorMirror: params.doorMirror, thickness: params.thickness },
+    settings,
+  )
+  return {
+    ...result,
+    hardware: [...result.hardware, ...only.hardware],
+    notes: [...result.notes, ...only.notes],
+    labor: {
+      ...result.labor,
+      assemblyMinutes: (result.labor.assemblyMinutes ?? 0) + (only.labor.assemblyMinutes ?? 0),
+      assemblySteps: [...(result.labor.assemblySteps ?? []), ...(only.labor.assemblySteps ?? [])],
+    },
+  }
 }
 
 /** The vanity board the glass is glued on. Piece keys are removed after the finish is stamped. */

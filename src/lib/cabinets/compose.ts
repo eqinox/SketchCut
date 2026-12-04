@@ -2,7 +2,10 @@ import type { HardwareSettings } from '@/lib/settings'
 import {
   confirmatCount,
   fastenerLine,
+  HINGE_NORMAL,
+  HINGE_SOFT_CLOSE,
   hingesForDoorHeight,
+  pricedLine,
   SCREW_4X16,
   SCREW_4X20,
   SCREW_4X30,
@@ -395,12 +398,19 @@ export function joinScrewCount(place: CabinetPlace, host: CabinetSize, guest: Ca
   return Math.max(2, confirmatCount(span))
 }
 
+/** The key of one door over both cabinets: the mirror's door choice and the drawings use it. */
+export function spanDoorKey(guestIndex: number, leaf: number): string {
+  return `door-span-${guestIndex}-${leaf}`
+}
+
 /** Equal doors covering both boxes, the same way one cabinet gets its doors. */
 export function spanDoorPanel(
   openingW: number,
   openingH: number,
   count: number,
   finishId = '',
+  /** Which joined cabinet it covers, so each leaf has its own key (a mirror can go on one of them). */
+  guestIndex = 0,
 ): GeneratedPanel {
   const leaves = Math.max(1, Math.min(12, Math.round(count)))
   const cut = doorCutSize(openingW, openingH, leaves)
@@ -412,6 +422,7 @@ export function spanDoorPanel(
     quantity: leaves,
     canRotate: false,
     edges: { top: true, bottom: true, left: true, right: true, thickness: 'mm2' },
+    pieceKeys: Array.from({ length: leaves }, (_, leaf) => spanDoorKey(guestIndex, leaf)),
     ...(finishId ? { finishId } : {}),
     note: `${leaves === 1 ? 'Една врата' : `${leaves} врати`} върху двата шкафа като върху един. Отвор ${formatMm(openingW)} × ${formatMm(openingH)} мм. Кант 2 мм от четирите страни.`,
   }
@@ -444,9 +455,21 @@ export function withAttachments(
     const leaves = spanDoorCountOf(row)
     if (leaves > 0 && attachmentTouchesHost(attached, index)) {
       const opening = spanFrontBox(host, guest, row.place, laid.host, laid.guests[index]!)
-      const door = spanDoorPanel(opening.w, opening.h, leaves, frontFinishId)
+      const door = spanDoorPanel(opening.w, opening.h, leaves, frontFinishId, index)
       panels.push(door)
       const hinges = hingesForDoorHeight(door.height) * leaves
+      const normal = hardwareSettings.useNormalHinge
+      hardware.push(
+        pricedLine(
+          {
+            id: normal ? HINGE_NORMAL.id : HINGE_SOFT_CLOSE.id,
+            name: normal ? 'Панта нормално прибиране' : 'Панта плавно прибиране',
+            unitPriceEur: normal ? hardwareSettings.hingeNormalEur : hardwareSettings.hingeSoftCloseEur,
+          },
+          hinges,
+          `по ${hingesForDoorHeight(door.height)} на обща врата`,
+        ),
+      )
       hardware.push(
         fastenerLine(
           { ...SCREW_4X16, packPriceEur: hardwareSettings.smallScrew1000PackEur },

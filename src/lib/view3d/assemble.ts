@@ -15,6 +15,7 @@ import {
   MeshStandardMaterial,
   Vector3,
 } from 'three'
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import { STEEL, type SceneSolid } from '@/lib/cabinets/scene-solids'
 import { boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
@@ -206,6 +207,13 @@ function addDoor(
     group.add(stand)
   }
 
+  if (solid.number) {
+    // On the outer face, so it turns with the door when it opens.
+    const tag = doorNumberTag(solid.number, bin)
+    tag.position.set(0, 0, -solid.thickness / 2 - 6)
+    group.add(tag)
+  }
+
   const key = doorKey(solid)
   group.userData.doorKey = key
   group.userData.pullKey = solid.pull?.key ?? key
@@ -226,6 +234,17 @@ function addDoor(
       for (const hinge of hinges) hinge.update(group.matrix)
     },
   }
+}
+
+/** A round tag with the door's number, readable from any side. */
+function doorNumberTag(number: number, bin: Disposable[]) {
+  const el = document.createElement('div')
+  el.textContent = String(number)
+  el.style.cssText =
+    'min-width:26px;height:26px;padding:0 6px;border-radius:13px;background:#1d4ed8;color:#fff;' +
+    'font:700 15px/26px system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.35);pointer-events:none'
+  bin.push({ dispose: () => el.remove() })
+  return new CSS2DObject(el)
 }
 
 function addRail(

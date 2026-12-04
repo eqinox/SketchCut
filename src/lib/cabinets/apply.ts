@@ -62,7 +62,7 @@ function insertGenerated(
   settings?: unknown,
 ): CabinetState {
   const result = scaleCabinetResult(
-    generateCabinet(cabinet.typeId, cabinet.params, settings),
+    generateCabinet(cabinet.typeId, cabinet.params, settings, state.cabinets),
     cabinet.quantity,
   )
   const name = cabinet.name ?? cabinetDisplayName(cabinet.typeId, cabinet.params)
@@ -240,7 +240,7 @@ export function relabelCabinetParts(state: CabinetState, settings?: unknown): Ca
     if (!cabinet) return p
     const idx = cabinet.partIds.indexOf(p.id)
     if (idx < 0) return p
-    const result = generateCabinet(cabinet.typeId, cabinet.params, settings)
+    const result = generateCabinet(cabinet.typeId, cabinet.params, settings, state.cabinets)
     const panel = nestablePanels(result.panels)[idx]
     if (!panel) return p
     const prefix = state.cabinets.length > 1 ? `${cabinetShortIndex(state.cabinets, cabinet.id)} ` : ''

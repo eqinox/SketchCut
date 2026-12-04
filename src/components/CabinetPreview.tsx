@@ -56,6 +56,7 @@ import {
   type PanelHole,
 } from '@/lib/cabinets'
 import { BedPreview } from '@/components/BedPreview'
+import { mirrorLeavesNoPull, parseDoorHinges, type DoorHinges } from '@/lib/cabinets/door-hinges'
 import { MIRROR_GLASS_COLOR, MIRROR_HALO_COLOR, MIRROR_HALO_INSET_MM, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorSpec } from '@/lib/cabinets/mirror'
 import { PullChoiceContext, pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import {
@@ -302,6 +303,8 @@ function drawerHardwareValue(
 }
 const HideDoorsContext = React.createContext(false)
 const DoorMirrorContext = React.createContext<MirrorSpec | null>(null)
+/** The hinge side chosen per door (by door key); doors not in it keep the usual side. */
+const DoorHingeContext = React.createContext<DoorHinges>({})
 /** The picture is one piece of a larger drawing, so it has no card of its own. */
 export const GroupedPreviewContext = React.createContext(false)
 export const DrawFrameContext = React.createContext<((frame: DrawFrame) => void) | null>(null)
@@ -749,6 +752,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
   return (
     <PieceColorContext.Provider value={pictured ? piecePaint.colors : {}}>
     <DoorMirrorContext.Provider value={parseMirrorSpec(props.params.doorMirror)}>
+    <DoorHingeContext.Provider value={parseDoorHinges(props.params.doorHinges)}>
     <PullChoiceContext.Provider value={pullChoiceFrom(props.params, props.onPullChange)}>
       <CaptureSolidsOnly.Provider value={props.captureSolids === true}>
         {pictured ? (
@@ -762,6 +766,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
         )}
       </CaptureSolidsOnly.Provider>
     </PullChoiceContext.Provider>
+    </DoorHingeContext.Provider>
     </DoorMirrorContext.Provider>
     </PieceColorContext.Provider>
   )
@@ -2313,6 +2318,8 @@ function DrawerFront({
       h: DRAWER_BOTTOM_MM,
       d: depth,
       color: hardware.bottomColor,
+      // White on top, the bare fibre underneath, as the sheet is nailed on.
+      rearColor: HARDBOARD_RAW_COLOR,
       slide,
       assembly: 'detail',
     })
@@ -2452,6 +2459,7 @@ function FrontsOnCabinet({
   const hideDoors = React.useContext(HideDoorsContext)
   const model = React.useContext(PreviewIsModel)
   const doorMirror = React.useContext(DoorMirrorContext)
+  const doorHinges = React.useContext(DoorHingeContext)
   const gap = DOOR_GAP_X
   const fill = frontColor || FRONT_FILL
   const items: ReactNode[] = []
@@ -2491,22 +2499,23 @@ function FrontsOnCabinet({
       leaves.forEach((leaf, i) => {
         const id = leaves.length === 1 ? key : `${key}-${i}`
         const glass = glassOn(id, leaf.w)
+        const side = doorHinges[id] ?? leaf.side
         items.push(
           <HingedDoor
             key={id}
-            hingeX={leaf.side === 'left' ? leaf.x : leaf.x + leaf.w}
+            hingeX={side === 'left' ? leaf.x : leaf.x + leaf.w}
             y={y}
             z={z}
             width={leaf.w}
             height={h}
             thickness={d}
-            side={leaf.side}
+            side={side}
             color={fill}
             cam={cam}
             inset={innerDoors}
             pick={id}
             mirror={glass ? { x: glass.x, y: glass.y, width: glass.width, height: glass.height } : undefined}
-            noPull={Boolean(glass && doorMirror?.noPull)}
+            noPull={Boolean(glass && doorMirror && mirrorLeavesNoPull(doorMirror))}
           />,
         )
       })
@@ -3123,8 +3132,8 @@ function Front3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={0}
+            fixedD={D}
             adjZ={zShelfFront}
             adjD={shelfDepth}
             railSideZ={0}
@@ -3653,8 +3662,8 @@ function WallFront3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={0}
+            fixedD={D}
             shelfHole={shelfHole}
             adjZ={zShelfFront}
             adjD={shelfDepth}
@@ -4662,8 +4671,8 @@ function PlinthBoxFront3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={m.sliding ? zPartition : zSide}
+            fixedD={m.sliding ? m.partitionD : m.sideD}
             adjZ={zShelfFront}
             adjD={shelfDepth}
             pinMark={shelfPinMark(vbH)}

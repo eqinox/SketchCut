@@ -28,7 +28,9 @@ import {
   type SlideKind,
 } from './hardware'
 import { evenShelfBottoms, evenShelfGap } from './joinery'
-import { EMPTY_MIRROR, parseMirrorSpec, type MirrorSpec } from './mirror'
+import { EMPTY_MIRROR, mirrorCoversDoor, parseMirrorSpec, type MirrorSpec } from './mirror'
+import { mirrorLeavesNoPull, parseDoorHinges, type DoorHinges } from './door-hinges'
+import type { CabinetGeneratorResult } from './types'
 import {
   parsePullOverrides,
   parsePullSku,
@@ -190,6 +192,8 @@ export interface InteriorFittings {
   doorMirror?: MirrorSpec
   /** Bought 3 mm glass on the vanity mirror board. */
   boardMirror?: MirrorSpec
+  /** The hinge side chosen for a door, by door key. Doors not listed keep the usual side. */
+  doorHinges?: DoorHinges
 }
 
 export const DEFAULT_DIM_FONT_SCALE = 1
@@ -301,7 +305,14 @@ export function parseInteriorFittings(raw: Record<string, unknown>, slideDepth: 
     }),
     doorMirror: parseMirrorSpec(raw.doorMirror),
     boardMirror: parseMirrorSpec(raw.boardMirror),
+    ...withDoorHinges(raw.doorHinges),
   }
+}
+
+/** The chosen hinge sides, left out when there are none. */
+function withDoorHinges(raw: unknown): { doorHinges?: DoorHinges } {
+  const doorHinges = parseDoorHinges(raw)
+  return Object.keys(doorHinges).length > 0 ? { doorHinges } : {}
 }
 
 export type BackNailGeometry = {
@@ -1230,11 +1241,11 @@ export function appendZonedInterior(
   const slidingShelfNote = sliding
     ? `Рафтът е ${formatMm(shelfD)} мм дълбок — с ${formatMm(shelfInset)} мм по-плитък от разделителната страница.`
     : undefined
+  // A fixed shelf is screwed through the sides and holds them square: it runs their full depth.
+  // Only movable shelves stand back by the front inset.
   const fixedDepthNote = sliding
-    ? `Дълбочина ${formatMm(shelfD)} мм — с ${formatMm(shelfInset)} мм по-плитък от разделителната страница.`
-    : shelfInset > 0
-      ? `Дълбочина ${formatMm(shelfD)} мм — с ${formatMm(shelfInset)} мм по-плитък от страницата.`
-      : 'Пълна дълбочина, без отстъп отпред.'
+    ? `Дълбочина ${formatMm(shelfReferenceD)} мм — колкото разделителната страница.`
+    : `Дълбочина ${formatMm(shelfReferenceD)} мм — колкото страницата.`
 
   const fullPartitions = layout.partitions.filter((part) => part.riseMm == null)
   if (fullPartitions.length > 0) {
@@ -1298,7 +1309,7 @@ export function appendZonedInterior(
       {
         count: layout.shelves.length,
         innerW: input.innerW,
-        sideD: shelfD,
+        sideD: shelfReferenceD,
         thickness: input.thickness,
         positionsNote: `Позиция: ${pos}.`,
         columnInnerWs,
@@ -1666,7 +1677,7 @@ function billCabinetHandles(
   // Doors that carry a mirror may be left without a handle.
   const mirror = fittings.doorMirror
   const bareDoors =
-    mirror?.enabled && mirror.noPull ? Math.min(doorCount, mirror.on ? mirror.on.length : doorCount) : 0
+    mirror && mirrorLeavesNoPull(mirror) ? Math.min(doorCount, mirror.on ? mirror.on.length : doorCount) : 0
   const frontCount = doorCount - bareDoors + drawerCount
   if (frontCount <= 0) return
   const chosen = Object.values(fittings.handleOverrides).slice(0, frontCount)
@@ -1690,6 +1701,40 @@ function billCabinetHandles(
       : 'по 1 на врата и на чекмедже'
     notes.push(`${name}: ${count} бр. · ${price.toFixed(2).replace('.', ',')} €/бр. · ${detail}`)
     hardware.push(pricedLine({ id: pullHardwareId(sku), name, unitPriceEur: price }, count, detail))
+  }
+}
+
+/**
+ * Handles on the doors that cover two joined cabinets. The cabinet itself has no doors then, so
+ * its own handle count never had them. A door whose glass leaves no room gets none.
+ */
+export function billSpanDoorHandles(
+  result: CabinetGeneratorResult,
+  params: Record<string, unknown>,
+  hardwareSettings: HardwareSettings,
+): CabinetGeneratorResult {
+  if (params.includeHandles === false) return result
+  const sku = parsePullSku(params.handleSku)
+  if (sku === 'none') return result
+  const mirror = parseMirrorSpec(params.doorMirror)
+  const bare = mirrorLeavesNoPull(mirror)
+  let count = 0
+  for (const panel of result.panels) {
+    for (const key of panel.pieceKeys ?? []) {
+      if (!key.startsWith('door-span-')) continue
+      if (bare && mirrorCoversDoor(mirror, key)) continue
+      count += 1
+    }
+  }
+  if (count === 0) return result
+  const tara = taraPull(sku)
+  const price = tara ? hardwareSettings.handleTaraEur : hardwareSettings.handleNormalEur
+  const name = pullName(sku)
+  const detail = 'по 1 на обща врата (без тези с огледало през цялата широчина)'
+  return {
+    ...result,
+    hardware: [...result.hardware, pricedLine({ id: pullHardwareId(sku), name, unitPriceEur: price }, count, detail)],
+    notes: [...result.notes, `${name} на общите врати: ${count} бр. · ${price.toFixed(2).replace('.', ',')} €/бр.`],
   }
 }
 
@@ -1767,7 +1812,7 @@ export function shelfRuleSection(): RuleSection {
       {
         title: 'Дълбочина на рафт',
         lines: [
-          `Подвижен и фиксиран рафт са по-плитки от страницата, на която седят. По подразбиране ${DEFAULT_SHELF_FRONT_INSET} мм при обикновен шкаф: страница ${sideD} мм дава рафт ${formatMm(shelfPanelDepth(sideD, T, hingedInset))} мм.`,
+          `Фиксираният рафт е колкото страницата. Подвижният рафт е по-плитък от страницата, на която седи. По подразбиране ${DEFAULT_SHELF_FRONT_INSET} мм при обикновен шкаф: страница ${sideD} мм дава рафт ${formatMm(shelfPanelDepth(sideD, T, hingedInset))} мм.`,
           `При плъзгащи врати сравнението е с вътрешната страница (с ${SLIDING_PARTITION_SETBACK_MM} мм по-плитка) и подразбирането е ${SLIDING_SHELF_FROM_PARTITION_MM} мм: от ${formatMm(partitionD)} мм става ${formatMm(shelfPanelDepth(partitionD, T, slidingInset))} мм.`,
           `0 мм прави рафта наравно със страницата (${formatMm(shelfPanelDepth(sideD, T, 0))} мм). Рафтът не става по-тънък от дебелината на плоскостта.`,
           'Кант: само предната видима страна.',

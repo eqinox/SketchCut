@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { CabinetPreview } from '@/components/CabinetPreview'
-import { BoardPickContext } from '@/lib/cabinets/draw-3d'
+import { BoardPickContext, DoorNumbersContext } from '@/lib/cabinets/draw-3d'
 import { ProjectRoomContext, type ProjectRoom } from '@/lib/project-room'
 import { PieceColorChoiceContext, type PieceColorChoice } from '@/lib/piece-color-choice'
 import type { RoomPlan } from '@/lib/room'
@@ -28,6 +28,15 @@ import {
   type AttachedCabinet,
 } from '@/lib/cabinets/compose'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
+import { billSpanDoorHandles } from '@/lib/cabinets/fronts'
+import {
+  mirrorFillsWidth,
+  mirrorLeavesNoPull,
+  parseDoorHinges,
+  usualHingeSide,
+  type DoorHinges,
+  type HingeSide,
+} from '@/lib/cabinets/door-hinges'
 import { PriceBreakdownView } from '@/components/PriceBreakdown'
 import {
   CABINET_TYPES,
@@ -226,6 +235,7 @@ import {
   mirrorGlass,
   mirrorQuote,
   parseMirrorSpec,
+  withSpanDoorMirrors,
   type MirrorHalo,
   type MirrorMode,
   type MirrorSpec,
@@ -1375,6 +1385,74 @@ function pieceColorLabel(id: string): string {
   return 'Детайл'
 }
 
+/** The door's number, drawn like the tag on the door in 3D. */
+function DoorNumberBadge({ n }: { n: number }) {
+  return (
+    <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#1d4ed8] px-1 text-[11px] font-bold leading-none text-white">
+      {n}
+    </span>
+  )
+}
+
+/**
+ * Which way each hinged door opens: hinges on the left (it opens to the left, the handle is on the
+ * right) or on the right. A door not set keeps the usual side.
+ */
+function DoorHingeFields({
+  doors,
+  hinges,
+  onChange,
+}: {
+  doors: { id: string; label: string }[]
+  hinges: DoorHinges
+  onChange: (next: DoorHinges) => void
+}) {
+  if (doors.length === 0) return null
+  const usual = (id: string): HingeSide => {
+    const match = /^(.*)-(\d+)$/.exec(id)
+    if (!match) return 'left'
+    const prefix = `${match[1]}-`
+    const count = doors.filter((door) => door.id.startsWith(prefix) && /^\d+$/.test(door.id.slice(prefix.length))).length
+    return usualHingeSide(Number(match[2]), count, id.startsWith('door-span-'))
+  }
+  const choose = (id: string, side: HingeSide) => {
+    const next = { ...hinges }
+    if (side === usual(id)) delete next[id]
+    else next[id] = side
+    onChange(next)
+  }
+  return (
+    <div className="mt-3 rounded-md border border-[var(--color-border)] p-3">
+      <p className="text-sm">Накъде се отваря вратата</p>
+      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+        Пантите са от едната страна, дръжката е от другата. „Панти отляво“: вратата се отваря наляво, дръжката е вдясно.
+      </p>
+      <div className="mt-2 flex flex-col gap-1.5">
+        {doors.map((door, index) => {
+          const side = hinges[door.id] ?? usual(door.id)
+          return (
+            <div key={door.id} className="flex flex-wrap items-center gap-2 text-sm" title={door.label}>
+              <DoorNumberBadge n={index + 1} />
+              {(['left', 'right'] as const).map((option) => (
+                <Button
+                  key={option}
+                  type="button"
+                  size="sm"
+                  variant={side === option ? 'default' : 'outline'}
+                  aria-pressed={side === option}
+                  onClick={() => choose(door.id, option)}
+                >
+                  {option === 'left' ? 'Панти отляво' : 'Панти отдясно'}
+                </Button>
+              ))}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 function MirrorFields({
   id,
   spec,
@@ -1480,23 +1558,31 @@ function MirrorFields({
               )}
             </div>
           )}
-          {doors && doors.length > 0 && (
-            <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm">
-              <Checkbox checked={spec.noPull === true} onCheckedChange={(c) => set({ noPull: c === true ? true : undefined })} />
-              Без дръжка на вратата с огледало
-            </label>
-          )}
+          {doors && doors.length > 0 &&
+            (mirrorFillsWidth(spec) ? (
+              <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
+                Огледалото е широко колкото вратата и до него няма място за дръжка, затова вратата с огледало е без
+                дръжка. За дръжка остави поне 40 мм отстъп отляво или отдясно.
+              </p>
+            ) : (
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox checked={spec.noPull === true} onCheckedChange={(c) => set({ noPull: c === true ? true : undefined })} />
+                Без дръжка на вратата с огледало
+              </label>
+            ))}
           {doors && doors.length > 1 && (
             <div className="mt-3">
               <p className="text-sm">На коя врата?</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {doors.map((door) => {
+                {doors.map((door, index) => {
                   const selected = !spec.on || spec.on.includes(door.id)
                   return (
                     <Button
                       key={door.id}
                       type="button"
                       size="sm"
+                      title={door.label}
+                      aria-label={door.label}
                       variant={selected ? 'default' : 'outline'}
                       onClick={() => {
                         const all = doors.map((item) => item.id)
@@ -1507,7 +1593,7 @@ function MirrorFields({
                         set({ on: all.filter((item) => next.includes(item)) })
                       }}
                     >
-                      {door.label.replace(/^Врата · /, '')}
+                      {index + 1}
                     </Button>
                   )
                 })}
@@ -1766,6 +1852,7 @@ function CabinetDialogForm({
   const [legSide, setLegSide] = useState<VanityLegSide>(initialVanity.legSide)
   const [backRailHeight, setBackRailHeight] = useState(String(initialVanity.backRailHeight))
   const [doorMirror, setDoorMirror] = useState<MirrorSpec>(() => parseMirrorSpec(editing?.params.doorMirror))
+  const [doorHinges, setDoorHinges] = useState<DoorHinges>(() => parseDoorHinges(editing?.params.doorHinges))
   const [boardMirror, setBoardMirror] = useState<MirrorSpec>(() => parseMirrorSpec(editing?.params.boardMirror))
   const [plinthCount, setPlinthCount] = useState<1 | 2>(initialBox.plinthCount)
   const [plinthHeight, setPlinthHeight] = useState(String(initialBox.plinthHeight))
@@ -1791,6 +1878,7 @@ function CabinetDialogForm({
   
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1))
   const [showDimLines, setShowDimLines] = useState(false)
+  const [showDoorNumbers, setShowDoorNumbers] = useState(false)
   const [showOpeningDims, setShowOpeningDims] = useState(false)
   const [showFronts, setShowFronts] = useState(false)
   const [dimFontScale, setDimFontScale] = useState(() => parseDimFontScale(initialFittings.dimFontScale))
@@ -1981,6 +2069,7 @@ function CabinetDialogForm({
       dimFontScale,
       shelfFrontInset: Math.max(0, parseInt(shelfFrontInset, 10) || 0),
       doorMirror,
+      ...(Object.keys(doorHinges).length > 0 ? { doorHinges } : {}),
       boardMirror,
     }
     if (typeId === 'vanity') {
@@ -2090,7 +2179,7 @@ function CabinetDialogForm({
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   const params = useMemo(
     () => ({
@@ -2124,7 +2213,7 @@ function CabinetDialogForm({
         walkShelfPinSpots(projectCabinets, settings, editing?.id ?? null),
       )
       if (attachedGuests.length === 0) return generated
-      return withAttachments(
+      const joined = withAttachments(
         generated,
         attachedGuests.map((item) => item.row),
         cabinetOuterSize(typeId, params),
@@ -2135,10 +2224,17 @@ function CabinetDialogForm({
         settings.hardware,
         frontFinishId || carcassFinishId,
       )
+      return billSpanDoorHandles(withSpanDoorMirrors(joined, params, settings), params, settings.hardware)
     } catch {
       return null
     }
   }, [typeId, params, qty, settings, attachedGuests, peerDrafts, projectCabinets, editing?.id])
+
+  // Each door's number, the same in the list of doors and on the door in 3D.
+  const doorNumbers = useMemo(
+    () => Object.fromEntries(mirrorDoorTargets(result?.panels ?? []).map((door, index) => [door.id, index + 1])),
+    [result],
+  )
 
   // The assembly film shows one cabinet being made, so its times are for one copy (the first,
   // with the spots already known from cabinets before it), not for all the copies together.
@@ -3476,6 +3572,12 @@ function CabinetDialogForm({
               <option value="open">Отворени</option>
             </select>
           </label>
+          {drawStyle === 'model' && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox checked={showDoorNumbers} onCheckedChange={(c) => setShowDoorNumbers(c === true)} />
+              Номера на вратите
+            </label>
+          )}
           {drawStyle === 'line' && (
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Checkbox
@@ -3538,6 +3640,7 @@ function CabinetDialogForm({
           </div>
         )}
 
+        <DoorNumbersContext.Provider value={showDoorNumbers && drawStyle === 'model' ? doorNumbers : null}>
         {attachedGuests.length > 0 ? (
           <CabinetGroupView
             host={groupRole === 'guest' && peerDrafts?.host ? peerDrafts.host : { typeId, params }}
@@ -3626,6 +3729,7 @@ function CabinetDialogForm({
         />
         </BoardPickContext.Provider>
         )}
+        </DoorNumbersContext.Provider>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -6370,7 +6474,7 @@ function CabinetDialogForm({
             {(() => {
               // Doors with a mirror may go without a handle.
               const bareDoors =
-                doorMirror.enabled && doorMirror.noPull
+                mirrorLeavesNoPull(doorMirror)
                   ? Math.min(counts.doorCount, doorMirror.on ? doorMirror.on.length : counts.doorCount)
                   : 0
               const n = counts.doorCount - bareDoors + counts.drawerCount
@@ -6391,7 +6495,9 @@ function CabinetDialogForm({
           </p>
             </>
           )}
-          {(isSlidingCabinet ? doorCount > 0 : counts.doorCount > 0) && (
+          {(isSlidingCabinet
+            ? doorCount > 0
+            : counts.doorCount > 0 || (result?.panels ?? []).some((panel) => panel.pieceKeys?.some((key) => key.startsWith('door-span-')))) && (
             <MirrorFields
               id="door-mirror"
               spec={doorMirror}
@@ -6414,6 +6520,13 @@ function CabinetDialogForm({
                   .reduce((sum, panel) => sum + panel.quantity, 0)
                 return { width: door.width, height: door.height, quantity: copies }
               })()}
+            />
+          )}
+          {!isSlidingCabinet && (
+            <DoorHingeFields
+              doors={mirrorDoorTargets(result?.panels ?? [])}
+              hinges={doorHinges}
+              onChange={setDoorHinges}
             />
           )}
         </FormSection>

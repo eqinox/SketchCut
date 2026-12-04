@@ -9,8 +9,11 @@ import {
   isCombinationType,
   parseCombination,
   spanDoorCountOf,
+  spanDoorKey,
   spanFrontBox,
 } from '@/lib/cabinets/compose'
+import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
+import { mirrorLeavesNoPull, parseDoorHinges } from '@/lib/cabinets/door-hinges'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import {
   DrawPlaceContext,
@@ -82,16 +85,22 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
   )
   const rows = guests.map((guest) => ({ place: guest.place }))
   const handles = pullChoiceFrom(host.params)
-  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku }[] = []
+  const mirror = parseMirrorSpec(host.params.doorMirror)
+  const hinges = parseDoorHinges(host.params.doorHinges)
+  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku; glass: MirrorGlass | null }[] = []
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest.span)
     if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
     const box = spanFrontBox(hostSize, guestSizes[index]!, guest.place, laid.host, laid.guests[index]!)
     const leafW = box.w / leaves
     for (let leaf = 0; leaf < leaves; leaf++) {
-      const at = leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
+      const key = spanDoorKey(index, leaf)
+      const chosen = hinges[key]
+      const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
       const x = box.x + leaf * leafW
-      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`) })
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
+      const sku = glass && mirrorLeavesNoPull(mirror) ? 'none' : handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`)
+      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku, glass })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
@@ -140,7 +149,7 @@ function NeighborCapture({
             <DrawPlaceContext.Provider value={{ x: group.host.at.x, y: group.host.at.y, localLeft: 0, localTop: 0 }}>
               <MemberPreview cabinet={group.host.cabinet} finishes={finishes} hideDoors={group.host.hideDoors} />
             </DrawPlaceContext.Provider>
-            {group.doors.map((door) => (
+            {group.doors.flatMap((door) => [
               <Board
                 key={`${door.x}-${door.y}-${door.w}`}
                 x={door.x}
@@ -153,8 +162,25 @@ function NeighborCapture({
                 cam={createDrawCam({ ox: 0, oy: 0 })}
                 faces={{ front: true, top: true, right: true }}
                 pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
-              />
-            ))}
+              />,
+              ...(door.glass
+                ? [
+                    <Board
+                      key={`${door.x}-${door.y}-${door.w}-glass`}
+                      x={door.x + door.glass.x}
+                      y={door.y + door.glass.y}
+                      z={-4}
+                      w={door.glass.width}
+                      h={door.glass.height}
+                      d={4}
+                      color={MIRROR_GLASS_COLOR}
+                      cam={createDrawCam({ ox: 0, oy: 0 })}
+                      faces={{ front: true }}
+                      mirrorGlass
+                    />,
+                  ]
+                : []),
+            ])}
           </>
         ) : (
           <MemberPreview cabinet={cabinet} finishes={finishes} hideDoors={false} />

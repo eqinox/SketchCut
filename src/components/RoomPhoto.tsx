@@ -18,8 +18,11 @@ import {
   isCombinationType,
   parseCombination,
   spanDoorCountOf,
+  spanDoorKey,
   spanFrontBox,
 } from '@/lib/cabinets/compose'
+import { mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
+import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
 import { mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
@@ -148,10 +151,12 @@ function SpanDoor({
   door,
   color,
 }: {
-  door: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku }
+  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean }
   color: string
 }) {
-  const side = door.at === 'left' ? 'right' : 'left'
+  const glass = door.glass
+  const sku = glass && door.noPull ? 'none' : door.sku
+  const side = door.hinge
   useCaptureSolid({
     kind: 'door',
     hingeX: side === 'left' ? door.x : door.x + door.w,
@@ -164,7 +169,8 @@ function SpanDoor({
     openDeg: HINGE_OPEN_DEG,
     color,
     hingeFromTop: hingeOffsetsFromTop(door.h),
-    pull: door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku },
+    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku },
+    ...(glass ? { mirror: { x: glass.x, y: glass.y, width: glass.width, height: glass.height } } : {}),
   })
   return null
 }
@@ -188,16 +194,20 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
   )
   const rows = guests.map((guest) => ({ place: guest.place }))
   const handles = pullChoiceFrom(host.params)
-  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku }[] = []
+  const mirror = parseMirrorSpec(host.params.doorMirror)
+  const hinges = parseDoorHinges(host.params.doorHinges)
+  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean }[] = []
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest)
     if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
     const box = spanFrontBox(hostSize, guestSizes[index]!, guest.place, laid.host, laid.guests[index]!)
     const leafW = box.w / leaves
     for (let leaf = 0; leaf < leaves; leaf++) {
-      const at = leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
+      const key = spanDoorKey(index, leaf)
+      const hinge = hinges[key] ?? usualHingeSide(leaf, leaves, true)
       const x = box.x + leaf * leafW
-      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`) })
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
+      doors.push({ x, y: box.y, w: leafW, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror) })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)

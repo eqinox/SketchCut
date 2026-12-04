@@ -55,6 +55,8 @@ export type SceneSolid =
       mirror?: { x: number; y: number; width: number; height: number }
       /** Which piece of the cabinet this is, so a click can give it its own board. */
       piece?: string
+      /** The door's number, shown on its face so it can be found in the list of doors. */
+      number?: number
     }
   | {
       /**

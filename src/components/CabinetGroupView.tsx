@@ -6,15 +6,18 @@ import {
   attachmentTouchesHost,
   cabinetOuterSize,
   spanDoorCountOf,
+  spanDoorKey,
   spanFrontBox,
   stageBoxes,
   type CabinetPlace,
   type DrawFrame,
   type GroupSpot,
 } from '@/lib/cabinets/compose'
-import { Board, createDrawCam, DecorTextureProvider, DimLine, DimText, DRAW_DIM, DRAW_PAPER, HingedDoor, SketchGroupContext } from '@/lib/cabinets/draw-3d'
+import { Board, createDrawCam, DecorTextureProvider, DimLine, DimText, DoorNumbersContext, DRAW_DIM, DRAW_PAPER, HingedDoor, SketchGroupContext } from '@/lib/cabinets/draw-3d'
 import { PullChoiceContext, pullChoiceFrom } from '@/lib/cabinets/pulls'
 import { parsePartColors } from '@/lib/cabinets/colors'
+import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
+import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
 import { formatMm } from '@/lib/utils'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { DrawPlaceContext } from '@/lib/cabinets/scene-solids'
@@ -53,6 +56,12 @@ interface SpanDoor {
   w: number
   h: number
   at: 'left' | 'right' | 'center'
+  hinge: 'left' | 'right'
+  /** Glass on this leaf, from the host's door mirror. */
+  glass: MirrorGlass | null
+  noPull: boolean
+  /** The door's key, as in the dialog's list of doors. */
+  id: string
 }
 
 interface Member {
@@ -103,6 +112,11 @@ function SpanLeaf({
   ox,
   oy,
   at,
+  hinge,
+  glass,
+  noPull,
+  id,
+  model = false,
 }: {
   x: number
   y: number
@@ -113,39 +127,66 @@ function SpanLeaf({
   ox: number
   oy: number
   at: 'left' | 'right' | 'center'
+  hinge: 'left' | 'right'
+  glass: MirrorGlass | null
+  noPull: boolean
+  id: string
+  /** The 3D picture: every door is the hinged door there, so a click opens it. */
+  model?: boolean
 }) {
   const cam = createDrawCam({ ox, oy })
   const pulls = useContext(PullChoiceContext)
   const pullKey = `span:${Math.round(x)}:${Math.round(y)}`
   const sku = pulls?.skuFor(pullKey) ?? 'none'
-  if (open) {
+  // In 3D every door is the hinged door, so it opens on a click and carries its mirror.
+  if (open || model) {
     return (
       <HingedDoor
-        hingeX={at === 'left' ? x + w : x}
+        hingeX={hinge === 'right' ? x + w : x}
         y={y}
         z={0}
         width={w}
         height={h}
         thickness={18}
-        side={at === 'left' ? 'right' : 'left'}
+        side={hinge}
         color={color}
         cam={cam}
+        mirror={glass ? { x: glass.x, y: glass.y, width: glass.width, height: glass.height } : undefined}
+        noPull={Boolean(glass && noPull)}
+        numberKey={id}
       />
     )
   }
+  const bare = glass && noPull
   return (
-    <Board
-      x={x}
-      y={y}
-      z={0}
-      w={w}
-      h={h}
-      d={18}
-      color={color}
-      cam={cam}
-      faces={{ front: true, top: true, right: true }}
-      pull={sku === 'none' ? undefined : { key: pullKey, sku, at }}
-    />
+    <>
+      <Board
+        x={x}
+        y={y}
+        z={0}
+        w={w}
+        h={h}
+        d={18}
+        color={color}
+        cam={cam}
+        faces={{ front: true, top: true, right: true }}
+        pull={sku === 'none' || bare ? undefined : { key: pullKey, sku, at }}
+      />
+      {glass && (
+        <Board
+          x={x + glass.x}
+          y={y + glass.y}
+          z={-4}
+          w={glass.width}
+          h={glass.height}
+          d={4}
+          color={MIRROR_GLASS_COLOR}
+          cam={cam}
+          faces={{ front: true }}
+          mirrorGlass
+        />
+      )}
+    </>
   )
 }
 
@@ -165,6 +206,7 @@ export function CabinetGroupView({
   backImage,
   finishes,
 }: CabinetGroupViewProps) {
+  const doorNumbers = useContext(DoorNumbersContext)
   const [hostFrame, setHostFrame] = useState<DrawFrame | null>(null)
   const [guestFrames, setGuestFrames] = useState<(DrawFrame | null)[]>([])
   const onHost = useCallback((frame: DrawFrame) => {
@@ -208,6 +250,8 @@ export function CabinetGroupView({
       ? [{ color: frontColor, image: frontImage }]
       : []
   const spans: SpanDoor[] = []
+  const mirror = parseMirrorSpec(host.params.doorMirror)
+  const hinges = parseDoorHinges(host.params.doorHinges)
   guests.forEach((guest, index) => {
     const spot = laid.guests[index]!
     const size = guestSizes[index]!
@@ -216,8 +260,13 @@ export function CabinetGroupView({
     const box = spanFrontBox(hostSize, size, guest.place, laid.host, spot)
     const leafW = box.w / leaves
     for (let leaf = 0; leaf < leaves; leaf++) {
-      const at = leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
-      spans.push({ x: box.x + leaf * leafW, y: box.y, w: leafW, h: box.h, at })
+      const key = spanDoorKey(index, leaf)
+      const chosen = hinges[key]
+      // The handle sits away from the hinges; a middle door keeps its centred handle unless turned.
+      const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
+      const hinge = chosen ?? usualHingeSide(leaf, leaves, true)
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
+      spans.push({ x: box.x + leaf * leafW, y: box.y, w: leafW, h: box.h, at, hinge, glass, noPull: mirrorLeavesNoPull(mirror), id: key })
     }
   })
   const hostHidesDoors = spans.length > 0
@@ -259,8 +308,10 @@ export function CabinetGroupView({
   const padL = heights ? chainPad(chainFont).left : 0
   const padB = widths ? chainPad(chainFont).bottom : 0
 
+  // The numbers belong to this cabinet's doors; a cabinet beside it has doors with the same keys.
   const preview = (member: Member) => (
     <Piece at={member.at} onFrame={member.report}>
+      <DoorNumbersContext.Provider value={member.key === 'host' ? doorNumbers : null}>
       <CabinetPreview
         typeId={member.piece.typeId}
         params={member.piece.params}
@@ -271,6 +322,7 @@ export function CabinetGroupView({
         suppressOuterWidth={widthKeys.has(member.key)}
         coveredTop={coveredKeys.has(member.key)}
       />
+      </DoorNumbersContext.Provider>
     </Piece>
   )
 
@@ -290,6 +342,11 @@ export function CabinetGroupView({
                 w={door.w}
                 h={door.h}
                 at={door.at}
+                hinge={door.hinge}
+                glass={door.glass}
+                noPull={door.noPull}
+                id={door.id}
+                model
                 open={doorView === 'open'}
                 color={doorColor}
                 ox={0}
@@ -348,6 +405,10 @@ export function CabinetGroupView({
                           w={door.w}
                           h={door.h}
                           at={door.at}
+                          hinge={door.hinge}
+                          glass={door.glass}
+                          noPull={door.noPull}
+                          id={door.id}
                           open={doorView === 'open'}
                           color={doorColor}
                           ox={stage.originX + padL}

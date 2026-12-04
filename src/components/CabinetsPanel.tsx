@@ -82,11 +82,27 @@ export function CabinetsPanel({
   const hourly = hourlyRateEur(dailyRateEur)
   // Shelf pins at a spot an earlier cabinet already marked go quicker.
   const pinSpots = new Set<string>()
-  const priced = cabinets.flatMap((c) => {
-    if (isCombinationType(c.typeId)) return []
+  const built = cabinets.flatMap((c) => {
     try {
-      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, c.params, settings), c.quantity), pinSpots)
+      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, c.params, settings, cabinets), c.quantity), pinSpots)
       for (const key of shelfPinSpots(result)) pinSpots.add(key)
+      return [{ cabinet: c, result }]
+    } catch {
+      return []
+    }
+  })
+  // The boards of the doors over two cabinets are counted with the main cabinet's boards. The
+  // combination keeps only what is nowhere else: the mirrors, hinges, handles and screws.
+  for (const item of built) {
+    if (!isCombinationType(item.cabinet.typeId) || item.result.panels.length === 0) continue
+    const hostId = parseCombination(item.cabinet.params)?.hostId
+    const host = built.find((other) => other.cabinet.id === hostId)
+    if (!host) continue
+    host.result = { ...host.result, panels: [...host.result.panels, ...item.result.panels] }
+    item.result = { ...item.result, panels: [] }
+  }
+  const priced = built.flatMap(({ cabinet: c, result }) => {
+    try {
       const perCabinetHardware = { ...settings.hardware, billWholeSheets: false, billWholeHardboardSheets: false }
       return [
         {
@@ -115,6 +131,28 @@ export function CabinetsPanel({
       return []
     }
   })
+  /** The "Повече информация" button and what it opens: where each euro of the price comes from. */
+  const cabinetDetails = (id: string, index: number, details: (typeof priced)[number]['breakdown']) => (
+    <div className="mt-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-expanded={openCabinetId === id}
+        aria-label={openCabinetId === id ? `Скрий информацията за Ш${index + 1}` : `Повече информация за Ш${index + 1}`}
+        onClick={() => setOpenCabinetId((open) => (open === id ? null : id))}
+      >
+        {openCabinetId === id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        {openCabinetId === id ? 'Скрий информацията' : 'Повече информация'}
+      </Button>
+      {openCabinetId === id && (
+        <div className="mt-2">
+          <PriceBreakdownView breakdown={details} showSummary={false} />
+        </div>
+      )}
+    </div>
+  )
+
   const breakdown =
     priced.length > 0
       ? explainCabinetsPrice(
@@ -123,7 +161,7 @@ export function CabinetsPanel({
             const qty = row.cabinet.quantity > 1 ? ` ×${row.cabinet.quantity}` : ''
             const index = cabinets.findIndex((c) => c.id === row.cabinet.id) + 1
             return {
-              label: `Ш${index} · ${type?.name ?? row.cabinet.name}${qty}`,
+              label: `Ш${index} · ${isCombinationType(row.cabinet.typeId) ? 'Комбинация (общи врати)' : type?.name ?? row.cabinet.name}${qty}`,
               panels: row.result.panels,
               hardware: row.result.hardware,
               assemblyMinutes: row.result.labor.assemblyMinutes,
@@ -439,8 +477,23 @@ export function CabinetsPanel({
                         <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
                           {hostName}
                           {guestNames.length > 0 ? ` + ${guestNames.join(' + ')}` : ''}
-                          {' · без отделна цена'}
                         </p>
+                        {(() => {
+                          // The doors over both cabinets, their hinges, glass and handles. The
+                          // cabinets themselves are priced on their own rows.
+                          const row = priced.find((r) => r.cabinet.id === c.id)
+                          if (!row || row.result.panels.length + row.result.hardware.length === 0) {
+                            return <p className="text-xs text-[var(--color-muted-foreground)]">Без общи врати · шкафовете са с отделна цена</p>
+                          }
+                          return (
+                            <p className="mt-0.5 text-xs tabular-nums">
+                              <strong>{formatEur(row.price.totalEur)}</strong>
+                              <span className="text-[var(--color-muted-foreground)]">
+                                {` (материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'}) · огледала, панти и дръжки на общите врати`}
+                              </span>
+                            </p>
+                          )
+                        })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
@@ -457,6 +510,11 @@ export function CabinetsPanel({
                         </Button>
                       </div>
                     </div>
+                    {(() => {
+                      const row = priced.find((r) => r.cabinet.id === c.id)
+                      if (!row || row.result.panels.length + row.result.hardware.length === 0) return null
+                      return cabinetDetails(c.id, i, row.breakdown)
+                    })()}
                   </li>
                 )
               }
@@ -559,30 +617,7 @@ export function CabinetsPanel({
                     </Button>
                   </div>
                   </div>
-                  {row && (
-                    <div className="mt-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-expanded={openCabinetId === c.id}
-                        aria-label={
-                          openCabinetId === c.id
-                            ? `Скрий информацията за Ш${i + 1}`
-                            : `Повече информация за Ш${i + 1}`
-                        }
-                        onClick={() => setOpenCabinetId((id) => (id === c.id ? null : c.id))}
-                      >
-                        {openCabinetId === c.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        {openCabinetId === c.id ? 'Скрий информацията' : 'Повече информация'}
-                      </Button>
-                      {openCabinetId === c.id && (
-                        <div className="mt-2">
-                          <PriceBreakdownView breakdown={row.breakdown} showSummary={false} />
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {row && cabinetDetails(c.id, i, row.breakdown)}
                 </li>
               )
             })}
