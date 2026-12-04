@@ -18,6 +18,7 @@ import {
   type CabinetTypeDefinition,
   type GeneratedPanel,
   type PanelHole,
+  KITCHEN_WALL_SHELF_FRONT_INSET,
 } from './types'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS, omitsCuttingEdgingLabor } from '@/lib/settings'
@@ -119,7 +120,10 @@ export function parseKitchenWallParams(raw: Record<string, unknown>): KitchenWal
     hoodDiameter: num('hoodDiameter', d.hoodDiameter),
     hoodRectW: num('hoodRectW', d.hoodRectW),
     hoodRectD: num('hoodRectD', d.hoodRectD),
-    ...parseInteriorFittings(raw, depth),
+    ...parseInteriorFittings(
+      { ...raw, shelfFrontInset: raw.shelfFrontInset ?? KITCHEN_WALL_SHELF_FRONT_INSET },
+      depth,
+    ),
     hasBack: typeof raw.hasBack === 'boolean' ? raw.hasBack : d.hasBack,
     colors: parsePartColors(raw.colors),
   }

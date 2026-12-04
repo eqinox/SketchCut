@@ -48,6 +48,7 @@ import {
   DEFAULT_NIGHTSTAND_PARAMS,
   DEFAULT_PART_COLORS,
   DEFAULT_SECTION_PARAMS,
+  DEFAULT_BOX_PARAMS,
   DEFAULT_WARDROBE_PARAMS,
   DEFAULT_RAIL_WIDTH,
   FASCIA_SETBACK_MM,
@@ -73,6 +74,7 @@ import {
   parseKitchenWallParams,
   parseNightstandParams,
   parseSectionParams,
+  parseBoxParams,
   parseWardrobeParams,
   parseSlideKind,
   scaleCabinetResult,
@@ -114,6 +116,7 @@ import {
   parseDimFontScale,
   flushCarcassDepth,
   shelfFrontInsetMm,
+  defaultShelfFrontInset,
   DIM_FONT_SCALE_MIN,
   DIM_FONT_SCALE_MAX,
   defaultSlidingEdges,
@@ -1795,6 +1798,8 @@ function CabinetDialogForm({
         ? parseWardrobeParams(editing.params)
         : editing && editing.typeId === 'section'
           ? parseSectionParams(editing.params)
+          : editing && editing.typeId === 'box'
+          ? parseBoxParams(editing.params)
           : editing && editing.typeId === 'nightstand'
             ? parseNightstandParams(editing.params)
             : DEFAULT_NIGHTSTAND_PARAMS
@@ -1805,6 +1810,7 @@ function CabinetDialogForm({
       : editing?.typeId === 'nightstand' ||
           editing?.typeId === 'vanity' ||
           editing?.typeId === 'section' ||
+          editing?.typeId === 'box' ||
           editing?.typeId === 'wardrobe'
         ? initialBox
         : initialKitchen
@@ -1912,12 +1918,15 @@ function CabinetDialogForm({
   const [plinthCount, setPlinthCount] = useState<1 | 2>(initialBox.plinthCount)
   const [plinthHeight, setPlinthHeight] = useState(String(initialBox.plinthHeight))
   const [useLegs, setUseLegs] = useState(initialBox.useLegs)
+  /** Кутия only: no plinth and no legs, the bottom on the floor. */
+  const [noBase, setNoBase] = useState(() => (editing ? initialBox.noBase === true : true))
   const [topStyle, setTopStyle] = useState<CabinetTopStyle>(() => {
     if (editing?.typeId === 'kitchen-base') return parseKitchenTopStyle(editing.params.topStyle)
     if (
       editing?.typeId === 'nightstand' ||
       editing?.typeId === 'vanity' ||
       editing?.typeId === 'section' ||
+      editing?.typeId === 'box' ||
       editing?.typeId === 'wardrobe'
     ) {
       return parseBoxTopStyle(editing.params.topStyle)
@@ -2175,6 +2184,24 @@ function CabinetDialogForm({
         ...fittings,
       })
     }
+    if (typeId === 'box') {
+      return parseBoxParams({
+        width: parseInt(width, 10),
+        height: parseInt(height, 10),
+        depth: inputDepth,
+        thickness: inputThickness,
+        useLegs: useLegs && !noBase,
+        noBase,
+        plinthCount,
+        plinthHeight: parseInt(plinthHeight, 10),
+        legHeight,
+        colors,
+        topStyle,
+        railWidth: DEFAULT_RAIL_WIDTH,
+        ...fittings,
+        doorStyle: 'hinged',
+      })
+    }
     if (typeId === 'section') {
       return parseSectionParams({
         width: parseInt(width, 10),
@@ -2235,7 +2262,7 @@ function CabinetDialogForm({
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   const params = useMemo(
     () => ({
@@ -2319,15 +2346,15 @@ function CabinetDialogForm({
         settings: settings.hardware,
       })
     : null
-  const hasFittings = typeId === 'kitchen-base' || typeId === 'kitchen-wall' || typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'wardrobe'
+  const hasFittings = typeId === 'kitchen-base' || typeId === 'kitchen-wall' || typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
   const isKitchenCarcass = typeId === 'kitchen-base' || typeId === 'kitchen-wall'
-  const isPlinthBox = typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'wardrobe'
+  const isPlinthBox = typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
   const isSlidingCabinet = typeId === 'wardrobe' || (typeId === 'section' && doorStyle === 'sliding')
   const slidingLocksDepth = isSlidingCabinet && depthMode !== 'no-doors'
   const nsMeasure =
     isKitchenCarcass || typeId === 'bed'
       ? null
-      : measureNightstand(params as ReturnType<typeof parseNightstandParams>, typeId === 'section' || typeId === 'wardrobe')
+      : measureNightstand(params as ReturnType<typeof parseNightstandParams>, typeId === 'section' || typeId === 'box' || typeId === 'wardrobe')
   const slidePanelD = nsMeasure
     ? isSlidingCabinet
       ? nsMeasure.partitionD
@@ -3613,6 +3640,8 @@ function CabinetDialogForm({
               ? 'Размерите са външни в мм — плотът е пълната широчина и дълбочина. Детайлите и кантът се смятат автоматично.'
               : typeId === 'section'
                 ? 'Размерите са външни в мм — плотът влиза между страниците. Детайлите и кантът се смятат автоматично.'
+                : typeId === 'box'
+                ? 'Проста кутия: страници, дъно и плот между тях. Размерите са външни в мм. Всичко останало се добавя по-долу.'
                 : typeId === 'wardrobe'
                   ? 'Размерите са външни в мм — дъно с цокъл, плот между страниците, 2 плъзгащи врати.'
                 : typeId === 'kitchen-wall'
@@ -3862,7 +3891,7 @@ function CabinetDialogForm({
               onChange={(e) => {
                 const id = e.target.value
                 setTypeId(id)
-                setShelfFrontInset(String(shelfFrontInsetMm({ doorStyle: id === 'wardrobe' ? 'sliding' : 'hinged' })))
+                setShelfFrontInset(String(defaultShelfFrontInset(id)))
                 if (id === 'bed') {
                   const d = DEFAULT_BED_PARAMS
                   setBedMattressLength(String(d.mattressLength))
@@ -3929,6 +3958,32 @@ function CabinetDialogForm({
                   setCutFromOneBoard(false)
                   setIncludeHandles(true)
                   setFixedShelves([])
+                  setDoorSpan('full')
+                  setZoneUi({ bottom: emptyZoneUi(), middle: emptyZoneUi(), top: emptyZoneUi() })
+                } else if (id === 'box') {
+                  const d = DEFAULT_BOX_PARAMS
+                  setWidth(String(d.width))
+                  setHeight(String(d.height))
+                  setDepth(String(d.depth))
+                  setThickness(String(d.thickness))
+                  setUseLegs(false)
+                  setNoBase(true)
+                  setPlinthCount(d.plinthCount)
+                  setPlinthHeight(String(d.plinthHeight))
+                  setLegHeight(d.legHeight)
+                  setTopStyle('panel')
+                  setShelfCount(0)
+                  setMovableShelves([])
+                  setHasBack(false)
+                  setClothesRails([])
+                  setDoorCount(0)
+                  setDoorStyle('hinged')
+                  setSlidingEdges(defaultSlidingEdges(2))
+                  setDrawerFrontHeights([])
+                  setCutFromOneBoard(false)
+                  setIncludeHandles(true)
+                  setFixedShelves([])
+                  setPartitions([])
                   setDoorSpan('full')
                   setZoneUi({ bottom: emptyZoneUi(), middle: emptyZoneUi(), top: emptyZoneUi() })
                 } else if (id === 'section') {
@@ -4313,7 +4368,7 @@ function CabinetDialogForm({
                       ? 'Предна и задна бленда между страниците, сочат назад.'
                       : typeId === 'kitchen-base'
                         ? 'Една плоскост влиза между страниците, по цялата дълбочина — вместо двете бленди.'
-                        : typeId === 'section' || typeId === 'wardrobe'
+                        : typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
                         ? 'Плотът влиза между страниците.'
                         : 'Плот върху страниците, хваща се с ъгълчета отвътре.'}
               </p>
@@ -7178,6 +7233,57 @@ function CabinetDialogForm({
               </FormSection>
             )}
 
+            {typeId === 'box' && (
+              <FormSection
+                defaultOpen={false}
+                title="Опора"
+                summary={noBase ? 'Без (дъното на земята)' : useLegs ? 'Крачета' : 'Цокъл'}
+              >
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={noBase ? 'default' : 'outline'}
+                    onClick={() => {
+                      setNoBase(true)
+                      setUseLegs(false)
+                    }}
+                  >
+                    Без
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!noBase && !useLegs ? 'default' : 'outline'}
+                    onClick={() => {
+                      setNoBase(false)
+                      setUseLegs(false)
+                    }}
+                  >
+                    Цокъл
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!noBase && useLegs ? 'default' : 'outline'}
+                    onClick={() => {
+                      setNoBase(false)
+                      setUseLegs(true)
+                    }}
+                  >
+                    Крачета
+                  </Button>
+                </div>
+                <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                  {noBase
+                    ? 'Дъното е между страниците, наравно с долния им край. Кутията стъпва направо.'
+                    : useLegs
+                      ? '4 крачета под дъното, без цокъл. Дъното е външно, страниците влизат в него.'
+                      : 'Цокъл с канта надолу, дъното върху него, после между страниците.'}
+                </p>
+              </FormSection>
+            )}
+
             {(typeId === 'nightstand' || (typeId === 'vanity' && knee === 'none')) && (
             <FormSection defaultOpen={false} title="Опора" summary={useLegs ? 'Крачета' : 'Цокъл и дъно'}>
               <div className="mt-1 flex gap-2">
@@ -7206,7 +7312,7 @@ function CabinetDialogForm({
             </FormSection>
             )}
 
-            {(typeId === 'nightstand' || (typeId === 'vanity' && knee === 'none')) && useLegs ? (
+            {typeId === 'box' && noBase ? null : (typeId === 'nightstand' || typeId === 'box' || (typeId === 'vanity' && knee === 'none')) && useLegs ? (
               <FormSection defaultOpen={false} title="Крачета" summary={`${legHeight / 10} см`}>
                 <div className="mt-1 flex gap-2">
                   {([100, 150] as const).map((h) => (
@@ -7407,9 +7513,9 @@ function CabinetDialogForm({
                 if (key === 'leg') return false
                 if (key === 'shelf' && counts.shelfCount === 0 && counts.fixedShelves === 0) return false
               }
-              if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'wardrobe') {
+              if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe') {
                 if (key === 'shelf' && counts.shelfCount === 0 && counts.fixedShelves === 0) return false
-                if (key === 'leg' && (typeId === 'section' || typeId === 'wardrobe' || (typeId === 'vanity' && knee !== 'none') || !useLegs)) return false
+                if (key === 'leg' && (typeId === 'section' || typeId === 'wardrobe' || (typeId === 'vanity' && knee !== 'none') || !useLegs || (typeId === 'box' && noBase))) return false
               }
               return true
             }).map(({ key, label }) => (
@@ -7421,7 +7527,7 @@ function CabinetDialogForm({
                   className="h-7 w-8 cursor-pointer rounded border border-[var(--color-border)] bg-transparent"
                   title={label}
                 />
-                {key === 'rail' && (typeId === 'nightstand' || typeId === 'section' || typeId === 'wardrobe' || typeId === 'kitchen-wall')
+                {key === 'rail' && (typeId === 'nightstand' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe' || typeId === 'kitchen-wall')
                   ? 'Плот'
                   : label}
               </label>
@@ -8281,7 +8387,7 @@ function validate(
   inset?: { drawers?: boolean; doors?: boolean; innerH?: number },
 ): string | null {
   if (typeId === 'bed') return bedError(parseBedParams(p as unknown as Record<string, unknown>))
-  if (typeId !== 'kitchen-base' && typeId !== 'kitchen-wall' && typeId !== 'nightstand' && typeId !== 'vanity' && typeId !== 'section' && typeId !== 'wardrobe') return null
+  if (typeId !== 'kitchen-base' && typeId !== 'kitchen-wall' && typeId !== 'nightstand' && typeId !== 'vanity' && typeId !== 'section' && typeId !== 'box' && typeId !== 'wardrobe') return null
   if (typeId === 'vanity') {
     const kneeErr = vanityKneeError(p as VanityParams, layout)
     if (kneeErr) return kneeErr

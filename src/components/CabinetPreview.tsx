@@ -12,6 +12,7 @@ import {
   VANITY_MIRROR_BOARD_MM,
   zoneInVanityKnee,
   parseSectionParams,
+  parseBoxParams,
   parseWardrobeParams,
   measureNightstand,
   shelfFrontInsetMm,
@@ -871,7 +872,7 @@ function CabinetPreviewView({
       </CoveredTopContext.Provider>
     )
   }
-  if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'wardrobe') {
+  if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe') {
     return (
       <CoveredTopContext.Provider value={coveredTop}>
       <SuppressOuterDims.Provider value={suppressOuter}>
@@ -3938,7 +3939,7 @@ function PlinthBoxPreview({
   frontColor,
   backFill = DEFAULT_HARDBOARD_COLOR,
 }: {
-  typeId: 'nightstand' | 'vanity' | 'section' | 'wardrobe'
+  typeId: 'nightstand' | 'vanity' | 'section' | 'box' | 'wardrobe'
   params: Record<string, unknown>
   className?: string
   showDimLines: boolean
@@ -3948,13 +3949,15 @@ function PlinthBoxPreview({
   frontColor?: string
   backFill?: string
 }) {
-  const topInner = typeId === 'section' || typeId === 'wardrobe'
+  const topInner = typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
   const vanityParsed = typeId === 'vanity' ? parseVanityParams(params) : null
   const p =
     vanityParsed ??
     (typeId === 'wardrobe'
       ? parseWardrobeParams(params)
-      : topInner
+      : typeId === 'box'
+        ? withoutPlinth(parseBoxParams(params))
+        : topInner
         ? parseSectionParams(params)
         : parseNightstandParams(params))
   const opening = vanityParsed ? vanityOpening(vanityParsed) : null
@@ -4061,7 +4064,7 @@ function PlinthBoxPreview({
         )}
         {p.useLegs ? (
           <span style={{ color: colors.leg }}>■ Крачета</span>
-        ) : (
+        ) : p.noBase ? null : (
           <span style={{ color: colors.bottom }}>■ Цокъл</span>
         )}
         {showFronts && layoutHasFronts(layout, sliding && p.doorCount === 2) && (
@@ -4099,6 +4102,11 @@ function PlinthBoxPreview({
     </div>
     </DrawerHardwareContext.Provider>
   )
+}
+
+/** A box standing straight on the floor draws no plinth: its height counts as 0. */
+function withoutPlinth(p: NightstandParams): NightstandParams {
+  return p.noBase ? { ...p, plinthHeight: 0 } : p
 }
 
 function PlinthBoxFront3DView({
@@ -4472,7 +4480,7 @@ function PlinthBoxFront3DView({
         cam={view}
         faces={{ right: true }}
       />
-      {!p.useLegs && (
+      {!p.useLegs && p.plinthHeight > 0 && (
         <>
           {plinthMeetsLeft && (
             <Board
@@ -5185,6 +5193,7 @@ function PlinthBoxFront3DView({
           z1={zSide}
         />
       )}
+      {supportH > 0 && (
       <g stroke={DRAW_DIM} fill={DRAW_DIM}>
         <line
           x1={supportLineX - supportTick}
@@ -5211,6 +5220,7 @@ function PlinthBoxFront3DView({
         />
         <WorldDim label={mm(supportH)} x0={-28} y0={floor - supportH} z0={legZ} x1={-28} y1={floor} z1={legZ} />
       </g>
+      )}
 
       {showDimLines && (
         <g>

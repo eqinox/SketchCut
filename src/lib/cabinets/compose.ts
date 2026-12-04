@@ -143,8 +143,8 @@ function doorClearanceMm(typeId: string, params: Record<string, unknown>): { top
   }
   const thickness = num(params.thickness, 18)
   const rawPlinth = typeof params.plinthHeight === 'number' ? params.plinthHeight : Number(params.plinthHeight)
-  const plinth = params.useLegs === true || !Number.isFinite(rawPlinth) || rawPlinth <= 0 ? 0 : rawPlinth
-  const innerTop = typeId === 'section' || typeId === 'wardrobe'
+  const plinth = params.useLegs === true || params.noBase === true || !Number.isFinite(rawPlinth) || rawPlinth <= 0 ? 0 : rawPlinth
+  const innerTop = typeId === 'section' || typeId === 'wardrobe' || typeId === 'box'
   const coveringTop = !innerTop && params.topStyle !== 'none' && params.topStyle !== 'fascia'
   return { top: coveringTop ? thickness : 0, plinth }
 }

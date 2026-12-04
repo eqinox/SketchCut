@@ -62,7 +62,7 @@ import {
   MAX_SHELVES,
   type DoorCount,
 } from './materials'
-import { DEFAULT_PANEL_THICKNESS, DEFAULT_SHELF_FRONT_INSET, FASCIA_SETBACK_MM, edges, panelHoleFits, panelHoleNote, parseDepthMode, type DepthMode, type GeneratedPanel, type HardwareItem, type PanelHole } from './types'
+import { DEFAULT_PANEL_THICKNESS, DEFAULT_SHELF_FRONT_INSET, FASCIA_SETBACK_MM, KITCHEN_WALL_SHELF_FRONT_INSET, edges, panelHoleFits, panelHoleNote, parseDepthMode, type DepthMode, type GeneratedPanel, type HardwareItem, type PanelHole } from './types'
 import type { HardwareSettings } from '@/lib/settings'
 import { exactMm, formatMm } from '../utils'
 import type { RuleSection } from './rule-text'
@@ -208,6 +208,12 @@ export function shelfFrontInsetMm(raw: object | null | undefined): number {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN
   if (!Number.isFinite(n) || n < 0) return fallback
   return Math.round(n)
+}
+
+/** The usual shelf setback for a cabinet type, before anyone changes it. */
+export function defaultShelfFrontInset(typeId: string, doorStyle?: string): number {
+  if (typeId === 'kitchen-wall') return KITCHEN_WALL_SHELF_FRONT_INSET
+  return shelfFrontInsetMm({ doorStyle: typeId === 'wardrobe' ? 'sliding' : doorStyle })
 }
 
 export function shelfPanelDepth(referenceD: number, thickness: number, inset: number): number {
@@ -1822,6 +1828,7 @@ export function shelfRuleSection(): RuleSection {
         title: 'Дълбочина на рафт',
         lines: [
           `Фиксираният рафт е колкото страницата. Подвижният рафт е по-плитък от страницата, на която седи. По подразбиране ${DEFAULT_SHELF_FRONT_INSET} мм при обикновен шкаф: страница ${sideD} мм дава рафт ${formatMm(shelfPanelDepth(sideD, T, hingedInset))} мм.`,
+          `Горен кухненски шкаф: по подразбиране ${KITCHEN_WALL_SHELF_FRONT_INSET} мм, защото е плитък. Страница 300 мм дава рафт ${formatMm(shelfPanelDepth(300, T, KITCHEN_WALL_SHELF_FRONT_INSET))} мм.`,
           `При плъзгащи врати сравнението е с вътрешната страница (с ${SLIDING_PARTITION_SETBACK_MM} мм по-плитка) и подразбирането е ${SLIDING_SHELF_FROM_PARTITION_MM} мм: от ${formatMm(partitionD)} мм става ${formatMm(shelfPanelDepth(partitionD, T, slidingInset))} мм.`,
           `0 мм прави рафта наравно със страницата (${formatMm(shelfPanelDepth(sideD, T, 0))} мм). Рафтът не става по-тънък от дебелината на плоскостта.`,
           'Кант: само предната видима страна.',

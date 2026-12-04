@@ -1,4 +1,4 @@
-export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, kitchenTopBetweenSides, panelHoleNote, panelHoleFits } from './types'
+export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, KITCHEN_WALL_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, kitchenTopBetweenSides, panelHoleNote, panelHoleFits } from './types'
 export type {
   CabinetCategory,
   CabinetDimensions,
@@ -17,7 +17,7 @@ export type {
 } from './types'
 export type { CabinetInstance } from '@/types'
 
-export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backNailGeometry } from './fronts'
+export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, defaultShelfFrontInset, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backNailGeometry } from './fronts'
 export type { InteriorFittings } from './fronts'
 export { CABINET_TYPES, getCabinetType, generateCabinet, scaleCabinetResult, cabinetDisplayName, repriceShelfPins, shelfPinSpots, walkShelfPinSpots } from './catalog'
 export { measureCarcass, evenShelfBottoms, evenShelfGap, KITCHEN_BASE_JOINERY, KITCHEN_WALL_JOINERY } from './joinery'
@@ -328,6 +328,8 @@ export {
   sectionType,
 } from './section'
 export type { SectionParams } from './section'
+export { BOX_TYPE_ID, DEFAULT_BOX_PARAMS, parseBoxParams, generateBox, boxType } from './box'
+export type { BoxParams } from './box'
 export {
   WARDROBE_TYPE_ID,
   DEFAULT_WARDROBE_PARAMS,

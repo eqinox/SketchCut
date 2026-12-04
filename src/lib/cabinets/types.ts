@@ -40,6 +40,8 @@ export function flushCarcassDepth(depth: number, thickness: number, mode: unknow
 }
 /** Lower kitchen shelves start this far back from the front edge. */
 export const DEFAULT_SHELF_FRONT_INSET = 50
+/** Upper kitchen cabinets are shallow: their movable shelves are only 20 mm shallower than the sides. */
+export const KITCHEN_WALL_SHELF_FRONT_INSET = 20
 
 export type CabinetCategory = 'kitchen-base' | 'kitchen-wall' | 'wardrobe' | 'other'
 

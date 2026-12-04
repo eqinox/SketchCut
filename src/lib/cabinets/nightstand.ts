@@ -99,6 +99,13 @@ export const SECTION_JOINERY: JoineryConfig = {
   depth: 'flush',
 }
 
+/** A box on legs with the top between the sides: the bottom is outer, the top inner. */
+export const BOX_LEGS_JOINERY: JoineryConfig = {
+  bottomSides: 'bottom-covers-sides',
+  topSides: 'rails-between-sides',
+  depth: 'flush',
+}
+
 export interface NightstandParams extends InteriorFittings {
   width: number
   height: number
@@ -106,6 +113,8 @@ export interface NightstandParams extends InteriorFittings {
   thickness: number
   /** false = цокъл + дъно (default). true = 4 крачета, без цокъл. */
   useLegs: boolean
+  /** Neither plinth nor legs: the bottom sits on the floor between the sides (a plain box). */
+  noBase?: boolean
   /** Number of plinths (1 front, or front+back). Ignored when useLegs. */
   plinthCount: 1 | 2
   /** Plinth height in mm. Ignored when useLegs. */
@@ -219,6 +228,7 @@ export function parseNightstandParams(raw: Record<string, unknown>): NightstandP
     depth,
     thickness,
     useLegs: raw.useLegs === true,
+    noBase: raw.noBase === true && raw.useLegs !== true,
     plinthCount: raw.plinthCount === 2 ? 2 : 1,
     plinthHeight: num('plinthHeight', d.plinthHeight),
     legHeight: leg === 150 ? 150 : 100,
@@ -245,9 +255,11 @@ export function measureNightstand(p: NightstandParams, topInner = false) {
   const topD = innerTopPanel ? sideD : boxDepth
   const bottomW = p.useLegs ? p.width : p.width - 2 * T
   const bottomD = p.useLegs ? boxDepth : sideD
-  const supportH = p.useLegs ? p.legHeight : p.plinthHeight
+  const noBase = !p.useLegs && p.noBase === true
+  const plinthHeight = noBase ? 0 : p.plinthHeight
+  const supportH = p.useLegs ? p.legHeight : plinthHeight
   const sideH = innerTopPanel
-    ? p.height
+    ? Math.max(T, p.height - (p.useLegs ? p.legHeight + T : 0))
     : coveringTop
       ? Math.max(T, p.height - T - (p.useLegs ? p.legHeight + T : 0))
       : Math.max(T, p.height - (p.useLegs ? p.legHeight + T : 0))
@@ -277,7 +289,8 @@ export function measureNightstand(p: NightstandParams, topInner = false) {
     innerH,
     supportH,
     plinthLength,
-    plinthHeight: p.plinthHeight,
+    plinthHeight,
+    noBase,
     plinthZ,
     backPlinthZ,
     plinthInset: PLINTH_INSET,
@@ -290,6 +303,20 @@ export function measureNightstand(p: NightstandParams, topInner = false) {
     frontHeight,
     sliding,
   }
+}
+
+/** How the cabinet stands: on a plinth, or with the bottom straight on the floor. */
+function plinthNotes(p: NightstandParams, m: ReturnType<typeof measureNightstand>): string[] {
+  if (m.noBase) {
+    return ['Без цокъл и без крачета: дъното е между страниците, наравно с долния им край. Долу опират страниците и дъното.']
+  }
+  return [
+    'Цокъл с канта надолу, дъното върху него, пробив отгоре през дъното. После дъното между страниците.',
+    `Дъното е на ${p.plinthHeight} мм от земята. Долу опират само двете страници и цокълът.`,
+    p.plinthCount === 1
+      ? `1 цокъл ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния кант на дъното.`
+      : `2 цокъла ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния и задния кант.`,
+  ]
 }
 
 function sideDepthNote(
@@ -356,6 +383,9 @@ export function generatePlinthCabinet(
     } else if (m.frontOverhang > 0) {
       notes.push('Дъното стърчи отпред — вратата/челото стига до горната му страна, кантът остава видим.')
     }
+    if (innerTop) {
+      notes.push(`Плотът влиза между страниците (${m.topW} × ${m.topD} мм) и се хваща с винтове 5×60 през страниците.`)
+    }
     notes.push(`4 крачета ${p.legHeight} мм под дъното. Винтове 5×60 отдолу през дъното в страниците.`)
   } else if (opts.topInner) {
     notes.push(
@@ -367,13 +397,7 @@ export function generatePlinthCabinet(
     if (innerTop) {
       notes.push('Плотът се хваща с винтове 5×60 през страниците, без ъгълчета.')
     }
-    notes.push(
-      'Цокъл с канта надолу, дъното върху него, пробив отгоре през дъното. После дъното между страниците.',
-      `Дъното е на ${p.plinthHeight} мм от земята. Долу опират само двете страници и цокълът.`,
-      p.plinthCount === 1
-        ? `1 цокъл ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния кант на дъното.`
-        : `2 цокъла ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния и задния кант.`,
-    )
+    notes.push(...plinthNotes(p, m))
   } else {
     notes.push(
       coveringTop
@@ -387,13 +411,7 @@ export function generatePlinthCabinet(
       }
       notes.push(`Плотът се хваща отвътре с ${CORNER_BRACKETS} ъгълчета, без винтове 5×60 през горната страна.`)
     }
-    notes.push(
-      'Цокъл с канта надолу, дъното върху него, пробив отгоре през дъното. После дъното между страниците.',
-      `Дъното е на ${p.plinthHeight} мм от земята. Долу опират само двете страници и цокълът.`,
-      p.plinthCount === 1
-        ? `1 цокъл ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния кант на дъното.`
-        : `2 цокъла ${p.plinthHeight} мм, ${m.plinthLength} мм, на ${PLINTH_INSET} мм навътре от предния и задния кант.`,
-    )
+    notes.push(...plinthNotes(p, m))
   }
 
   const nPart = p.partitions?.length ?? 0
@@ -403,7 +421,11 @@ export function generatePlinthCabinet(
   const bottomScrewsPerSide = confirmatCount(p.useLegs ? m.bottomD : m.sideD)
   const bottomScrewsTotal = bottomScrewsPerSide * 2
   const plinthScrewsEach = confirmatCount(m.plinthLength)
-  const plinthScrewsTotal = p.useLegs ? 0 : plinthScrewsEach * p.plinthCount
+  const hasPlinth = !p.useLegs && !m.noBase
+  const plinthScrewsTotal = hasPlinth ? plinthScrewsEach * p.plinthCount : 0
+  const plinthStep = hasPlinth
+    ? `цокъл към дъно с ${plinthScrewsTotal} винта 5×60 (${plinthScrewsEach} на цокъл), после `
+    : ''
   const topScrewsPerSide = confirmatCount(m.topD)
   const topScrewsTotal = topScrewsPerSide * 2
   const cornerBrackets = coveringTop ? CORNER_BRACKETS + CORNER_BRACKETS_PER_PARTITION * nPart : 0
@@ -411,8 +433,7 @@ export function generatePlinthCabinet(
 
   if (innerTop) {
     notes.push(
-      `Сглобяване: цокъл към дъно с ${plinthScrewsTotal} винта 5×60 (${plinthScrewsEach} на цокъл),` +
-        ` после дъното към страниците с ${bottomScrewsTotal} винта 5×60 (${bottomScrewsPerSide} на страница)` +
+      `Сглобяване: ${plinthStep}дъното към страниците с ${bottomScrewsTotal} винта 5×60 (${bottomScrewsPerSide} на страница)` +
         (hasTopPanel
           ? `, плот към страниците с ${topScrewsTotal} винта 5×60 (${topScrewsPerSide} на страница).`
           : '.'),
@@ -422,8 +443,7 @@ export function generatePlinthCabinet(
       p.useLegs
         ? `Сглобяване: дъното с ${bottomScrewsTotal} винта 5×60 отдолу (${bottomScrewsPerSide} на страница)` +
           (coveringTop ? `, плот с ${cornerBrackets} ъгълчета × ${SCREWS_PER_CORNER_BRACKET} винтчета 4×16 = ${bracketScrews} винтчета.` : '.')
-        : `Сглобяване: цокъл към дъно с ${plinthScrewsTotal} винта 5×60 (${plinthScrewsEach} на цокъл),` +
-          ` после дъното към страниците с ${bottomScrewsTotal} винта 5×60 (${bottomScrewsPerSide} на страница)` +
+        : `Сглобяване: ${plinthStep}дъното към страниците с ${bottomScrewsTotal} винта 5×60 (${bottomScrewsPerSide} на страница)` +
           (coveringTop ? `, плот с ${cornerBrackets} ъгълчета × ${SCREWS_PER_CORNER_BRACKET} винтчета 4×16 = ${bracketScrews} винтчета.` : '.'),
     )
   }
@@ -435,7 +455,7 @@ export function generatePlinthCabinet(
       bottomScrewsTotal,
       p.useLegs ? 'Дъно — винтове отдолу в страниците' : 'Дъно — винтове през страниците',
     ),
-    ...(p.useLegs
+    ...(!hasPlinth
       ? []
       : [
           fastenerLine(
@@ -508,7 +528,9 @@ export function generatePlinthCabinet(
         : edges({ top: true, bottom: false, left: false, right: false }, 'mm05'),
       note: p.useLegs
         ? `Кант 2 мм: предна и две странични. Външно ${m.bottomW} × ${m.bottomD} мм, страниците сядат в него, винтове отдолу.`
-        : `Кант 0.5 мм: предна. Влиза между страниците (${m.bottomW} мм). Хваща се първо за цокъла, после за страниците.`,
+        : hasPlinth
+          ? `Кант 0.5 мм: предна. Влиза между страниците (${m.bottomW} мм). Хваща се първо за цокъла, после за страниците.`
+          : `Кант 0.5 мм: предна. Влиза между страниците (${m.bottomW} мм), наравно с долния им край. Хваща се с 5×60 през страниците.`,
       pieceKeys: ['bottom'],
     },
     ...(hasTopPanel
@@ -532,7 +554,7 @@ export function generatePlinthCabinet(
       : []),
   ]
 
-  if (!p.useLegs) {
+  if (hasPlinth) {
     panels.push({
       role: 'plinth' as const,
       name: 'Цокъл',
@@ -590,7 +612,7 @@ export function generatePlinthCabinet(
       {
         width: p.width,
         height: p.height,
-        plinthHeight: p.useLegs ? 0 : p.plinthHeight,
+        plinthHeight: hasPlinth ? p.plinthHeight : 0,
         dividerCentersMm: interior.backNails.dividerCentersMm,
       },
       panels,
@@ -610,13 +632,13 @@ export function generatePlinthCabinet(
     frontFasciaCount: bayCount,
     hasTop: hasTopPanel,
     topWithCorners: coveringTop,
-    plinthCount: p.useLegs ? 0 : p.plinthCount,
+    plinthCount: hasPlinth ? p.plinthCount : 0,
     hasBack: p.hasBack,
     nailBack: p.nailBack === true,
     backDividerCentersMm: interior.backNails.dividerCentersMm,
     backPartialLengthsMm: interior.backNails.partialLengthsMm,
     backShelfLengthsMm: interior.backNails.shelfLengthsMm,
-    backPlinthMm: p.useLegs ? 0 : p.plinthHeight,
+    backPlinthMm: hasPlinth ? p.plinthHeight : 0,
     shelfCount: interior.shelfCount,
     doorCount: m.sliding ? 0 : interior.doorCount,
     drawerCount: interior.drawerCount,
@@ -626,7 +648,7 @@ export function generatePlinthCabinet(
     clothesRailCount: interior.clothesRailCount,
     clothesRailLengthMm: m.innerW,
     fixedShelfCount: interior.fixedShelfCount,
-    bottomBetweenSides: !p.useLegs || opts.topInner === true,
+    bottomBetweenSides: !p.useLegs,
     partitionCount: interior.partitionCount,
     softCloseDrawers: isSoftCloseSlide(p.slideKind),
     externalDoors: p.externalDoors === true || hardwareSettings.externalDoors,
@@ -635,7 +657,13 @@ export function generatePlinthCabinet(
   })
 
   return {
-    joinery: opts.topInner ? SECTION_JOINERY : p.useLegs ? NIGHTSTAND_LEGS_JOINERY : NIGHTSTAND_JOINERY,
+    joinery: opts.topInner
+      ? p.useLegs
+        ? BOX_LEGS_JOINERY
+        : SECTION_JOINERY
+      : p.useLegs
+        ? NIGHTSTAND_LEGS_JOINERY
+        : NIGHTSTAND_JOINERY,
     labor: {
       ...emptyLabor(),
       assemblyMinutes: assembly.minutes,
