@@ -839,6 +839,9 @@ export const SketchGroupContext = createContext(false)
  */
 export const DoorNumbersContext = createContext<Readonly<Record<string, number>> | null>(null)
 
+/** True when the openings inside get their names in the 3D picture (with the door numbers). */
+export const CompartmentTagsContext = createContext(false)
+
 export function SketchSvg({
   vbW,
   vbH,

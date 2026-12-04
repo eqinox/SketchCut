@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { CabinetPreview } from '@/components/CabinetPreview'
-import { BoardPickContext, DoorNumbersContext } from '@/lib/cabinets/draw-3d'
+import { BoardPickContext, CompartmentTagsContext, DoorNumbersContext } from '@/lib/cabinets/draw-3d'
 import { ProjectRoomContext, type ProjectRoom } from '@/lib/project-room'
 import { PieceColorChoiceContext, type PieceColorChoice } from '@/lib/piece-color-choice'
 import type { RoomPlan } from '@/lib/room'
@@ -1920,6 +1920,10 @@ function CabinetDialogForm({
   const [useLegs, setUseLegs] = useState(initialBox.useLegs)
   /** Кутия only: no plinth and no legs, the bottom on the floor. */
   const [noBase, setNoBase] = useState(() => (editing ? initialBox.noBase === true : true))
+  const [topOver, setTopOver] = useState(() => editing?.typeId === 'box' && editing.params.topOver === true)
+  const [bottomOver, setBottomOver] = useState(() => initialBox.bottomOver === true)
+  const [bottomRaise, setBottomRaise] = useState(() => String(initialBox.bottomRaise ?? 0))
+  const [hangers, setHangers] = useState(() => initialBox.hangers === true)
   const [topStyle, setTopStyle] = useState<CabinetTopStyle>(() => {
     if (editing?.typeId === 'kitchen-base') return parseKitchenTopStyle(editing.params.topStyle)
     if (
@@ -2192,6 +2196,10 @@ function CabinetDialogForm({
         thickness: inputThickness,
         useLegs: useLegs && !noBase,
         noBase,
+        topOver,
+        bottomOver: noBase && bottomOver,
+        bottomRaise: noBase && !bottomOver ? Math.max(0, parseInt(bottomRaise, 10) || 0) : 0,
+        hangers,
         plinthCount,
         plinthHeight: parseInt(plinthHeight, 10),
         legHeight,
@@ -2262,7 +2270,7 @@ function CabinetDialogForm({
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   const params = useMemo(
     () => ({
@@ -2354,7 +2362,10 @@ function CabinetDialogForm({
   const nsMeasure =
     isKitchenCarcass || typeId === 'bed'
       ? null
-      : measureNightstand(params as ReturnType<typeof parseNightstandParams>, typeId === 'section' || typeId === 'box' || typeId === 'wardrobe')
+      : measureNightstand(
+          params as ReturnType<typeof parseNightstandParams>,
+          typeId === 'section' || typeId === 'wardrobe' || (typeId === 'box' && !topOver),
+        )
   const slidePanelD = nsMeasure
     ? isSlidingCabinet
       ? nsMeasure.partitionD
@@ -3727,7 +3738,7 @@ function CabinetDialogForm({
           {drawStyle === 'model' && (
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Checkbox checked={showDoorNumbers} onCheckedChange={(c) => setShowDoorNumbers(c === true)} />
-              Номера на вратите
+              Номера
             </label>
           )}
           {drawStyle === 'line' && (
@@ -3793,6 +3804,7 @@ function CabinetDialogForm({
         )}
 
         <DoorNumbersContext.Provider value={showDoorNumbers && drawStyle === 'model' ? doorNumbers : null}>
+        <CompartmentTagsContext.Provider value={showDoorNumbers && drawStyle === 'model'}>
         {attachedGuests.length > 0 ? (
           <CabinetGroupView
             host={groupRole === 'guest' && peerDrafts?.host ? peerDrafts.host : { typeId, params }}
@@ -3879,6 +3891,7 @@ function CabinetDialogForm({
         />
         </BoardPickContext.Provider>
         )}
+        </CompartmentTagsContext.Provider>
         </DoorNumbersContext.Provider>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -3968,6 +3981,10 @@ function CabinetDialogForm({
                   setThickness(String(d.thickness))
                   setUseLegs(false)
                   setNoBase(true)
+                  setTopOver(false)
+                  setBottomOver(false)
+                  setBottomRaise('0')
+                  setHangers(false)
                   setPlinthCount(d.plinthCount)
                   setPlinthHeight(String(d.plinthHeight))
                   setLegHeight(d.legHeight)
@@ -7230,6 +7247,92 @@ function CabinetDialogForm({
                     return { ...vanityMirrorArea(board.width, Number(thickness) || 18), quantity: board.quantity }
                   })()}
                 />
+              </FormSection>
+            )}
+
+            {typeId === 'box' && (
+              <FormSection
+                defaultOpen={false}
+                title="Плот и дъно"
+                summary={`плот ${topOver ? 'отгоре' : 'между'} · дъно ${noBase && bottomOver ? 'отдолу' : 'между'}`}
+              >
+                <p className="mt-1 text-xs font-medium">Плот</p>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant={!topOver ? 'default' : 'outline'} onClick={() => setTopOver(false)}>
+                    Между страниците
+                  </Button>
+                  <Button type="button" size="sm" variant={topOver ? 'default' : 'outline'} onClick={() => setTopOver(true)}>
+                    Захлупва страниците
+                  </Button>
+                </div>
+                <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                  {topOver
+                    ? 'Плотът е на пълната широчина и стъпва върху страниците. Хваща се с ъгълчета отвътре.'
+                    : 'Плотът влиза между страниците и се хваща с 5×60 през тях.'}
+                </p>
+                <p className="mt-3 text-xs font-medium">Дъно</p>
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={!(noBase && bottomOver) ? 'default' : 'outline'}
+                    onClick={() => setBottomOver(false)}
+                  >
+                    Между страниците
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={noBase && bottomOver ? 'default' : 'outline'}
+                    disabled={!noBase}
+                    onClick={() => setBottomOver(true)}
+                  >
+                    Захлупва страниците
+                  </Button>
+                </div>
+                {!noBase ? (
+                  <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                    {useLegs
+                      ? 'С крачета дъното винаги е отдолу и страниците стъпват в него.'
+                      : 'С цокъл дъното винаги е между страниците, върху цокъла.'}{' '}
+                    За избор смени „Опора“ на „Без“.
+                  </p>
+                ) : bottomOver ? (
+                  <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                    Дъното е на пълната широчина, страниците стъпват върху него. Винтове 5×60 отдолу.
+                  </p>
+                ) : (
+                  <div className="mt-2">
+                    <Label htmlFor="bottom-raise" className="text-xs">
+                      Дъното на колко мм от долния край на страниците
+                    </Label>
+                    <div className="mt-1 flex items-center gap-2">
+                      <DraftNumber
+                        id="bottom-raise"
+                        inputMode="numeric"
+                        value={bottomRaise}
+                        onCommit={(n) => setBottomRaise(String(Math.max(0, n)))}
+                        className="w-28"
+                      />
+                      <span className="text-xs text-[var(--color-muted-foreground)]">мм</span>
+                    </div>
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                      0 = наравно с долния край. Например 50 мм вдига дъното с 5 см, а страниците стигат до земята.
+                    </p>
+                  </div>
+                )}
+              </FormSection>
+            )}
+
+            {typeId === 'box' && (
+              <FormSection defaultOpen={false} title="Окачвачи" summary={hangers ? '2 бр.' : 'няма'}>
+                <label className="mt-1 flex cursor-pointer items-center gap-2 text-sm">
+                  <Checkbox checked={hangers} onCheckedChange={(c) => setHangers(c === true)} />
+                  Окачвачи горе на шкафа
+                </label>
+                <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                  2 окачвача в горните задни ъгли, отвътре на страниците. За окачване на стена.
+                </p>
               </FormSection>
             )}
 

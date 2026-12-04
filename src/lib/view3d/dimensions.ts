@@ -72,6 +72,16 @@ export function addDimensions(parent: Group, solids: SceneSolid[], bin: Disposab
     }
     const el = document.createElement('div')
     el.textContent = dim.label
+    if (dim.tag) {
+      el.style.cssText =
+        'padding:2px 7px;border-radius:11px;background:#047857;color:#fff;font:700 12px/16px system-ui,sans-serif;' +
+        'white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.35)'
+      const tag = new CSS2DObject(el)
+      tag.position.copy(a)
+      parent.add(tag)
+      bin.push({ dispose: () => el.remove() })
+      continue
+    }
     el.style.color = '#1c1917'
     el.style.fontWeight = '700'
     el.style.fontSize = '13px'

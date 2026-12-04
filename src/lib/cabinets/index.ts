@@ -328,7 +328,7 @@ export {
   sectionType,
 } from './section'
 export type { SectionParams } from './section'
-export { BOX_TYPE_ID, DEFAULT_BOX_PARAMS, parseBoxParams, generateBox, boxType } from './box'
+export { BOX_TYPE_ID, DEFAULT_BOX_PARAMS, parseBoxParams, generateBox, boxType, boxTopInner } from './box'
 export type { BoxParams } from './box'
 export {
   WARDROBE_TYPE_ID,

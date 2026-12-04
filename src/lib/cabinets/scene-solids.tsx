@@ -104,6 +104,8 @@ export type SceneSolid =
   | {
       kind: 'dim'
       label: string
+      /** A name tag on one point (x0 = x1), not a size: the name of an opening inside. */
+      tag?: boolean
       /** Drawing space: y grows downward, z toward the back. */
       x0: number
       y0: number

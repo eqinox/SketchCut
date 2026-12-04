@@ -13,6 +13,7 @@ import {
   zoneInVanityKnee,
   parseSectionParams,
   parseBoxParams,
+  boxTopInner,
   parseWardrobeParams,
   measureNightstand,
   shelfFrontInsetMm,
@@ -84,7 +85,9 @@ import {
   hingeSwingPad,
   type DrawCam,
   type DrawFaces,
+  CompartmentTagsContext,
 } from '@/lib/cabinets/draw-3d'
+import { compartmentTags } from '@/lib/cabinets/compartment-tags'
 import type { DrawFrame } from '@/lib/cabinets/compose'
 import { cn } from '@/lib/utils'
 import { DrawPlaceContext, useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
@@ -2053,6 +2056,7 @@ function BayShelvesAndPartials({
   between?: (x0: number, x1: number, includeFull: boolean, zoneId?: string) => ReactNode
 }) {
   const marks = useCabinetMarks()
+  const showTags = React.useContext(CompartmentTagsContext)
   const col = layout.columns[colIndex]
   if (!col || !(col.innerW > 0)) return null
   const shelfZ = adjZ ?? fixedZ
@@ -2076,6 +2080,9 @@ function BayShelvesAndPartials({
     return shelf.spanX1 > col.x0 + 0.5 && shelf.spanX1 <= col.x1 + 0.5
   })
   const columnZones = layout.zones.filter((zone) => zone.colIndex === colIndex)
+  const tags = showTags
+    ? compartmentTags(layout).filter((tag) => layout.zones[tag.zoneIndex]?.colIndex === colIndex)
+    : []
   const steps: Array<{ kind: 'slice'; x0: number; x1: number } | { kind: 'partial'; part: (typeof partials)[number] }> = []
   let cursor = col.x0
   for (const part of partials) {
@@ -2226,6 +2233,17 @@ function BayShelvesAndPartials({
                 <React.Fragment key={`span-front-${zone.id}`}>{between?.(zone.x0, zone.x1, false, zone.id)}</React.Fragment>
               ))}
           </React.Fragment>
+        )
+      })}
+      {tags.map((tag) => {
+        const x = T + tag.x
+        const y = innerFloorY - tag.y
+        const z = fixedZ + Math.min(60, fixedD / 3)
+        return (
+          <CaptureOnly
+            key={`tag-${tag.zoneIndex}-${tag.label}`}
+            solid={{ kind: 'dim', tag: true, label: tag.label, x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }}
+          />
         )
       })}
       {abovePartials.map((part) => {
@@ -3949,7 +3967,7 @@ function PlinthBoxPreview({
   frontColor?: string
   backFill?: string
 }) {
-  const topInner = typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
+  const topInner = typeId === 'section' || typeId === 'wardrobe' || (typeId === 'box' && boxTopInner(params))
   const vanityParsed = typeId === 'vanity' ? parseVanityParams(params) : null
   const p =
     vanityParsed ??
@@ -4026,7 +4044,7 @@ function PlinthBoxPreview({
             boardMirror={parseMirrorSpec(params.boardMirror)}
             dividersToFloor={bottomSpans != null}
             pedestalRails={bottomSpans != null && bottomSpans.length === 2}
-            sketchTitle={typeId === 'vanity' ? 'Тоалетка 3D' : ''}
+            sketchTitle={typeId === 'vanity' ? 'Тоалетка 3D' : typeId === 'box' ? 'Кутия 3D' : ''}
           />
       </FrontDrawing>
       <ExtraDrawings>
@@ -4106,7 +4124,8 @@ function PlinthBoxPreview({
 
 /** A box standing straight on the floor draws no plinth: its height counts as 0. */
 function withoutPlinth(p: NightstandParams): NightstandParams {
-  return p.noBase ? { ...p, plinthHeight: 0 } : p
+  if (!p.noBase) return p
+  return { ...p, plinthHeight: p.bottomOver ? 0 : Math.max(0, p.bottomRaise ?? 0) }
 }
 
 function PlinthBoxFront3DView({
@@ -4216,7 +4235,7 @@ function PlinthBoxFront3DView({
   const backMx = coveredTop ? ox + W / 2 : ox + W / 2 + dx
   const backMy = coveredTop ? floor - font * 0.55 : topY + dy - font * 0.45
   const sideDepthLabel = view.proj(W, sideY + m.sideH * 0.4, zSide + m.sideD / 2)
-  const bottomFrontLabel = p.useLegs
+  const bottomFrontLabel = m.bottomOuter
     ? view.proj(W / 2, bottomY + T / 2, 0)
     : view.proj(T + m.bottomW / 2, bottomY + T / 2, zSide)
   const supportLineX = ox - supportGap
@@ -4372,7 +4391,7 @@ function PlinthBoxFront3DView({
         </>
       )}
 
-      {p.useLegs && (
+      {m.bottomOuter && (
         <Board
           x={0}
           y={bottomY}
@@ -4458,7 +4477,7 @@ function PlinthBoxFront3DView({
             y={topY + (m.innerTopPanel || m.coveringTop ? T : 0)}
             z={zSide + m.sideD}
             w={Math.max(1, span.w)}
-            h={Math.max(1, (p.useLegs ? H : H - p.plinthHeight) - (m.innerTopPanel || m.coveringTop ? T : 0) - T)}
+            h={Math.max(1, (m.bottomOuter ? H : H - p.plinthHeight) - (m.innerTopPanel || m.coveringTop ? T : 0) - T)}
             d={1}
             color={backFill}
             rearColor={HARDBOARD_RAW_COLOR}
@@ -4480,7 +4499,39 @@ function PlinthBoxFront3DView({
         cam={view}
         faces={{ right: true }}
       />
-      {!p.useLegs && p.plinthHeight > 0 && (
+      {m.noBase && m.bottomRaise > 0 && (
+        <Board
+          x={0}
+          y={floor - m.bottomRaise}
+          z={zSide}
+          w={T}
+          h={m.bottomRaise}
+          d={m.sideD}
+          color={wood.side} pick="side-left"
+          cam={view}
+          faces={{ right: true }}
+          strokeWidth={0}
+        />
+      )}
+      {p.hangers &&
+        [T, W - T - 36].map((x) => (
+          <CaptureOnly
+            key={`hanger-${x}`}
+            solid={{
+              kind: 'box',
+              x,
+              y: leftInnerY,
+              z: zSide + m.sideD - 22,
+              w: 36,
+              h: 62,
+              d: 16,
+              color: SOFT_STEEL,
+              metal: true,
+              assembly: 'detail',
+            }}
+          />
+        ))}
+      {!p.useLegs && !m.noBase && p.plinthHeight > 0 && (
         <>
           {plinthMeetsLeft && (
             <Board
@@ -4550,7 +4601,7 @@ function PlinthBoxFront3DView({
         />
       )}
 
-      {!p.useLegs && (
+      {!m.bottomOuter && (
         <>
           {(!bottomSpans ? [{ x: T, w: m.bottomW }] : []).map((span) => (
             <React.Fragment key={`bottom-${span.x}`}>
