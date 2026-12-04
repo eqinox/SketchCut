@@ -1,13 +1,18 @@
 import { useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
 import {
+  BOARD_BRANDS,
   KRONOSPAN_BOARDS,
   KRONOSPAN_GROUP_ORDER,
+  boardBrandName,
+  boardNeedsPrice,
   defaultKronospanBoard,
+  finishLabel,
   kronospanBoardId,
   kronospanBoardsFor,
   kronospanColor,
   kronospanPriceLabel,
+  type BoardBrand,
   type KronospanBoard,
   type KronospanSwatch,
 } from '@/lib/kronospan-color'
@@ -17,18 +22,25 @@ function SwatchButton({
   swatch,
   chosen,
   added,
+  title,
+  noPrice,
   onPick,
 }: {
   swatch: KronospanSwatch
   chosen?: boolean
   added?: boolean
+  /** Hover text; the code and name when not given. */
+  title?: string
+  /** The shop gave no price: a "?" in the corner. */
+  noPrice?: boolean
   onPick: (swatch: KronospanSwatch) => void
 }) {
+  const label = title ?? `${swatch.code} ${swatch.name}`
   return (
     <button
       type="button"
-      title={`${swatch.code} ${swatch.name}`}
-      aria-label={`${swatch.code} ${swatch.name}`}
+      title={label}
+      aria-label={label}
       onClick={() => onPick(swatch)}
       className={cn(
         'relative h-9 w-9 overflow-hidden rounded border border-[var(--color-border)]',
@@ -42,6 +54,9 @@ function SwatchButton({
       )}
       {added ? (
         <span className="absolute right-0 bottom-0 bg-black/55 px-0.5 text-[9px] leading-none text-white">✓</span>
+      ) : null}
+      {noPrice ? (
+        <span className="absolute left-0 top-0 bg-amber-500 px-0.5 text-[9px] font-bold leading-none text-black">?</span>
       ) : null}
     </button>
   )
@@ -57,25 +72,31 @@ export function KronospanFinishOptions({ finishes }: { finishes: BoardFinish[] }
     <>
       {finishes.map((finish) => (
         <option key={finish.id} value={finish.id}>
-          {finish.name} · {kronospanPriceLabel(finish.sheetPriceEur)}
+          {finishLabel(finish)} · {kronospanPriceLabel(finish.sheetPriceEur)}
         </option>
       ))}
-      {KRONOSPAN_GROUP_ORDER.map((group) => {
-        const boards = KRONOSPAN_BOARDS.filter((board) => board.group === group && !saved.has(kronospanBoardId(board)))
-        if (boards.length === 0) return null
-        return (
-          <optgroup key={group} label={group}>
-            {boards.map((board) => (
-              <option key={kronospanBoardId(board)} value={kronospanBoardId(board)}>
-                {optionLabel(board)}
-              </option>
-            ))}
-          </optgroup>
-        )
-      })}
+      {BOARD_BRANDS.map((brand) =>
+        KRONOSPAN_GROUP_ORDER.map((group) => {
+          const boards = KRONOSPAN_BOARDS.filter(
+            (board) => board.brand === brand.id && board.group === group && !saved.has(kronospanBoardId(board)),
+          )
+          if (boards.length === 0) return null
+          return (
+            <optgroup key={`${brand.id}-${group}`} label={`${brand.name} · ${group}`}>
+              {boards.map((board) => (
+                <option key={kronospanBoardId(board)} value={kronospanBoardId(board)}>
+                  {optionLabel(board)}
+                </option>
+              ))}
+            </optgroup>
+          )
+        }),
+      )}
     </>
   )
 }
+
+type BrandFilter = BoardBrand | 'all'
 
 export function KronospanColorGrid({
   selectedCode,
@@ -90,38 +111,72 @@ export function KronospanColorGrid({
   note?: string
   onPick: (board: KronospanBoard) => void
 }) {
+  const [brand, setBrand] = useState<BrandFilter>('all')
   const seen = new Set<string>()
   const swatches: KronospanBoard[] = []
   for (const board of KRONOSPAN_BOARDS) {
     if (seen.has(board.code)) continue
-    if (!board.image) continue
+    // Kronospan decors without a photo stay out, as before. Kastamonu ones show their colour.
+    if (!board.image && board.brand === 'kronospan') continue
     seen.add(board.code)
     swatches.push(board)
   }
+  const brands = BOARD_BRANDS.filter((item) => brand === 'all' || item.id === brand)
   const surfaces = kronospanBoardsFor(selectedCode)
   return (
     <div>
-      <p className="text-xs text-[var(--color-muted-foreground)]">
-        Kronospan, плоча 2800×2070×18. Цената е за тази плоча. Повърхността е до името: шагре, гладко, офисна, пясъчна.
+      <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Марка плочи">
+        {([{ id: 'all', name: 'Всички' }, ...BOARD_BRANDS] as { id: BrandFilter; name: string }[]).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={brand === item.id}
+            onClick={() => setBrand(item.id)}
+            className={cn(
+              'rounded-md border border-[var(--color-border)] px-2 py-0.5 text-xs',
+              brand === item.id && 'bg-[var(--color-foreground)] text-[var(--color-background)]',
+            )}
+          >
+            {item.name}
+          </button>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+        Kronospan от G-Stroy и Kastamonu от Asko, плоча 2800×2070×18. Цената е за тази плоча. Повърхността е до името.
+        „?“ в ъгъла: няма цена в магазина, питаш и я въвеждаш.
         {note ? ` ${note}` : ''}
       </p>
       {KRONOSPAN_GROUP_ORDER.map((group) => {
-        const items = swatches.filter((swatch) => swatch.group === group)
-        if (items.length === 0) return null
+        const rows = brands
+          .map((item) => ({ brand: item, items: swatches.filter((swatch) => swatch.group === group && (swatch as KronospanBoard).brand === item.id) }))
+          .filter((row) => row.items.length > 0)
+        if (rows.length === 0) return null
         return (
           <div key={group} className="mt-2">
             <p className="mb-1 text-xs font-medium">{group}</p>
-            <div className="flex flex-wrap gap-1">
-              {items.map((swatch) => (
-                <SwatchButton
-                  key={swatch.code}
-                  swatch={swatch}
-                  chosen={selectedCode === swatch.code}
-                  added={selectedCode === swatch.code}
-                  onPick={() => onPick(defaultKronospanBoard(swatch.code) ?? swatch)}
-                />
-              ))}
-            </div>
+            {rows.map((row) => (
+              <div key={row.brand.id} className="mb-1 flex items-start gap-2">
+                {brands.length > 1 ? (
+                  <span className="w-[4.5rem] shrink-0 pt-2 text-[11px] text-[var(--color-muted-foreground)]">{row.brand.name}</span>
+                ) : null}
+                <div className="flex flex-wrap gap-1">
+                  {row.items.map((swatch) => {
+                    const board = defaultKronospanBoard(swatch.code) ?? swatch
+                    return (
+                      <SwatchButton
+                        key={swatch.code}
+                        swatch={swatch}
+                        title={`${row.brand.name} ${swatch.code} ${swatch.name} · ${kronospanPriceLabel(board.priceEur)}`}
+                        noPrice={boardNeedsPrice(board)}
+                        chosen={selectedCode === swatch.code}
+                        added={selectedCode === swatch.code}
+                        onPick={() => onPick(board)}
+                      />
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )
       })}
@@ -241,10 +296,10 @@ function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
   const hits: FinishHit[] = []
   const saved = new Set(finishes.map((finish) => finish.id))
   for (const finish of finishes) {
-    if (!matches(finish.name, finish.id)) continue
+    if (!matches(finish.name, finish.id, finishLabel(finish))) continue
     hits.push({
       id: finish.id,
-      label: finish.name,
+      label: finishLabel(finish),
       detail: kronospanPriceLabel(finish.sheetPriceEur),
       color: finish.color,
       image: finish.image,
@@ -253,10 +308,10 @@ function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
   for (const board of KRONOSPAN_BOARDS) {
     const id = kronospanBoardId(board)
     if (saved.has(id)) continue
-    if (!matches(board.code, board.name, board.surfaceLabel, board.group)) continue
+    if (!matches(board.code, board.name, board.surfaceLabel, board.group, boardBrandName(board.brand))) continue
     hits.push({
       id,
-      label: `${board.code} ${board.name}`,
+      label: `${boardBrandName(board.brand)} ${board.code} ${board.name}`,
       detail: `${board.surfaceLabel} · ${kronospanPriceLabel(board.priceEur)}`,
       color: board.color,
       image: board.image,

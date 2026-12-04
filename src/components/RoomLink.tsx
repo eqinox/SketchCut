@@ -6,7 +6,7 @@ import { fetchClientReplies, type ClientChoices, type ClientReply } from '@/lib/
 import { captureVariant, variantFinishIds, variantMatches, type ColorVariant } from '@/lib/color-variants'
 import { generateId } from '@/lib/utils'
 import { deleteClientReply } from '@/lib/firebase'
-import { resolveBoardFinish } from '@/lib/kronospan-color'
+import { finishLabel, resolveBoardFinish } from '@/lib/kronospan-color'
 import { PLAIN_BOARD } from '@/lib/project-colors'
 import { buildRoomShare, publishRoomShare, savePreview, type OwnerPricing } from '@/lib/room-share'
 import type { RoomPlan } from '@/lib/room'
@@ -205,7 +205,7 @@ function VariantList({
                   className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-sm text-neutral-900"
                   onChange={(event) => patch(variant.id, { name: event.target.value })}
                 />
-                <span className="flex gap-0.5" aria-hidden>
+                <span className="flex gap-0.5">
                   {ids.slice(0, 6).map((id) => (
                     <FinishDot key={id} finishes={finishes} id={id} />
                   ))}
@@ -278,9 +278,13 @@ function finishName(finishes: BoardFinish[], id: string): string {
 
 function FinishDot({ finishes, id }: { finishes: BoardFinish[]; id: string }) {
   const finish = id ? resolveBoardFinish(finishes, id) : undefined
+  // The name shows on hover, with the brand in front (Kronospan or Kastamonu).
+  const name = finish ? finishLabel(finish) : id ? id : 'Обикновена плоча'
   return (
     <span
-      aria-hidden
+      role="img"
+      aria-label={name}
+      title={name}
       className="inline-block h-4 w-4 shrink-0 overflow-hidden rounded border border-neutral-400 align-middle"
       style={{ background: finish?.color ?? '#c4a574' }}
     >

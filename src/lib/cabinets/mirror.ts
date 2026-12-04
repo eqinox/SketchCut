@@ -13,7 +13,7 @@ export const MIRROR_EDGE_EUR_PER_M = 1.79
 /** One bottle of silicone per mirror. */
 export const MIRROR_SILICONE_EUR = 5
 /** Fitting one mirror. */
-export const MIRROR_FIT_MINUTES = 30
+export const MIRROR_FIT_MINUTES = 15
 
 /**
  * How the glass sits on the board.

@@ -27,6 +27,8 @@ import {
   KRONOSPAN_BOARDS,
   KRONOSPAN_GROUP_ORDER,
   defaultKronospanBoard,
+  BOARD_BRANDS,
+  boardNeedsPrice,
   kronospanBoardId,
   kronospanBoardsFor,
   kronospanCodeFromFinish,
@@ -91,11 +93,19 @@ type Panel = 'variants' | 'colors' | 'handles' | null
 
 const PANEL_TITLE: Record<Exclude<Panel, null>, string> = { variants: 'Варианти', colors: 'Цветове', handles: 'Дръжки' }
 
+/**
+ * The colours a client may pick: Kronospan decors with a photo, and Kastamonu ones (a plain colour
+ * for now). A board the shop gives no price for stays out, so the client never sees a price that
+ * leaves it out.
+ */
 const SWATCHES: KronospanBoard[] = (() => {
   const seen = new Set<string>()
   const out: KronospanBoard[] = []
   for (const board of KRONOSPAN_BOARDS) {
-    if (seen.has(board.code) || !board.image) continue
+    if (seen.has(board.code)) continue
+    if (board.brand === 'kronospan' && !board.image) continue
+    const usual = defaultKronospanBoard(board.code)
+    if (!usual || boardNeedsPrice(usual)) continue
     seen.add(board.code)
     out.push(board)
   }
@@ -104,7 +114,9 @@ const SWATCHES: KronospanBoard[] = (() => {
 
 /** A taste of the range for the welcome card: a couple from each family (plain, wood, stone…). */
 const INVITE_SWATCHES: KronospanBoard[] = KRONOSPAN_GROUP_ORDER.flatMap((kind) =>
-  SWATCHES.filter((swatch) => swatch.group === kind).filter((_, i, all) => i === 0 || i === Math.floor(all.length / 2)),
+  SWATCHES.filter((swatch) => swatch.group === kind && swatch.image).filter(
+    (_, i, all) => i === 0 || i === Math.floor(all.length / 2),
+  ),
 ).slice(0, 10)
 
 function cabinetsWord(n: number): string {
@@ -403,7 +415,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         const name = current === PLAIN_BOARD ? 'Обикновена плоча' : (finish?.name ?? current)
         const isOpen = openGroup === group.finishId
         const code = kronospanCodeFromFinish({ id: current })
-        const surfaces = kronospanBoardsFor(code)
+        const surfaces = kronospanBoardsFor(code).filter((board) => !boardNeedsPrice(board))
         const original = group.finishId ? resolveBoardFinish(finishes, group.finishId) : undefined
         return (
           <div key={group.finishId || 'plain'} className="rounded-lg border border-neutral-300 p-2">
@@ -456,8 +468,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                   </div>
                 )}
                 <div className="max-h-[38vh] overflow-y-auto pr-1">
+                  {BOARD_BRANDS.map((brand) => (
+                  <div key={brand.id} className="mb-3">
+                  <p className="mb-1 text-sm font-semibold text-neutral-900">{brand.name}</p>
                   {KRONOSPAN_GROUP_ORDER.map((kind) => {
-                    const items = SWATCHES.filter((swatch) => swatch.group === kind)
+                    const items = SWATCHES.filter((swatch) => swatch.brand === brand.id && swatch.group === kind)
                     if (items.length === 0) return null
                     return (
                       <div key={kind} className="mb-2">
@@ -471,15 +486,19 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                               <button
                                 key={swatch.code}
                                 type="button"
-                                title={`${swatch.code} ${swatch.name}${showBoardPrice ? ` · ${kronospanPriceLabel(board.priceEur)}` : ''}`}
-                                aria-label={`${swatch.code} ${swatch.name}`}
+                                title={`${brand.name} ${swatch.code} ${swatch.name}${showBoardPrice ? ` · ${kronospanPriceLabel(board.priceEur)}` : ''}`}
+                                aria-label={`${brand.name} ${swatch.code} ${swatch.name}`}
                                 className={cn(
                                   'h-10 w-10 overflow-hidden rounded border border-neutral-300',
                                   chosen && 'ring-2 ring-neutral-900 ring-offset-1',
                                 )}
                                 onClick={() => pickColor(group.finishId, boardId)}
                               >
-                                <img src={swatch.image} alt="" className="h-full w-full object-cover" loading="lazy" />
+                                {swatch.image ? (
+                                  <img src={swatch.image} alt="" className="h-full w-full object-cover" loading="lazy" />
+                                ) : (
+                                  <span className="block h-full w-full" style={{ background: swatch.color }} />
+                                )}
                               </button>
                             )
                           })}
@@ -487,6 +506,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                       </div>
                     )
                   })}
+                  </div>
+                  ))}
                 </div>
               </div>
             )}

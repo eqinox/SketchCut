@@ -4,6 +4,7 @@ import { PULL_CHOICES, parsePullSku, pullName, taraPull, type PullSku } from '@/
 import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -191,6 +192,8 @@ import {
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishSelect } from '@/components/KronospanColors'
 import {
+  boardFinishFromBoard,
+  finishLabel,
   kronospanBoardByFinishId,
   kronospanBoardId,
   kronospanCodeFromFinish,
@@ -240,6 +243,7 @@ import {
   isMirrorBoard,
   MIRROR_HALO_LABEL,
   mirrorDoorTargets,
+  MIRROR_FIT_MINUTES,
   mirrorGlass,
   mirrorQuote,
   parseMirrorSpec,
@@ -1743,7 +1747,7 @@ function MirrorFields({
                 : !glass
                   ? `Не се събира в ${formatMm(first.width)} × ${formatMm(first.height)} мм. 0 мм е ръбът на плоскостта, не кантът.`
                   : sameSize
-                    ? `${priced.length > 1 ? `${priced.length} × ` : ''}огледало ${formatMm(glass.width)} × ${formatMm(glass.height)} мм · ${formatEur(quote?.eur ?? 0)}/бр. Слагането е 30 мин и една бутилка силикон.`
+                    ? `${priced.length > 1 ? `${priced.length} × ` : ''}огледало ${formatMm(glass.width)} × ${formatMm(glass.height)} мм · ${formatEur(quote?.eur ?? 0)}/бр. Слагането е ${MIRROR_FIT_MINUTES} мин и една бутилка силикон.`
                     : `${chosenDoors
                         .map((door) => {
                           const fit = mirrorGlass(door.width, door.height, spec)
@@ -1752,7 +1756,7 @@ function MirrorFields({
                             ? `${door.label}: ${formatMm(fit.width)} × ${formatMm(fit.height)} мм · ${formatEur(price?.eur ?? 0)}`
                             : `${door.label}: не се събира`
                         })
-                        .join(' · ')}. Слагането е 30 мин и една бутилка силикон.`}
+                        .join(' · ')}. Слагането е ${MIRROR_FIT_MINUTES} мин и една бутилка силикон.`}
           </p>
         </>
       )}
@@ -7489,7 +7493,18 @@ function CabinetDialogForm({
           </>
         )}
 
-        <FormSection defaultOpen={false} title="Цветове">
+        <FormSection
+          defaultOpen={false}
+          title="Цветове"
+          summary={
+            [carcassFinishId, frontFinishId].some((id) => {
+              const finish = id ? resolveBoardFinish(settings.hardware.boardFinishes, id) : undefined
+              return Boolean(finish && !(finish.sheetPriceEur > 0))
+            })
+              ? 'Плоча без цена!'
+              : undefined
+          }
+        >
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
             Корпусът и вратите могат да са от различни плочи. Всеки цвят се реже отделно и има своята цена.
             Кантът на корпуса е цветът на корпуса, кантът на вратите е цветът на вратите.
@@ -7523,6 +7538,45 @@ function CabinetDialogForm({
               </span>
             </div>
           </div>
+          {[...new Set([carcassFinishId, frontFinishId].filter(Boolean))].map((id) => {
+            // A shop board with no price counts as free until the workshop types the price in.
+            const finish = resolveBoardFinish(settings.hardware.boardFinishes, id)
+            if (!finish || finish.sheetPriceEur > 0) return null
+            return (
+              <div key={id} className="mt-2 rounded-md border border-amber-500 bg-amber-500/10 p-2 text-sm">
+                <p>
+                  <span className="font-medium">{finishLabel(finish)}</span> няма цена в магазина. Докато не въведеш цената,
+                  плочата не влиза в сметката.
+                </p>
+                <label className="mt-1 flex items-center gap-2 text-xs">
+                  Цена на плочата
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    aria-label={`Цена на плочата ${finishLabel(finish)}`}
+                    className="h-8 w-28"
+                    placeholder="€"
+                    onBlur={(event) => {
+                      const price = parseFloat(event.target.value.replace(',', '.'))
+                      if (!(price > 0)) return
+                      const rows = settings.hardware.boardFinishes
+                      const board = kronospanBoardByFinishId(id)
+                      const base = rows.some((row) => row.id === id)
+                        ? rows
+                        : [...rows, board ? boardFinishFromBoard(board) : finish]
+                      onHardwareSettingsChange?.({
+                        ...settings.hardware,
+                        boardFinishes: base.map((row) => (row.id === id ? { ...row, sheetPriceEur: price } : row)),
+                      })
+                    }}
+                  />
+                  € · записва се, като излезеш от полето
+                </label>
+              </div>
+            )
+          })}
           <div className="mt-3 rounded-md border border-[var(--color-border)] p-2">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">Цветът, който избереш отдолу, е за:</span>

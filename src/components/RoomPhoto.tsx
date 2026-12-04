@@ -333,9 +333,11 @@ export function RoomPhoto({
   }
   const selectRef = useRef(setSelectedId)
   const editRef = useRef(editOpenings)
+  const onSelectRef = useRef(onSelectOpening)
   useEffect(() => {
     selectRef.current = setSelectedId
     editRef.current = editOpenings
+    onSelectRef.current = onSelectOpening
   })
   toolRef.current = tool
   const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
@@ -648,6 +650,9 @@ export function RoomPhoto({
       pressAt = null
       // A drag that turned the view is not a click.
       if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+      // Only where the room can be changed: the client's link cannot pick a window, a door, a socket
+      // or a switch.
+      if (!onChangeRef.current && !onSelectRef.current) return
       const hit = studioRef.current?.hit(event.clientX, event.clientY)
       if (hit?.kind === 'opening') setSelectedId(hit.id)
       // In the design view a click anywhere else lets the picked one go.

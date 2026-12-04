@@ -1,3 +1,4 @@
+import { MIRROR_FIT_MINUTES } from '@/lib/cabinets/mirror'
 import { useEffect, useState } from 'react'
 import { Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -829,7 +830,7 @@ export function SettingsDialog({
                 onChange={(e) => setMirrorSilicone(e.target.value)}
               />
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                Цената е лицето по квадратния метър. Полираният кант е обиколката по метъра. Слагането на едно огледало е 30 мин и една бутилка силикон.
+                Цената е лицето по квадратния метър. Полираният кант е обиколката по метъра. Слагането на едно огледало е {MIRROR_FIT_MINUTES} мин и една бутилка силикон.
               </p>
               <h4 className="mt-4 text-sm font-medium">Осветление отзад (ореол)</h4>
               <Label htmlFor="led-strip" className="mt-2">LED лента (€/м)</Label>
