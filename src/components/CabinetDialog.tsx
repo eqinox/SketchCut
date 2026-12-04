@@ -186,7 +186,7 @@ import {
   type HoodShape,
 } from '@/lib/cabinets'
 import { parsePieceFinishes } from '@/lib/board-finishes'
-import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishOptions } from '@/components/KronospanColors'
+import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishSelect } from '@/components/KronospanColors'
 import {
   kronospanBoardByFinishId,
   kronospanBoardId,
@@ -3805,13 +3805,12 @@ function CabinetDialogForm({
             Кликни детайл на цветния изглед. Плочата се сменя само на него.
           </p>
           {pickedPiece && !pickedPiece.startsWith('back') && (
-            <label className="flex items-center gap-2 text-sm">
-              {pieceColorLabel(pickedPiece)}
-              <select
-                aria-label={`Плоча ${pieceColorLabel(pickedPiece)}`}
+            <div className="flex flex-wrap items-start gap-2 text-sm">
+              <span className="pt-1.5">{pieceColorLabel(pickedPiece)}</span>
+              <KronospanFinishSelect
+                ariaLabel={`Плоча ${pieceColorLabel(pickedPiece)}`}
                 value={pieceFinishes[pickedPiece] ?? ''}
-                onChange={(e) => {
-                  const id = e.target.value
+                onChange={(id) => {
                   rememberKronospan(id)
                   setPieceFinishes((current) => {
                     if (!id) {
@@ -3822,12 +3821,11 @@ function CabinetDialogForm({
                     return { ...current, [pickedPiece]: id }
                   })
                 }}
-                className="h-8 rounded-md border border-[var(--color-border)] bg-transparent px-2"
-              >
-                <option value="">Както останалите</option>
-                <KronospanFinishOptions finishes={settings.hardware.boardFinishes} />
-              </select>
-            </label>
+                finishes={settings.hardware.boardFinishes}
+                emptyLabel="Както останалите"
+                className="h-8"
+              />
+            </div>
           )}
         </div>
         )}
@@ -7289,28 +7287,26 @@ function CabinetDialogForm({
             Гърбът е бял фазер: бял отвътре, а отзад е с цвета на самия фазер.
           </p>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-xs">
+            <div className="flex min-w-0 flex-col gap-1 text-xs">
               Корпус
-              <select
-                className="h-9 rounded-md border border-[var(--color-border)] bg-transparent px-2 text-sm"
+              <KronospanFinishSelect
+                ariaLabel="Корпус"
                 value={carcassFinishId}
-                onChange={(e) => chooseFinish(e.target.value, 'carcass')}
-              >
-                <option value="">Обикновена плоча</option>
-                <KronospanFinishOptions finishes={settings.hardware.boardFinishes} />
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
+                onChange={(id) => chooseFinish(id, 'carcass')}
+                finishes={settings.hardware.boardFinishes}
+                emptyLabel="Обикновена плоча"
+              />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1 text-xs">
               Врати и чела
-              <select
-                className="h-9 rounded-md border border-[var(--color-border)] bg-transparent px-2 text-sm"
+              <KronospanFinishSelect
+                ariaLabel="Врати и чела"
                 value={frontFinishId}
-                onChange={(e) => chooseFinish(e.target.value, 'front')}
-              >
-                <option value="">Като корпуса</option>
-                <KronospanFinishOptions finishes={settings.hardware.boardFinishes} />
-              </select>
-            </label>
+                onChange={(id) => chooseFinish(id, 'front')}
+                finishes={settings.hardware.boardFinishes}
+                emptyLabel="Като корпуса"
+              />
+            </div>
             <div className="flex flex-col gap-1 text-xs">
               Гръб
               <span className="flex h-9 items-center rounded-md border border-[var(--color-border)] px-2 text-sm">

@@ -5,7 +5,7 @@ import { SceneCaptureContext, createCaptureStore, type CaptureStore } from '@/li
 import { CabinetRoom } from '@/components/CabinetRoom'
 import { ProjectRoomContext } from '@/lib/project-room'
 import { PieceColorChoiceContext } from '@/lib/piece-color-choice'
-import { KronospanColorGrid, KronospanFinishOptions } from '@/components/KronospanColors'
+import { KronospanColorGrid, KronospanFinishSelect } from '@/components/KronospanColors'
 import { kronospanBoardId, kronospanCodeFromFinish } from '@/lib/kronospan-color'
 import { mountCabinetStudio, type CabinetStudio, type StudioPick } from '@/lib/view3d/studio'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
@@ -157,17 +157,17 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
           {menu.piece && pieceColors && !menu.piece.startsWith('back') && (
             <div className="flex flex-col gap-1 text-xs text-neutral-600">
               <span>Цвят само на този детайл</span>
-              <select
-                aria-label="Цвят само на този детайл"
-                className="h-8 rounded border border-neutral-300 bg-white px-1 text-sm text-neutral-900"
+              <KronospanFinishSelect
+                ariaLabel="Цвят само на този детайл"
+                className="h-8"
+                light
                 value={ownColor}
-                onChange={(event) => {
-                  if (menu.piece) pieceColors.choose(menu.piece, event.target.value)
+                onChange={(id) => {
+                  if (menu.piece) pieceColors.choose(menu.piece, id)
                 }}
-              >
-                <option value="">Като останалите</option>
-                <KronospanFinishOptions finishes={pieceColors.finishes} />
-              </select>
+                finishes={pieceColors.finishes}
+                emptyLabel="Като останалите"
+              />
               <span className="text-[11px] leading-snug">
                 {ownColor
                   ? '🔒 Свой цвят: остава такъв, дори да смениш корпуса или вратите.'

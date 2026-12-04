@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { KronospanColorGrid, KronospanFinishOptions } from '@/components/KronospanColors'
+import { KronospanColorGrid, KronospanFinishSelect } from '@/components/KronospanColors'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur, type CabinetInstance } from '@/lib/cabinets'
 import { kronospanBoardId, kronospanCodeFromFinish, resolveBoardFinish } from '@/lib/kronospan-color'
@@ -103,15 +103,14 @@ export function ProjectColors({
               </div>
               {isOpen && (
                 <div className="mt-2 flex flex-col gap-2">
-                  <select
-                    aria-label={`Нов цвят вместо цвят ${index + 1}`}
-                    className="h-9 rounded-md border border-[var(--color-border)] bg-transparent px-2 text-sm"
+                  {/* PLAIN_BOARD is the empty choice at the top of the list. */}
+                  <KronospanFinishSelect
+                    ariaLabel={`Нов цвят вместо цвят ${index + 1}`}
                     value={use.finishId}
-                    onChange={(event) => swap(use.finishId, event.target.value)}
-                  >
-                    <option value={PLAIN_BOARD}>Обикновена плоча</option>
-                    <KronospanFinishOptions finishes={finishes} />
-                  </select>
+                    onChange={(id) => swap(use.finishId, id)}
+                    finishes={finishes}
+                    emptyLabel="Обикновена плоча"
+                  />
                   <div className="max-h-72 overflow-y-auto rounded border border-[var(--color-border)] p-1.5">
                     <KronospanColorGrid
                       finishes={finishes}

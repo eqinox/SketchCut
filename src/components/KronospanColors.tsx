@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
 import {
   KRONOSPAN_BOARDS,
@@ -167,6 +168,200 @@ export function KronospanCombinationRow({
       {color.combinations.map((swatch) => (
         <SwatchButton key={swatch.code} swatch={swatch} onPick={onPick} />
       ))}
+    </div>
+  )
+}
+
+/** Lower case, no spaces or dots, so "k 110", "K110" and "к110" all find K110. */
+function searchKey(text: string): string {
+  const latin: Record<string, string> = { к: 'k', а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', т: 't', х: 'x', в: 'b', м: 'm', н: 'h' }
+  return text
+    .toLowerCase()
+    .replace(/[\s.·-]+/g, '')
+    .replace(/[каеорстхвмн]/g, (ch) => latin[ch] ?? ch)
+}
+
+/** The decor names are English (White, Oak). A Bulgarian word finds them too. */
+const BULGARIAN_COLOR_WORDS: [string, string[]][] = [
+  ['бял', ['white']],
+  ['бел', ['white']],
+  ['сив', ['grey', 'gray']],
+  ['черн', ['black']],
+  ['черен', ['black']],
+  ['антрацит', ['anthracite']],
+  ['граф', ['graphite']],
+  ['беж', ['beige']],
+  ['кафяв', ['brown']],
+  ['крем', ['cream']],
+  ['кашмир', ['cashmere']],
+  ['пясъ', ['sand']],
+  ['зелен', ['green']],
+  ['син', ['blue']],
+  ['червен', ['red']],
+  ['жълт', ['yellow']],
+  ['розов', ['pink', 'rose']],
+  ['дъб', ['oak']],
+  ['орех', ['walnut']],
+  ['бук', ['beech']],
+  ['ясен', ['ash']],
+  ['череш', ['cherry']],
+  ['бор', ['pine']],
+  ['бетон', ['concrete', 'beton']],
+  ['мрамор', ['marble']],
+  ['камък', ['stone']],
+  ['метал', ['metal']],
+  ['злат', ['gold']],
+  ['сребр', ['silver']],
+]
+
+function bulgarianAliases(raw: string): string[] {
+  const word = raw.replace(/[\s.·-]+/g, '')
+  if (word.length < 3) return []
+  const out: string[] = []
+  for (const [stem, english] of BULGARIAN_COLOR_WORDS) {
+    if (word.startsWith(stem) || stem.startsWith(word)) out.push(...english)
+  }
+  return out
+}
+
+type FinishHit = { id: string; label: string; detail: string; color: string; image?: string }
+
+function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
+  const words = query.split(/\s+/).map(searchKey).filter(Boolean)
+  if (words.length === 0) return []
+  // Both sides go through the same key, so Cyrillic and Latin look-alikes meet.
+  const rawWords = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const wanted = rawWords.map((raw, i) => [words[i], ...bulgarianAliases(raw)].filter(Boolean))
+  const matches = (...texts: string[]) => {
+    const keys = texts.map(searchKey)
+    return wanted.every((options) => options.some((word) => keys.some((key) => key.includes(word))))
+  }
+  const hits: FinishHit[] = []
+  const saved = new Set(finishes.map((finish) => finish.id))
+  for (const finish of finishes) {
+    if (!matches(finish.name, finish.id)) continue
+    hits.push({
+      id: finish.id,
+      label: finish.name,
+      detail: kronospanPriceLabel(finish.sheetPriceEur),
+      color: finish.color,
+      image: finish.image,
+    })
+  }
+  for (const board of KRONOSPAN_BOARDS) {
+    const id = kronospanBoardId(board)
+    if (saved.has(id)) continue
+    if (!matches(board.code, board.name, board.surfaceLabel, board.group)) continue
+    hits.push({
+      id,
+      label: `${board.code} ${board.name}`,
+      detail: `${board.surfaceLabel} · ${kronospanPriceLabel(board.priceEur)}`,
+      color: board.color,
+      image: board.image,
+    })
+  }
+  return hits
+}
+
+/**
+ * The colour drop-down with a search box over it: type a code (K110) or part of a name (дъб)
+ * and tap one of the colours that come up. The drop-down still works as before.
+ */
+export function KronospanFinishSelect({
+  value,
+  onChange,
+  finishes,
+  emptyLabel,
+  ariaLabel,
+  className,
+  light = false,
+}: {
+  value: string
+  onChange: (id: string) => void
+  finishes: BoardFinish[]
+  /** First choice, for "no colour of its own". */
+  emptyLabel: string
+  ariaLabel?: string
+  className?: string
+  /** White box on the 3D model's menu, which is light even in dark mode. */
+  light?: boolean
+}) {
+  const [query, setQuery] = useState('')
+  const hits = finishHits(finishes, query)
+  const shown = hits.slice(0, 40)
+  const choose = (id: string) => {
+    onChange(id)
+    setQuery('')
+  }
+  const box = light
+    ? 'border-neutral-300 bg-white text-neutral-900'
+    : 'border-[var(--color-border)] bg-transparent'
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && hits.length > 0) {
+            event.preventDefault()
+            choose(hits[0].id)
+          }
+          if (event.key === 'Escape') setQuery('')
+        }}
+        placeholder="Търси цвят: код или име (K110, дъб…)"
+        aria-label={ariaLabel ? `Търси: ${ariaLabel}` : 'Търси цвят по код или име'}
+        className={cn('h-8 w-full min-w-0 rounded-md border px-2 text-base sm:text-sm', box)}
+      />
+      {query.trim() ? (
+        <div
+          role="listbox"
+          aria-label="Намерени цветове"
+          className={cn('max-h-60 overflow-y-auto rounded-md border p-1', box)}
+        >
+          {shown.length === 0 ? (
+            <p className="px-1 py-1 text-xs opacity-70">Няма цвят с „{query.trim()}“.</p>
+          ) : (
+            shown.map((hit) => (
+              <button
+                key={hit.id}
+                type="button"
+                role="option"
+                aria-selected={hit.id === value}
+                onClick={() => choose(hit.id)}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded px-1 py-1 text-left text-sm hover:bg-black/10',
+                  hit.id === value && 'font-semibold',
+                )}
+              >
+                <span
+                  aria-hidden
+                  className="h-7 w-7 shrink-0 overflow-hidden rounded border border-black/20"
+                  style={{ background: hit.color }}
+                >
+                  {hit.image ? <img src={hit.image} alt="" className="h-full w-full object-cover" /> : null}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{hit.label}</span>
+                  <span className="block truncate text-xs opacity-70">{hit.detail}</span>
+                </span>
+              </button>
+            ))
+          )}
+          {hits.length > shown.length ? (
+            <p className="px-1 py-1 text-xs opacity-70">Още {hits.length - shown.length}. Напиши по-точно.</p>
+          ) : null}
+        </div>
+      ) : null}
+      <select
+        aria-label={ariaLabel}
+        className={cn('h-9 w-full min-w-0 max-w-full rounded-md border px-2 text-sm', box, className)}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="">{emptyLabel}</option>
+        <KronospanFinishOptions finishes={finishes} />
+      </select>
     </div>
   )
 }
