@@ -698,6 +698,8 @@ export function appendDoorsAndDrawers(
     innerHeight?: number
     /** Drawing id stem: `full` or a zone id. Doors and drawer fronts use it. */
     pieceStem?: string
+    /** Фуга above the top front, for the notes, when it is not the usual 3 mm. */
+    topGap?: number
   },
   panels: GeneratedPanel[],
   hardware: HardwareItem[],
@@ -880,6 +882,7 @@ export function appendDoorsAndDrawers(
         const fitNote = doorCutRuleNote({
           subtractEdge: boughtFronts ? false : undefined,
           insetFront: insetDrawers,
+          topGap: insetDrawers ? undefined : input.topGap,
         })
         if (boughtFronts) {
           notes.push(
@@ -1021,8 +1024,8 @@ export function appendDoorsAndDrawers(
 
     notes.push(
       boughtDoors
-        ? `${where}${doorTitle}: готов размер ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, subtractEdge: false, insetFront: insetDoors })}). Поръчва се отделно — не влиза в разкроя.`
-        : `${where}${doorTitle}: рязане ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, insetFront: insetDoors })}).`,
+        ? `${where}${doorTitle}: готов размер ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, subtractEdge: false, insetFront: insetDoors, topGap: insetDoors ? undefined : input.topGap })}). Поръчва се отделно — не влиза в разкроя.`
+        : `${where}${doorTitle}: рязане ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, insetFront: insetDoors, topGap: insetDoors ? undefined : input.topGap })}).`,
     )
     notes.push(
       `Панти: ${totalHinges} бр. (по ${perDoor} на врата ${formatMm(door.height)} мм) · винтчета 4×16: ${hinge4x16} бр. и 4×20: ${hinge4x20} бр. (по ${SCREWS_4X16_PER_HINGE}+${SCREWS_4X20_PER_HINGE} на панта).`,
@@ -1181,6 +1184,8 @@ export function appendZonedInterior(
     width: number
     frontHeight: number
     overlayCovers?: OverlayFrontCovers
+    /** Фуга above the topmost fronts when it is not the usual 3 mm (kitchen base under a worktop). */
+    frontTopGap?: number
     coveringBottom?: boolean
     innerTop?: boolean
     shelfHole?: PanelHole
@@ -1463,6 +1468,7 @@ export function appendZonedInterior(
         innerWidth: input.innerW,
         innerHeight: input.innerH,
         pieceStem: 'full',
+        topGap: input.frontTopGap,
       },
       panels,
       hardware,
@@ -1490,6 +1496,7 @@ export function appendZonedInterior(
         innerWidth: input.innerW,
         innerHeight: input.innerH,
         pieceStem: 'full',
+        topGap: input.frontTopGap,
       },
       panels,
       hardware,
@@ -1506,6 +1513,7 @@ export function appendZonedInterior(
         {
           width: z.frontWidth > 0 ? z.frontWidth : input.width,
           frontHeight: z.frontHeight,
+          topGap: z.isLast ? input.frontTopGap : undefined,
           thickness: input.thickness,
           doorCount: z.doorCount,
           drawerFrontHeights: z.drawerFrontHeights,
@@ -1538,6 +1546,7 @@ export function appendZonedInterior(
         {
           width: z.frontWidth > 0 ? z.frontWidth : input.width,
           frontHeight: z.frontHeight,
+          topGap: z.isLast ? input.frontTopGap : undefined,
           thickness: input.thickness,
           doorCount: 0,
           drawerFrontHeights: z.drawerFrontHeights,

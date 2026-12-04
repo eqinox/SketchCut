@@ -90,6 +90,9 @@ import {
   doorCutRuleNote,
   drawerFrontCutSize,
   DOOR_CLEARANCE_TOP,
+  KITCHEN_BASE_DOOR_TOP_GAP,
+  kitchenBaseDoorTopGap,
+  kitchenBaseFrontTopExtra,
   DOOR_EDGE_BOTH,
   DRAWER_DOOR_GAP,
   DEFAULT_DRAWER_FRONT_HEIGHT,
@@ -1823,6 +1826,9 @@ function CabinetDialogForm({
   const [legHeight, setLegHeight] = useState(
     'legHeight' in initialKitchen && initialKitchen.legHeight === 150 ? 150 : 100,
   )
+  const [doorTopGap, setDoorTopGap] = useState(() =>
+    kitchenBaseDoorTopGap(editing?.typeId === 'kitchen-base' ? editing.params.doorTopGap : undefined),
+  )
   const [shelfCount, setShelfCount] = useState(initialFittings.shelfCount)
   const [movableShelves, setMovableShelves] = useState<MovableShelfUi[]>(
     (initialFittings.movableShelves ?? []).map(movableToUi),
@@ -2224,10 +2230,11 @@ function CabinetDialogForm({
       legHeight,
       railWidth: DEFAULT_KITCHEN_BASE_PARAMS.railWidth,
       topStyle,
+      doorTopGap,
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   const params = useMemo(
     () => ({
@@ -2378,7 +2385,9 @@ function CabinetDialogForm({
   const topOriginLabel =
     topBoardCaption === 'плота' ? 'Плот' : topBoardCaption === 'блендата' ? 'Бленда' : 'Отгоре'
   const innerW = isKitchenCarcass || typeId === 'bed' ? params.width - 2 * params.thickness : nsMeasure!.innerW
-  const frontH = isKitchenCarcass || typeId === 'bed' ? params.height : nsMeasure!.frontHeight
+  // A kitchen base leaves more under the worktop (5 mm instead of 3): the fronts start that much lower.
+  const frontTopExtra = typeId === 'kitchen-base' ? kitchenBaseFrontTopExtra(doorTopGap) : 0
+  const frontH = isKitchenCarcass || typeId === 'bed' ? params.height - frontTopExtra : nsMeasure!.frontHeight
   const overlayFrontH = isSlidingCabinet ? innerH : frontH
   const drawerFrontH = innerDrawerFronts ? innerH : overlayFrontH
   const doorFrontH = innerDoors ? innerH : overlayFrontH
@@ -2404,8 +2413,8 @@ function CabinetDialogForm({
       : typeId === 'kitchen-wall'
         ? { top: true, bottom: true }
         : (params as ReturnType<typeof parseKitchenBaseParams>).topStyle === 'rails'
-          ? undefined
-          : { top: false, bottom: true },
+          ? { topExtra: frontTopExtra }
+          : { top: false, bottom: true, topExtra: frontTopExtra },
     zones: isSlidingCabinet
       ? Object.fromEntries(
           Object.entries(params.zones ?? {}).map(([id, z]) => [id, z ? { ...z, doorCount: 0 as const } : z]),
@@ -4181,6 +4190,29 @@ function CabinetDialogForm({
               </div>
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
                 От пода до върха: {(params as ReturnType<typeof parseKitchenBaseParams>).height + (params as ReturnType<typeof parseKitchenBaseParams>).legHeight} мм · 4 крачета
+              </p>
+            </FormSection>
+            )}
+
+            {typeId === 'kitchen-base' && (
+            <FormSection defaultOpen={false} title="Фуга под плота" summary={`${formatMm(doorTopGap)} мм`}>
+              <div className="mt-1 flex items-center gap-2">
+                <DraftNumber
+                  id="door-top-gap"
+                  aria-label="Фуга под плота (мм)"
+                  value={doorTopGap}
+                  onCommit={(n) => setDoorTopGap(kitchenBaseDoorTopGap(n))}
+                  className="w-24"
+                />
+                <span className="text-sm">мм</span>
+                {doorTopGap !== KITCHEN_BASE_DOOR_TOP_GAP && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setDoorTopGap(KITCHEN_BASE_DOOR_TOP_GAP)}>
+                    {KITCHEN_BASE_DOOR_TOP_GAP} мм
+                  </Button>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                От долната страна на плота до горния край на вратата или на най-горното чело. Вратите и челата се смятат с нея.
               </p>
             </FormSection>
             )}
@@ -6533,6 +6565,7 @@ function CabinetDialogForm({
                   !effectiveExternalDoors,
                   innerDoors,
                   params.thickness,
+                  DOOR_CLEARANCE_TOP + frontTopExtra,
                 )}
           </p>
           {hasDoorsForSource && (
@@ -6775,7 +6808,7 @@ function CabinetDialogForm({
             {hasSplit
               ? [
                   fullDrawerNums.length > 0
-                    ? drawerHint(drawerFrontH, fullDrawerHasDoor ? doorCount : 0, fullDrawerNums, drawerBottomGap)
+                    ? drawerHint(drawerFrontH, fullDrawerHasDoor ? doorCount : 0, fullDrawerNums, drawerBottomGap, false, DOOR_CLEARANCE_TOP + frontTopExtra)
                     : null,
                   ...layout.zones.map((z) => {
                     const heights = parseDrawerRows(zoneOf(zoneUi, z.id).drawerFrontHeights)
@@ -6792,6 +6825,8 @@ function CabinetDialogForm({
                   isSlidingCabinet ? 0 : doorCount,
                   (params as { drawerFrontHeights: number[] }).drawerFrontHeights,
                   drawerBottomGap,
+                  false,
+                  DOOR_CLEARANCE_TOP + frontTopExtra,
                 )}
           </p>
           {counts.drawerCount > 0 && (
@@ -6802,6 +6837,7 @@ function CabinetDialogForm({
                 layout,
                 innerDrawerFronts,
                 !effectiveExternalDoors,
+                DOOR_CLEARANCE_TOP + frontTopExtra,
               )}
             </p>
           )}
@@ -8129,6 +8165,7 @@ function doorSizeHint(
   subtractEdge = true,
   inset = false,
   thickness = 18,
+  topGap = DOOR_CLEARANCE_TOP,
 ): string {
   const fullDrawers = drawerFrontHeights.map((s) => parseInt(s, 10) || 0).filter((n) => n > 0)
   const edge = subtractEdge ? DOOR_EDGE_BOTH : 0
@@ -8146,7 +8183,7 @@ function doorSizeHint(
       const opening = inset ? innerW : width
       const d = doorCutSize(opening, frontH, fullLeaves, cutOpts)
       parts.push(
-        `Цял шкаф: ${subtractEdge ? 'рязане' : 'поръчай'} ${formatMm(d.width)} × ${formatMm(leftover - edge)} мм · ${doorCutRuleNote({ withDrawerGaps: fullDrawers.length > 0, subtractEdge, insetFront: inset })}`,
+        `Цял шкаф: ${subtractEdge ? 'рязане' : 'поръчай'} ${formatMm(d.width)} × ${formatMm(leftover - edge)} мм · ${doorCutRuleNote({ withDrawerGaps: fullDrawers.length > 0, subtractEdge, insetFront: inset, topGap: inset ? undefined : topGap })}`,
       )
     }
   }
@@ -8164,7 +8201,7 @@ function doorSizeHint(
     const opening = inset ? (z.innerW > 0 ? z.innerW : innerW) : overlayW
     const d = doorCutSize(opening, leftover + DOOR_CLEARANCE_TOP, zoneLeaves, cutOpts)
     parts.push(
-      `${z.label}: ${subtractEdge ? 'рязане' : 'поръчай'} ${formatMm(d.width)} × ${formatMm(leftover - edge)} мм (отвор ${formatMm(openingH)} мм, ${doorCutRuleNote({ subtractEdge, insetFront: inset })})`,
+      `${z.label}: ${subtractEdge ? 'рязане' : 'поръчай'} ${formatMm(d.width)} × ${formatMm(leftover - edge)} мм (отвор ${formatMm(openingH)} мм, ${doorCutRuleNote({ subtractEdge, insetFront: inset, topGap: z.isLast && !inset ? topGap : undefined })})`,
     )
   }
   return parts.join(' ')
@@ -8176,6 +8213,7 @@ function drawerWidthHint(
   layout: InteriorLayout,
   inset: boolean,
   subtractEdge: boolean,
+  topGap = DOOR_CLEARANCE_TOP,
 ): string {
   const opts = {
     inset,
@@ -8188,7 +8226,7 @@ function drawerWidthHint(
     const h = layout.fullDrawerFrontHeights[0]
     const cut = drawerFrontCutSize(opening, h, opts)
     parts.push(
-      `Цял шкаф: ${verb} ${formatMm(cut.width)} мм широчина (${doorCutRuleNote({ insetFront: inset, subtractEdge })}).`,
+      `Цял шкаф: ${verb} ${formatMm(cut.width)} мм широчина (${doorCutRuleNote({ insetFront: inset, subtractEdge, topGap: inset ? undefined : topGap })}).`,
     )
   }
   for (const z of layout.zones) {
@@ -8268,6 +8306,8 @@ function drawerHint(
   drawerFrontHeights: number[],
   clearanceBottom = 0,
   fromTop = false,
+  /** Фуга above the top front, as the user sees it (5 mm under a kitchen worktop). */
+  topGap = DOOR_CLEARANCE_TOP,
 ): string {
   if (drawerFrontHeights.length === 0) {
     return 'Добави едно или повече чекмеджета — могат да са с различни височини, с или без врата отдолу.'
@@ -8279,7 +8319,7 @@ function drawerHint(
       : null
   if (doorCount > 0) {
     return leftover > 0
-      ? `Вратата отдолу е ${formatMm(leftover)} мм. ${doorCutRuleNote({ withDrawerGaps: true })}.`
+      ? `Вратата отдолу е ${formatMm(leftover)} мм. ${doorCutRuleNote({ withDrawerGaps: true, topGap })}.`
       : 'Челата заемат целия корпус — няма място за врата.'
   }
   if (leftover > 4) {
@@ -8287,13 +8327,13 @@ function drawerHint(
       return `Чекмеджето почва отгоре, под плота. Отдолу остават ${formatMm(leftover)} мм.`
     }
     return leftover >= 80
-      ? `Остават ${formatMm(leftover)} мм. „Разпредели поравно“ ги слага в челата (фуга ${DOOR_CLEARANCE_TOP} мм отгоре, ${DRAWER_DOOR_GAP} мм между тях${bottomNote ? `, ${bottomNote}` : ''}) или добави врата отдолу.`
+      ? `Остават ${formatMm(leftover)} мм. „Разпредели поравно“ ги слага в челата (фуга ${formatMm(topGap)} мм отгоре, ${DRAWER_DOOR_GAP} мм между тях${bottomNote ? `, ${bottomNote}` : ''}) или добави врата отдолу.`
       : `Остават ${formatMm(leftover)} мм. Натисни „Разпредели поравно“, за да влязат в челата с фугите.`
   }
   if (leftover < 0) return 'Челата излизат над корпуса.'
   return bottomNote
-    ? `Челата запълват корпуса. Фуга ${DOOR_CLEARANCE_TOP} мм отгоре, ${bottomNote}, ${DRAWER_DOOR_GAP} мм между тях.`
-    : `Челата запълват корпуса. Фуга ${DOOR_CLEARANCE_TOP} мм отгоре, ${DRAWER_DOOR_GAP} мм между тях.`
+    ? `Челата запълват корпуса. Фуга ${formatMm(topGap)} мм отгоре, ${bottomNote}, ${DRAWER_DOOR_GAP} мм между тях.`
+    : `Челата запълват корпуса. Фуга ${formatMm(topGap)} мм отгоре, ${DRAWER_DOOR_GAP} мм между тях.`
 }
 
 function combineHint(doorCount: number, fromOneBoard: boolean, adjacentParts = false): string {

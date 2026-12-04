@@ -48,6 +48,7 @@ import {
   SLIDING_LOWER_TRACK_DEPTH_MM,
   SLIDING_LOWER_TRACK_INSET_MM,
   CLOTHES_RAIL_SECTION_MM,
+  kitchenBaseFrontTopExtra,
   type KitchenBaseParams,
   type KitchenWallParams,
   type NightstandParams,
@@ -920,7 +921,10 @@ function CabinetPreviewView({
     hasClothesRail: p.hasClothesRail,
     clothesRails: p.clothesRails,
     zones: p.zones,
-    overlayCovers: p.topStyle === 'rails' ? undefined : { top: false, bottom: true },
+    overlayCovers:
+      p.topStyle === 'rails'
+        ? { topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) }
+        : { top: false, bottom: true, topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) },
   })
   const drawerViews = uniqueDrawerViews(p, layout)
 
@@ -3034,6 +3038,8 @@ function Front3DView({
   const padB = (marks ? 36 : 16) + doorPad.bottom + (coveredTop ? font * 0.95 : 0) + (marks && widthLabels.outsideRows > 0 ? widthDimPad(railFont, widthLabels.outsideRows) : 0)
   const vbH = padT + totalH + padB
   const cavityTopY = innerFloorY - innerClearH
+  /** Doors and drawer fronts start lower under the worktop: 5 mm фуга instead of 3. */
+  const frontTopY = topY + kitchenBaseFrontTopExtra(p.doorTopGap)
   const adjShelfOffs = layout.zones.flatMap((z) => z.movable.map((s) => z.y0 + s.yBottom))
   const topShelfOff =
     layout.shelves.length > 0
@@ -3152,7 +3158,7 @@ function Front3DView({
                   slideLength={p.slideLength}
                   slideKind={p.slideKind}
                   innerFloorY={innerFloorY}
-                  carcassTopY={topY}
+                  carcassTopY={frontTopY}
                   carcassBotY={botY}
                   innerTopY={cavityTopY}
                   innerBotY={innerFloorY}
@@ -3168,7 +3174,7 @@ function Front3DView({
                     W={W}
                     T={T}
                     innerFloorY={innerFloorY}
-                    carcassTopY={topY}
+                    carcassTopY={frontTopY}
                     carcassBotY={botY}
                     innerTopY={cavityTopY}
                     innerBotY={innerFloorY}
@@ -3255,7 +3261,7 @@ function Front3DView({
           W={W}
           T={T}
           innerFloorY={innerFloorY}
-          carcassTopY={topY}
+          carcassTopY={frontTopY}
           carcassBotY={botY}
           innerTopY={cavityTopY}
           innerBotY={innerFloorY}

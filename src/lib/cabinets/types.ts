@@ -271,6 +271,8 @@ export interface KitchenBaseParams {
   railWidth: number
   /** Default `rails`. `none` = open top. `fascia` = one rail hanging down (sink cabinet). */
   topStyle: CabinetTopStyle
+  /** Фуга from the underside of the worktop to the top of the door / top drawer front, mm. Default 5. */
+  doorTopGap?: number
   /** Evenly spaced shelves, or pin-shelf count when `movableShelves` is set. */
   shelfCount: number
   /** Pin shelves at given offsets; empty + shelfCount → even gaps. */

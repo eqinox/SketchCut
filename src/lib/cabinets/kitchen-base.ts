@@ -34,7 +34,8 @@ import {
   type AssemblyTimeSettings,
 } from '@/lib/assembly-time'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
-import { exactMm } from '../utils'
+import { exactMm, formatMm } from '../utils'
+import { KITCHEN_BASE_DOOR_TOP_GAP, kitchenBaseDoorTopGap, kitchenBaseFrontTopExtra } from './materials'
 
 export const KITCHEN_BASE_TYPE_ID = 'kitchen-base'
 
@@ -46,6 +47,7 @@ export const DEFAULT_KITCHEN_BASE_PARAMS: KitchenBaseParams = {
   legHeight: DEFAULT_LEG_HEIGHT,
   railWidth: DEFAULT_RAIL_WIDTH,
   topStyle: 'rails',
+  doorTopGap: KITCHEN_BASE_DOOR_TOP_GAP,
   shelfCount: 0,
   movableShelves: [],
   hasBack: true,
@@ -86,6 +88,7 @@ export function parseKitchenBaseParams(raw: Record<string, unknown>): KitchenBas
     legHeight: leg === 150 ? 150 : 100,
     railWidth: num('railWidth', d.railWidth),
     topStyle: parseKitchenTopStyle(raw.topStyle),
+    doorTopGap: kitchenBaseDoorTopGap(raw.doorTopGap),
     ...fittings,
     hasBack: typeof raw.hasBack === 'boolean' ? raw.hasBack : false,
     colors: parsePartColors(raw.colors),
@@ -219,6 +222,7 @@ export function generateKitchenBase(
     )
   }
 
+  const topExtra = kitchenBaseFrontTopExtra(p.doorTopGap)
   const interior = appendZonedInterior(
     {
       fittings: parseInteriorFittings(p, depth),
@@ -228,15 +232,23 @@ export function generateKitchenBase(
       sideH: m.sideH,
       thickness: p.thickness,
       width: p.width,
-      frontHeight: p.height,
+      frontHeight: p.height - topExtra,
+      frontTopGap: p.doorTopGap,
       coveringBottom: true,
-      overlayCovers: p.topStyle === 'rails' ? undefined : { top: false, bottom: true },
+      overlayCovers:
+        p.topStyle === 'rails' ? { topExtra } : { top: false, bottom: true, topExtra },
     },
     panels,
     hardware,
     notes,
     hardwareSettings,
   )
+
+  if (interior.doorCount > 0 || interior.drawerCount > 0) {
+    notes.push(
+      `Фуга под плота: ${formatMm(p.doorTopGap ?? KITCHEN_BASE_DOOR_TOP_GAP)} мм от долната страна на плота до горния край на вратата / най-горното чело (размерите на челата и вратите вече са с нея).`,
+    )
+  }
 
   if (p.hasBack) {
     appendHardboard(

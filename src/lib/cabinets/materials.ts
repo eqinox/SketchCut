@@ -45,6 +45,20 @@ export const EDGING_MINUTES_PER_SHEET = 30
  */
 /** Фуга at the top of a door (and of the topmost front in a stack), mm. */
 export const DOOR_CLEARANCE_TOP = 3
+/** Kitchen base: фуга from the underside of the worktop to the top of the door, mm (default). */
+export const KITCHEN_BASE_DOOR_TOP_GAP = 5
+
+/** Kitchen base фуга under the worktop, from saved params. Older saves get the default. */
+export function kitchenBaseDoorTopGap(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : raw == null || raw === '' ? NaN : Number(raw)
+  if (!Number.isFinite(n) || n < 0) return KITCHEN_BASE_DOOR_TOP_GAP
+  return Math.min(50, Math.round(n * 10) / 10)
+}
+
+/** How much lower than the usual top фуга the fronts of a kitchen base start, mm. */
+export function kitchenBaseFrontTopExtra(raw: unknown): number {
+  return kitchenBaseDoorTopGap(raw) - DOOR_CLEARANCE_TOP
+}
 /** Фуга at the bottom of a door, mm. Door sits at 0 on the opening. */
 export const DOOR_CLEARANCE_BOTTOM = 0
 /** Total side фуга subtracted from each door's share of the width, mm. */
@@ -400,6 +414,8 @@ export function doorCutRuleNote(opts?: {
   withDrawerGaps?: boolean
   subtractEdge?: boolean
   insetFront?: boolean
+  /** Фуга above the top front when it is not the usual 3 mm (5 mm under a kitchen worktop). */
+  topGap?: number
 }): string {
   const stacked = opts?.withDrawerGaps
     ? `${DRAWER_DOOR_GAP} мм между челата, `
@@ -411,7 +427,7 @@ export function doorCutRuleNote(opts?: {
       ? 'готов размер (само фуги, без махане на кант)'
       : `кант ${DOOR_EDGE_MM} мм от 4 страни`
   return (
-    `фуга ${DOOR_CLEARANCE_TOP} мм отгоре` +
+    `фуга ${opts?.topGap ?? DOOR_CLEARANCE_TOP} мм отгоре` +
     (DOOR_CLEARANCE_BOTTOM > 0 ? `, ${DOOR_CLEARANCE_BOTTOM} мм отдолу` : ', долу на 0') +
     `, ${stacked}странично ${gap} мм общо (${each} мм отляво и отдясно), ${edgeBit}`
   )

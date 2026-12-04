@@ -12,7 +12,7 @@ import {
   SCREWS_4X16_PER_HINGE,
   SCREWS_4X20_PER_HINGE,
 } from './hardware'
-import { doorCutSize } from './materials'
+import { doorCutSize, kitchenBaseFrontTopExtra } from './materials'
 import type { CabinetGeneratorResult, GeneratedPanel } from './types'
 import { formatMm } from '@/lib/utils'
 
@@ -136,7 +136,9 @@ export function spanDoorCountOf(row: { spanDoor?: unknown; spanDoorCount?: unkno
 
 /** Where an overlay door sits on one cabinet: under a covering top, and on top of the plinth. */
 function doorClearanceMm(typeId: string, params: Record<string, unknown>): { top: number; plinth: number } {
-  if (typeId === 'kitchen-base' || typeId === 'kitchen-wall' || typeId === 'bed' || typeId === 'combination') {
+  // Under a worktop the fronts start lower: 5 mm фуга instead of the usual 3.
+  if (typeId === 'kitchen-base') return { top: kitchenBaseFrontTopExtra(params.doorTopGap), plinth: 0 }
+  if (typeId === 'kitchen-wall' || typeId === 'bed' || typeId === 'combination') {
     return { top: 0, plinth: 0 }
   }
   const thickness = num(params.thickness, 18)
