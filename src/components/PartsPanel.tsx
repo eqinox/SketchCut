@@ -11,6 +11,18 @@ import type { Part, Sheet } from '@/types'
 import { partOnSmoothBoard } from '@/lib/sheet-sync'
 import { generateId } from '@/lib/utils'
 import { reorderItems } from '@/lib/reorder'
+import { groupParts } from '@/lib/part-groups'
+import { kronospanCodeFromFinish } from '@/lib/kronospan-color'
+
+const COMBINED_KEY = 'sketchcut:parts-combined'
+
+function readCombined(): boolean {
+  try {
+    return localStorage.getItem(COMBINED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 interface PartsPanelProps {
   parts: Part[]
@@ -26,6 +38,17 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
   const [quantity, setQuantity] = useState('')
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
+  // Same pieces from different cabinets on one row, with the total count. Remembered on this device.
+  const [combined, setCombinedState] = useState(readCombined)
+  const setCombined = (on: boolean) => {
+    setCombinedState(on)
+    try {
+      localStorage.setItem(COMBINED_KEY, on ? '1' : '0')
+    } catch {
+      // Private mode: the switch still works until the page is closed.
+    }
+  }
+  const groups = combined ? groupParts(parts) : []
   const widthRef = useRef<HTMLInputElement>(null)
   const heightRef = useRef<HTMLInputElement>(null)
   const quantityRef = useRef<HTMLInputElement>(null)
@@ -212,8 +235,65 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
         </div>
       )}
 
+      {parts.length > 0 && (
+        <div className="flex items-center gap-2 rounded-md border border-[var(--color-border)] px-3 py-2">
+          <Checkbox id="parts-combined" checked={combined} onCheckedChange={(c) => setCombined(c === true)} />
+          <Label htmlFor="parts-combined" className="cursor-pointer text-sm">
+            Обедини еднаквите детайли
+          </Label>
+          {combined && (
+            <span className="ml-auto text-xs text-[var(--color-muted-foreground)]">
+              {parts.length} → {groups.length} реда
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto">
-        {parts.length === 0 ? (
+        {parts.length > 0 && combined ? (
+          <>
+            <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
+              Еднакво име, размер и плоча на един ред, с общата бройка от всички шкафове. За да смениш размер или да
+              изтриеш, изключи обединяването.
+            </p>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[var(--color-border)] text-left text-xs text-[var(--color-muted-foreground)]">
+                  <th className="pb-2 pr-1">Име</th>
+                  <th className="pb-2 pr-1">Дължина</th>
+                  <th className="pb-2 pr-1">Ширина</th>
+                  <th className="pb-2 pr-1">Брой</th>
+                  <th className="pb-2">От</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((group) => {
+                  const code = group.finishId ? kronospanCodeFromFinish({ id: group.finishId }) : null
+                  const board = [
+                    group.kind === 'hardboard' && !/фазер/i.test(group.name) ? 'фазер' : null,
+                    code,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                  return (
+                    <tr key={group.key} className="border-b border-[var(--color-border)]/50 align-top">
+                      <td className="py-2 pr-1 text-xs">
+                        <span className="block">{group.name || '—'}</span>
+                        {board ? <span className="block text-[var(--color-muted-foreground)]">{board}</span> : null}
+                      </td>
+                      <td className="py-2 pr-1 tabular-nums">{group.width}</td>
+                      <td className="py-2 pr-1 tabular-nums">{group.height}</td>
+                      <td className="py-2 pr-1 font-semibold tabular-nums">{group.quantity}</td>
+                      <td className="py-2 text-xs text-[var(--color-muted-foreground)]">
+                        {group.cabinets.length > 0 ? group.cabinets.join(', ') : 'ръчно'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </>
+        ) : parts.length === 0 ? (
           <p className="text-sm text-[var(--color-muted-foreground)]">Няма добавени детайли</p>
         ) : (
           <table className="w-full text-sm">
