@@ -16,11 +16,15 @@ import { kronospanCodeFromFinish } from '@/lib/kronospan-color'
 
 const COMBINED_KEY = 'sketchcut:parts-combined'
 
-function readCombined(): boolean {
+/** Off, by name and size ('1'), or by size alone ('size'). */
+type CombineMode = 'off' | 'name' | 'size'
+
+function readCombined(): CombineMode {
   try {
-    return localStorage.getItem(COMBINED_KEY) === '1'
+    const raw = localStorage.getItem(COMBINED_KEY)
+    return raw === 'size' ? 'size' : raw === '1' ? 'name' : 'off'
   } catch {
-    return false
+    return 'off'
   }
 }
 
@@ -39,16 +43,17 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   // Same pieces from different cabinets on one row, with the total count. Remembered on this device.
-  const [combined, setCombinedState] = useState(readCombined)
-  const setCombined = (on: boolean) => {
-    setCombinedState(on)
+  const [combineMode, setCombineMode] = useState<CombineMode>(readCombined)
+  const setCombined = (mode: CombineMode) => {
+    setCombineMode(mode)
     try {
-      localStorage.setItem(COMBINED_KEY, on ? '1' : '0')
+      localStorage.setItem(COMBINED_KEY, mode === 'size' ? 'size' : mode === 'name' ? '1' : '0')
     } catch {
       // Private mode: the switch still works until the page is closed.
     }
   }
-  const groups = combined ? groupParts(parts) : []
+  const combined = combineMode !== 'off'
+  const groups = combined ? groupParts(parts, combineMode === 'size') : []
   const widthRef = useRef<HTMLInputElement>(null)
   const heightRef = useRef<HTMLInputElement>(null)
   const quantityRef = useRef<HTMLInputElement>(null)
@@ -237,7 +242,11 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
 
       {parts.length > 0 && (
         <div className="flex items-center gap-2 rounded-md border border-[var(--color-border)] px-3 py-2">
-          <Checkbox id="parts-combined" checked={combined} onCheckedChange={(c) => setCombined(c === true)} />
+          <Checkbox
+            id="parts-combined"
+            checked={combined}
+            onCheckedChange={(c) => setCombined(c === true ? 'name' : 'off')}
+          />
           <Label htmlFor="parts-combined" className="cursor-pointer text-sm">
             Обедини еднаквите детайли
           </Label>
@@ -248,13 +257,37 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
           )}
         </div>
       )}
+      {parts.length > 0 && combined && (
+        <div className="-mt-2 flex flex-wrap gap-2" role="group" aria-label="Как да се обединяват">
+          <Button
+            type="button"
+            size="sm"
+            variant={combineMode === 'name' ? 'default' : 'outline'}
+            aria-pressed={combineMode === 'name'}
+            onClick={() => setCombined('name')}
+          >
+            Еднакво име и размер
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={combineMode === 'size' ? 'default' : 'outline'}
+            aria-pressed={combineMode === 'size'}
+            onClick={() => setCombined('size')}
+          >
+            Само еднакъв размер
+          </Button>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         {parts.length > 0 && combined ? (
           <>
             <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
-              Еднакво име, размер и плоча на един ред, с общата бройка от всички шкафове. За да смениш размер или да
-              изтриеш, изключи обединяването.
+              {combineMode === 'size'
+                ? 'Еднакъв размер и плоча на един ред, каквото и да е името (дъно и рафт с един размер са заедно), с общата бройка от всички шкафове.'
+                : 'Еднакво име, размер и плоча на един ред, с общата бройка от всички шкафове.'}{' '}
+              За да смениш размер или да изтриеш, изключи обединяването.
             </p>
             <table className="w-full text-sm">
               <thead>

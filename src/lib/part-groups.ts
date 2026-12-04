@@ -3,6 +3,7 @@ import type { Part } from '@/types'
 /** One row of the combined list: the same piece, however many cabinets it comes from. */
 export interface PartGroup {
   key: string
+  /** One name, or every name that shares the size when grouped by size alone ("Дъно, Рафт"). */
   name: string
   width: number
   height: number
@@ -31,11 +32,16 @@ export function splitPartLabel(part: Part): { cabinet: string | null; name: stri
  * Same name, same size, same board and same decor → one row with the total count.
  * Rows of the same name stay together, in the order each name first appears.
  */
-export function groupParts(parts: Part[]): PartGroup[] {
+export function groupParts(parts: Part[], bySizeOnly = false): PartGroup[] {
   const groups = new Map<string, PartGroup>()
+  const names = new Map<string, string[]>()
   for (const part of parts) {
     const { cabinet, name } = splitPartLabel(part)
-    const key = [name.toLowerCase(), part.width, part.height, part.kind ?? 'chipboard', part.finishId ?? ''].join('|')
+    // By size alone a bottom and a shelf of the same size and board go on one row.
+    const key = [bySizeOnly ? '' : name.toLowerCase(), part.width, part.height, part.kind ?? 'chipboard', part.finishId ?? ''].join('|')
+    const seen = names.get(key) ?? []
+    if (name && !seen.some((n) => n.toLowerCase() === name.toLowerCase())) seen.push(name)
+    names.set(key, seen)
     let group = groups.get(key)
     if (!group) {
       group = {
@@ -55,6 +61,7 @@ export function groupParts(parts: Part[]): PartGroup[] {
     group.partIds.push(part.id)
     if (cabinet && !group.cabinets.includes(cabinet)) group.cabinets.push(cabinet)
   }
+  for (const group of groups.values()) group.name = (names.get(group.key) ?? []).join(', ')
   // Same names together (all the sides, then all the bottoms), in the order they first appear.
   const list = [...groups.values()]
   const nameOrder = new Map<string, number>()
