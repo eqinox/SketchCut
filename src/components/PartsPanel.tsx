@@ -11,6 +11,8 @@ import type { Part, Sheet } from '@/types'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { finishById } from '@/lib/board-finishes'
 import { KronospanFinishSelect } from '@/components/KronospanColors'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { splitPartLabel } from '@/lib/part-groups'
 import { partOnSmoothBoard } from '@/lib/sheet-sync'
 import { generateId } from '@/lib/utils'
 import { reorderItems } from '@/lib/reorder'
@@ -136,9 +138,39 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
     onChange(parts.map((p) => ({ ...p, canRotate: checked })))
   }
 
-  const removePart = (id: string) => {
-    onChange(parts.filter((p) => p.id !== id))
+  // Deleting always asks first. A piece from a cabinet gets a stronger warning.
+  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null)
+  const [pendingAll, setPendingAll] = useState(false)
+  const askDelete = (ids: string[]) => {
+    setPendingAll(false)
+    setPendingDelete(ids)
   }
+  const askClearAll = () => {
+    setPendingAll(true)
+    setPendingDelete(parts.map((p) => p.id))
+  }
+  const confirmDelete = () => {
+    if (!pendingDelete) return
+    if (pendingAll) {
+      if (onClear) onClear()
+      else onChange([])
+    } else {
+      const gone = new Set(pendingDelete)
+      onChange(parts.filter((p) => !gone.has(p.id)))
+    }
+    setPendingDelete(null)
+    setPendingAll(false)
+  }
+  const doomed = pendingDelete ? parts.filter((p) => pendingDelete.includes(p.id)) : []
+  const doomedFromCabinets = doomed.filter((p) => p.cabinetId)
+  const doomedCabinets = [...new Set(doomedFromCabinets.map((p) => splitPartLabel(p).cabinet).filter(Boolean))]
+  const doomedName = (() => {
+    const first = doomed[0]
+    if (!first) return ''
+    const name = splitPartLabel(first).name || 'Детайл'
+    const count = doomed.reduce((sum, p) => sum + p.quantity, 0)
+    return `${name} ${first.width}×${first.height} мм · ${count} бр.`
+  })()
 
   const updatePart = (id: string, field: 'width' | 'height' | 'quantity', value: number) => {
     if (value <= 0) return
@@ -194,10 +226,7 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
           size="sm"
           className="shrink-0"
           disabled={parts.length === 0}
-          onClick={() => {
-            if (onClear) onClear()
-            else onChange([])
-          }}
+          onClick={askClearAll}
         >
           <Trash2 className="h-4 w-4" />
           Изчисти детайлите
@@ -345,7 +374,7 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
               {combineMode === 'size'
                 ? 'Еднакъв размер и плоча на един ред, каквото и да е името (дъно и рафт с един размер са заедно), с общата бройка от всички шкафове.'
                 : 'Еднакво име, размер и плоча на един ред, с общата бройка от всички шкафове.'}{' '}
-              За да смениш размер или да изтриеш, изключи обединяването.
+              Кошчето трие целия ред. За да смениш размер, изключи обединяването.
             </p>
             <table className="w-full text-sm">
               <thead>
@@ -354,7 +383,8 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
                   <th className="pb-2 pr-1">Дължина</th>
                   <th className="pb-2 pr-1">Ширина</th>
                   <th className="pb-2 pr-1">Брой</th>
-                  <th className="pb-2">От</th>
+                  <th className="pb-2 pr-1">От</th>
+                  <th className="pb-2"></th>
                 </tr>
               </thead>
               <tbody>
@@ -377,6 +407,18 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
                       <td className="py-2 pr-1 font-semibold tabular-nums">{group.quantity}</td>
                       <td className="py-2 text-xs text-[var(--color-muted-foreground)]">
                         {group.cabinets.length > 0 ? group.cabinets.join(', ') : 'ръчно'}
+                      </td>
+                      <td className="py-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7"
+                          onClick={() => askDelete(group.partIds)}
+                          aria-label={`Изтрий ${group.name || 'детайла'} ${group.width}×${group.height}`}
+                          title="Изтрий всички от този ред"
+                        >
+                          <Trash2 className="h-4 w-4 text-[var(--color-destructive)]" />
+                        </Button>
                       </td>
                     </tr>
                   )
@@ -473,7 +515,9 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
                     })()}
                   </td>
                   <td className="py-2">
-                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => removePart(part.id)}>
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => askDelete([part.id])}
+                      aria-label={`Изтрий ${part.label}`}
+                      title="Изтрий детайла">
                       <Trash2 className="h-4 w-4 text-[var(--color-destructive)]" />
                     </Button>
                   </td>
@@ -487,6 +531,43 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
       <p className="text-xs text-[var(--color-muted-foreground)]">
         Общо: {parts.reduce((s, p) => s + p.quantity, 0)} бр.
       </p>
+      <Dialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {pendingAll ? 'Сигурен ли си, че искаш да изтриеш всички детайли?' : 'Сигурен ли си, че искаш да изтриеш детайла?'}
+            </DialogTitle>
+            <DialogDescription>
+              {pendingAll ? `${doomed.reduce((sum, p) => sum + p.quantity, 0)} бр. в ${doomed.length} реда.` : doomedName}
+            </DialogDescription>
+          </DialogHeader>
+          {doomedFromCabinets.length > 0 ? (
+            <div className="rounded-md border border-[var(--color-destructive)]/50 p-3 text-sm">
+              <p className="font-medium">
+                {pendingAll ? 'Има детайли от шкафове' : 'Детайлът е от шкаф'}
+                {doomedCabinets.length > 0 ? ` (${doomedCabinets.join(', ')})` : ''}.
+              </p>
+              <p className="mt-1 text-[var(--color-muted-foreground)]">
+                {pendingAll
+                  ? 'Махат се само от разкроя. Шкафовете и цените им остават, а ако после промениш шкаф, детайлите му ще се появят пак.'
+                  : 'Ще се махне само от разкроя. Шкафът и цената му остават същите, а ако после промениш шкафа, детайлът ще се появи пак.'}
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-[var(--color-muted-foreground)]">
+              {pendingAll ? 'Всички са добавени на ръка. Махаш ги от разкроя.' : 'Добавен е на ръка. Махаш го от разкроя.'}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setPendingDelete(null)}>
+              Откажи
+            </Button>
+            <Button type="button" variant="destructive" onClick={confirmDelete} autoFocus>
+              {pendingAll ? 'Изтрий всички' : 'Изтрий'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       </div>
     </div>
   )
