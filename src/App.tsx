@@ -552,6 +552,26 @@ function App() {
     [user, showDbError],
   )
 
+  /**
+   * Parts typed in by hand. Each one carries the colour it was given, so a Kronospan board picked
+   * from the list joins the saved colours and gets its own sheet.
+   */
+  const handlePartsChange = (next: Part[]) => {
+    let finishes = settings.boardFinishes
+    for (const part of next) {
+      const board = part.finishId ? kronospanBoardByFinishId(part.finishId) : undefined
+      if (board) finishes = withKronospanBoard(finishes, board)
+    }
+    if (finishes !== settings.boardFinishes) {
+      const hardware = { ...settings, boardFinishes: finishes }
+      setSettings(hardware)
+      saveSettings(hardware)
+      persistAccountSettings(hardware, assemblyTimeSettings)
+    }
+    setParts(next)
+    setSheets((prev) => syncSheets(prev, next, finishes))
+  }
+
   /** Puts `to` everywhere the project uses `from`: carcasses, doors and single pieces. */
   const handleSwapColor = (from: string, to: string) => {
     remember()
@@ -802,7 +822,13 @@ function App() {
             onClearChipboard={clearChipboardSheets}
             onClearHardboard={clearHardboardSheets}
           />
-          <PartsPanel parts={parts} onChange={setParts} onClear={clearParts} sheets={sheets} />
+          <PartsPanel
+            parts={parts}
+            onChange={handlePartsChange}
+            onClear={clearParts}
+            sheets={sheets}
+            finishes={settings.boardFinishes}
+          />
         </div>
 
         <CabinetsPanel

@@ -224,6 +224,8 @@ function bulgarianAliases(raw: string): string[] {
   return out
 }
 
+const UNCHOSEN = '__choose__'
+
 type FinishHit = { id: string; label: string; detail: string; color: string; image?: string }
 
 function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
@@ -275,8 +277,9 @@ export function KronospanFinishSelect({
   ariaLabel,
   className,
   light = false,
+  placeholder,
 }: {
-  value: string
+  value: string | null
   onChange: (id: string) => void
   finishes: BoardFinish[]
   /** First choice, for "no colour of its own". */
@@ -285,6 +288,8 @@ export function KronospanFinishSelect({
   className?: string
   /** White box on the 3D model's menu, which is light even in dark mode. */
   light?: boolean
+  /** Shown while nothing is chosen yet (`value` is `null`): the colour must be picked on purpose. */
+  placeholder?: string
 }) {
   const [query, setQuery] = useState('')
   const hits = finishHits(finishes, query)
@@ -356,9 +361,16 @@ export function KronospanFinishSelect({
       <select
         aria-label={ariaLabel}
         className={cn('h-9 w-full min-w-0 max-w-full rounded-md border px-2 text-sm', box, className)}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
+        value={value ?? UNCHOSEN}
+        onChange={(event) => {
+          if (event.target.value !== UNCHOSEN) onChange(event.target.value)
+        }}
       >
+        {value === null ? (
+          <option value={UNCHOSEN} disabled>
+            {placeholder ?? '— избери цвят —'}
+          </option>
+        ) : null}
         <option value="">{emptyLabel}</option>
         <KronospanFinishOptions finishes={finishes} />
       </select>

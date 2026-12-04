@@ -8,6 +8,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Part, Sheet } from '@/types'
+import type { BoardFinish } from '@/lib/board-finishes'
+import { finishById } from '@/lib/board-finishes'
+import { KronospanFinishSelect } from '@/components/KronospanColors'
 import { partOnSmoothBoard } from '@/lib/sheet-sync'
 import { generateId } from '@/lib/utils'
 import { reorderItems } from '@/lib/reorder'
@@ -34,12 +37,29 @@ interface PartsPanelProps {
   onClear?: () => void
   /** The boards. A part cut from a board without grain may always be turned. */
   sheets?: Sheet[]
+  /** Saved colours. A part typed in by hand has to be given one: nothing else can tell which. */
+  finishes?: BoardFinish[]
 }
 
-export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanelProps) {
+/** Short name of a colour: the saved name, the Kronospan code, or the plain board. */
+function finishLabel(finishes: BoardFinish[], id: string | undefined): string {
+  if (!id) return 'Обикновена плоча'
+  return finishById(finishes, id)?.name ?? kronospanCodeFromFinish({ id }) ?? id
+}
+
+export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [] }: PartsPanelProps) {
   const [width, setWidth] = useState('')
   const [height, setHeight] = useState('')
   const [quantity, setQuantity] = useState('')
+  // null until the colour is picked on purpose. It stays for the next part, so a run of one colour is quick.
+  const [finishChoice, setFinishChoice] = useState<string | null>(null)
+  const [askColor, setAskColor] = useState(false)
+  const chooseFinish = (id: string) => {
+    setFinishChoice(id)
+    setAskColor(false)
+  }
+  // Colours already in the project, to pick with one tap.
+  const projectFinishes = [...new Set(parts.filter((p) => p.kind !== 'hardboard').map((p) => p.finishId ?? ''))]
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   // Same pieces from different cabinets on one row, with the total count. Remembered on this device.
@@ -73,6 +93,10 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
     const qRaw = quantity.trim()
     const q = qRaw === '' ? 1 : parseInt(qRaw, 10)
     if (!w || !h || w <= 0 || h <= 0 || !q || q <= 0) return
+    if (finishChoice === null) {
+      setAskColor(true)
+      return
+    }
 
     onChange([
       ...parts,
@@ -83,6 +107,7 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
         quantity: q,
         canRotate: false,
         label: `${w}×${h}`,
+        ...(finishChoice ? { finishId: finishChoice } : {}),
       },
     ])
 
@@ -222,6 +247,39 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
         </div>
       </div>
 
+      <div className="flex flex-col gap-1">
+        <Label>Цвят на детайла</Label>
+        {projectFinishes.length > 0 && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Цветове от проекта">
+            {projectFinishes.map((id) => (
+              <Button
+                key={id || 'plain'}
+                type="button"
+                size="sm"
+                variant={finishChoice === id ? 'default' : 'outline'}
+                aria-pressed={finishChoice === id}
+                onClick={() => chooseFinish(id)}
+              >
+                {finishLabel(finishes, id || undefined)}
+              </Button>
+            ))}
+          </div>
+        )}
+        <KronospanFinishSelect
+          ariaLabel="Цвят на детайла"
+          value={finishChoice}
+          onChange={chooseFinish}
+          finishes={finishes}
+          emptyLabel="Обикновена плоча"
+          placeholder="— избери цвят —"
+        />
+        {askColor && (
+          <p role="alert" className="text-xs text-[var(--color-destructive)]">
+            Избери цвят на детайла. Програмата не може да знае от каква плоча е.
+          </p>
+        )}
+      </div>
+
       <Button onClick={addPart} className="w-full">
         <Plus className="h-4 w-4" />
         Добави
@@ -359,6 +417,9 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [] }: PartsPanel
                   </td>
                   <td className="max-w-[5.5rem] truncate py-2 pr-1 text-xs text-[var(--color-muted-foreground)]" title={part.label}>
                     {part.label !== `${part.width}×${part.height}` ? part.label : '—'}
+                    {!part.cabinetId && part.kind !== 'hardboard' ? (
+                      <span className="block truncate text-[10px]">{finishLabel(finishes, part.finishId)}</span>
+                    ) : null}
                   </td>
                   <td className="py-2 pr-1">
                     <DraftNumber
