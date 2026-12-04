@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw } from 'lucide-react'
+import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw, Loader2 } from 'lucide-react'
 import { buildLabel, reloadNewestVersion, takeUpdateResult } from '@/lib/app-update'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -279,8 +279,38 @@ function App() {
     }
   }, [user, showDbError])
 
+  const [generating, setGenerating] = useState(false)
+  // Bumped after each finished layout; the effect below then scrolls down to it.
+  const [layoutReadyTick, setLayoutReadyTick] = useState(0)
+  const layoutRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (layoutReadyTick === 0) return
+    layoutRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [layoutReadyTick])
+
+  /** Show the loading sign first, let the browser draw it, then cut and scroll down to the layout. */
   const handleGenerate = () => {
-    if (parts.length === 0) return
+    if (parts.length === 0 || generating) return
+    setGenerating(true)
+    const started = Date.now()
+    window.setTimeout(() => {
+      try {
+        generateLayout()
+      } finally {
+        // Keep the sign up a moment, so a quick cut does not just flicker.
+        window.setTimeout(
+          () => {
+            setGenerating(false)
+            setLayoutReadyTick((n) => n + 1)
+          },
+          Math.max(0, 600 - (Date.now() - started)),
+        )
+      }
+    }, 50)
+  }
+
+  const generateLayout = () => {
     const stock = syncSheets(
       ensurePackingSheets(sheets, parts, settings.boardFinishes, {
         chipboardPriceEur: settings.chipboardPriceEur,
@@ -900,9 +930,9 @@ function App() {
         />
 
         <div className="flex flex-wrap gap-3">
-          <Button size="lg" onClick={handleGenerate} disabled={!canGenerate}>
-            <Sparkles className="h-4 w-4" />
-            Генерирай разкрой
+          <Button size="lg" onClick={handleGenerate} disabled={!canGenerate || generating} aria-busy={generating}>
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {generating ? 'Генерира…' : 'Генерирай разкрой'}
           </Button>
 
           {parts.length > 0 && (
@@ -961,58 +991,70 @@ function App() {
 
         <Separator />
 
-        {packingResult && packingResult.sheets.length > 0 && chipVariants.length > 1 && (
-          <section aria-label="Варианти на разкроя" className="flex flex-col gap-2">
-            <div>
-              <h3 className="text-sm font-semibold">Варианти на разкроя</h3>
-              <p className="text-xs text-[var(--color-muted-foreground)]">
-                Всички са с най-малко плочи и фира. Разликата е в подредбата и в това колко голям остатък остава.
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {chipVariants.map((variant, i) => (
-                <Button
-                  key={variant.variantKey + i}
-                  type="button"
-                  size="sm"
-                  variant={i === chipVariantIndex ? 'default' : 'outline'}
-                  aria-pressed={i === chipVariantIndex}
-                  className="h-auto min-w-0 flex-col items-start whitespace-normal py-1.5 text-left"
-                  onClick={() => {
-                    setChipVariantIndex(i)
-                    setPackingResult(variant)
-                  }}
-                >
-                  <span className="font-semibold">Вариант {i + 1}</span>
-                  <span className="text-xs font-normal opacity-80">{variantSummary(variant)}</span>
-                </Button>
-              ))}
-            </div>
-          </section>
+        {generating && (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] p-4 text-sm"
+          >
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--color-primary)]" />
+            <span>Търся разкроя с най-малко фира…</span>
+          </div>
         )}
 
-        {packingResult && packingResult.sheets.length > 0 && (
-          <CuttingLayout
-            title="Разкрой ПДЧ"
-            result={packingResult}
-            finishes={settings.boardFinishes}
-            onResultChange={handleLayoutChange}
-            onClear={() => {
-              setPackingResult(null)
-              setChipVariants([])
-            }}
-          />
-        )}
+        <div ref={layoutRef} className="flex scroll-mt-20 flex-col gap-4">
+          {packingResult && packingResult.sheets.length > 0 && chipVariants.length > 1 && (
+            <section aria-label="Варианти на разкроя" className="flex flex-col gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Варианти на разкроя</h3>
+                <p className="text-xs text-[var(--color-muted-foreground)]">
+                  Всички са с най-малко плочи и фира. Разликата е в подредбата и в това колко голям остатък остава.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {chipVariants.map((variant, i) => (
+                  <Button
+                    key={variant.variantKey + i}
+                    type="button"
+                    size="sm"
+                    variant={i === chipVariantIndex ? 'default' : 'outline'}
+                    aria-pressed={i === chipVariantIndex}
+                    className="h-auto min-w-0 flex-col items-start whitespace-normal py-1.5 text-left"
+                    onClick={() => {
+                      setChipVariantIndex(i)
+                      setPackingResult(variant)
+                    }}
+                  >
+                    <span className="font-semibold">Вариант {i + 1}</span>
+                    <span className="text-xs font-normal opacity-80">{variantSummary(variant)}</span>
+                  </Button>
+                ))}
+              </div>
+            </section>
+          )}
 
-        {hardboardResult && hardboardResult.sheets.length > 0 && (
-          <CuttingLayout
-            title="Разкрой фазер"
-            result={hardboardResult}
-            finishes={settings.boardFinishes}
-            onResultChange={handleHardboardLayoutChange}
-            onClear={() => setHardboardResult(null)}
-          />
-        )}
+          {packingResult && packingResult.sheets.length > 0 && (
+            <CuttingLayout
+              title="Разкрой ПДЧ"
+              result={packingResult}
+              finishes={settings.boardFinishes}
+              onResultChange={handleLayoutChange}
+              onClear={() => {
+                setPackingResult(null)
+                setChipVariants([])
+              }}
+            />
+          )}
+
+          {hardboardResult && hardboardResult.sheets.length > 0 && (
+            <CuttingLayout
+              title="Разкрой фазер"
+              result={hardboardResult}
+              finishes={settings.boardFinishes}
+              onResultChange={handleHardboardLayoutChange}
+              onClear={() => setHardboardResult(null)}
+            />
+          )}
+        </div>
       </main>
 
       <EdgeBandingDialog
