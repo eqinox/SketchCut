@@ -49,6 +49,7 @@ import {
   SLIDING_LOWER_TRACK_INSET_MM,
   CLOTHES_RAIL_SECTION_MM,
   kitchenBaseFrontTopExtra,
+  kitchenTopBetweenSides,
   type KitchenBaseParams,
   type KitchenWallParams,
   type NightstandParams,
@@ -922,7 +923,7 @@ function CabinetPreviewView({
     clothesRails: p.clothesRails,
     zones: p.zones,
     overlayCovers:
-      p.topStyle === 'rails'
+      kitchenTopBetweenSides(p.topStyle)
         ? { topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) }
         : { top: false, bottom: true, topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) },
   })
@@ -2975,7 +2976,7 @@ function Front3DView({
   const padR = (marks ? 48 : 24) + doorPad.right
   const leftovers = leftoverPartitionSpans(layout.partitions, layout.columns)
   const openingWidths =
-    p.topStyle === 'rails' ? [] : openingWidthSpans(layout.partitions, layout.columns)
+    kitchenTopBetweenSides(p.topStyle) ? [] : openingWidthSpans(layout.partitions, layout.columns)
   const innerClearH = kitchenClearInnerH(p.height, p.thickness, p.topStyle)
   const openingHeights = remainingHeightSpans(layout, innerClearH)
 
@@ -3219,6 +3220,18 @@ function Front3DView({
                 faces={BETWEEN_FACES}
               />
             </>
+          )}
+          {p.topStyle === 'panel' && (
+            <Board
+              x={T + col.x0}
+              y={topY}
+              w={col.innerW}
+              h={T}
+              d={D}
+              color={wood.rail} pick={`top-${i}`}
+              cam={view}
+              faces={BETWEEN_FACES}
+            />
           )}
           {layout.partitions[i] && layout.partitions[i].riseMm == null && (
             <Board

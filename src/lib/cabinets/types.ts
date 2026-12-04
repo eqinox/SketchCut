@@ -53,17 +53,26 @@ export type CabinetTopStyle = 'rails' | 'panel' | 'none' | 'fascia'
 /** Бленда надолу се слага 2–3 мм навътре от предния край, не наравно с него. */
 export const FASCIA_SETBACK_MM = 3
 
+/** Kitchen base: `panel` is one board between the sides, in place of the two rails. */
 export function parseKitchenTopStyle(raw: unknown): CabinetTopStyle {
-  return raw === 'none' || raw === 'fascia' ? raw : 'rails'
+  return raw === 'none' || raw === 'fascia' || raw === 'panel' ? raw : 'rails'
 }
 
 export function parseBoxTopStyle(raw: unknown): CabinetTopStyle {
   return raw === 'none' || raw === 'fascia' ? raw : 'panel'
 }
 
-/** Светъл отвор над дъното: при две бленди горе те заемат още една дебелина. */
+/**
+ * Светъл отвор над дъното на долен кухненски шкаф: двете бленди или плоскостта между
+ * страниците заемат още една дебелина.
+ */
 export function kitchenClearInnerH(outerH: number, thickness: number, topStyle: CabinetTopStyle): number {
-  return topStyle === 'rails' ? outerH - 2 * thickness : outerH - thickness
+  return kitchenTopBetweenSides(topStyle) ? outerH - 2 * thickness : outerH - thickness
+}
+
+/** Two rails or one board, both between the sides at the top: the fronts cover their edge. */
+export function kitchenTopBetweenSides(topStyle: CabinetTopStyle): boolean {
+  return topStyle === 'rails' || topStyle === 'panel'
 }
 
 export type PanelRole =

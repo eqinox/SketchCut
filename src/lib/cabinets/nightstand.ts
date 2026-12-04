@@ -748,7 +748,7 @@ export function carcassRuleSection(): RuleSection {
         lines: [
           'Долният шкаф: дъното захлупва страниците. От пода е височината на корпуса плюс крачетата.',
           `Крачета по подразбиране ${DEFAULT_LEG_HEIGHT} мм.`,
-          `Височина ${kitchenH} мм: две бленди дават светъл отвор ${formatMm(kitchenClearInnerH(kitchenH, T, 'rails'))} мм, една бленда или плот — ${formatMm(kitchenClearInnerH(kitchenH, T, 'panel'))} мм.`,
+          `Височина ${kitchenH} мм: две бленди дават светъл отвор ${formatMm(kitchenClearInnerH(kitchenH, T, 'rails'))} мм, една бленда или плот — ${formatMm(kitchenH - T)} мм.`,
           `Блендата е висока ${DEFAULT_RAIL_WIDTH} мм. Бленда надолу е ${FASCIA_SETBACK_MM} мм навътре от предния край.`,
           'Горен шкаф: страниците са външни. Дъното и плотът влизат между тях и се хващат с 5×60.',
         ],

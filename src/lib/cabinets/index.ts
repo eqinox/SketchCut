@@ -1,4 +1,4 @@
-export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, panelHoleNote, panelHoleFits } from './types'
+export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, kitchenTopBetweenSides, panelHoleNote, panelHoleFits } from './types'
 export type {
   CabinetCategory,
   CabinetDimensions,

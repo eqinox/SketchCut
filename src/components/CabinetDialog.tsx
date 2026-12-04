@@ -93,6 +93,7 @@ import {
   KITCHEN_BASE_DOOR_TOP_GAP,
   kitchenBaseDoorTopGap,
   kitchenBaseFrontTopExtra,
+  kitchenTopBetweenSides,
   DOOR_EDGE_BOTH,
   DRAWER_DOOR_GAP,
   DEFAULT_DRAWER_FRONT_HEIGHT,
@@ -2378,12 +2379,20 @@ function CabinetDialogForm({
     typeId === 'kitchen-base'
       ? topStyle === 'rails'
         ? 'блендата'
-        : 'горе'
+        : topStyle === 'panel'
+          ? 'плоскостта'
+          : 'горе'
       : topStyle === 'panel'
         ? 'плота'
         : 'горе'
   const topOriginLabel =
-    topBoardCaption === 'плота' ? 'Плот' : topBoardCaption === 'блендата' ? 'Бленда' : 'Отгоре'
+    topBoardCaption === 'плота'
+      ? 'Плот'
+      : topBoardCaption === 'блендата'
+        ? 'Бленда'
+        : topBoardCaption === 'плоскостта'
+          ? 'Плоскост'
+          : 'Отгоре'
   const innerW = isKitchenCarcass || typeId === 'bed' ? params.width - 2 * params.thickness : nsMeasure!.innerW
   // A kitchen base leaves more under the worktop (5 mm instead of 3): the fronts start that much lower.
   const frontTopExtra = typeId === 'kitchen-base' ? kitchenBaseFrontTopExtra(doorTopGap) : 0
@@ -2412,7 +2421,7 @@ function CabinetDialogForm({
         : { top: nsMeasure.frontCoversTop, bottom: nsMeasure.frontCoversBottom }
       : typeId === 'kitchen-wall'
         ? { top: true, bottom: true }
-        : (params as ReturnType<typeof parseKitchenBaseParams>).topStyle === 'rails'
+        : kitchenTopBetweenSides((params as ReturnType<typeof parseKitchenBaseParams>).topStyle)
           ? { topExtra: frontTopExtra }
           : { top: false, bottom: true, topExtra: frontTopExtra },
     zones: isSlidingCabinet
@@ -4223,7 +4232,9 @@ function CabinetDialogForm({
               summary={
                 topStyle === 'rails'
                   ? 'Две бленди'
-                  : topStyle === 'none'
+                  : topStyle === 'panel' && typeId === 'kitchen-base'
+                    ? 'Плоскост'
+                    : topStyle === 'none'
                     ? 'Без плот'
                     : topStyle === 'fascia'
                       ? 'Бленда надолу'
@@ -4240,6 +4251,14 @@ function CabinetDialogForm({
                       onClick={() => setTopStyle('rails')}
                     >
                       Две бленди
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={topStyle === 'panel' ? 'default' : 'outline'}
+                      onClick={() => setTopStyle('panel')}
+                    >
+                      Плоскост
                     </Button>
                     <Button
                       type="button"
@@ -4294,7 +4313,9 @@ function CabinetDialogForm({
                     ? 'Отворен корпус отгоре — без плот и без бленди.'
                     : topStyle === 'rails'
                       ? 'Предна и задна бленда между страниците, сочат назад.'
-                      : typeId === 'section' || typeId === 'wardrobe'
+                      : typeId === 'kitchen-base'
+                        ? 'Една плоскост влиза между страниците, по цялата дълбочина — вместо двете бленди.'
+                        : typeId === 'section' || typeId === 'wardrobe'
                         ? 'Плотът влиза между страниците.'
                         : 'Плот върху страниците, хваща се с ъгълчета отвътре.'}
               </p>

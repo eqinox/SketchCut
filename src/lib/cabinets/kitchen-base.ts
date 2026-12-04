@@ -20,6 +20,7 @@ import {
   edges,
   flushCarcassDepth,
   kitchenClearInnerH,
+  kitchenTopBetweenSides,
   parseKitchenTopStyle,
   type CabinetGeneratorResult,
   type CabinetTypeDefinition,
@@ -38,6 +39,9 @@ import { exactMm, formatMm } from '../utils'
 import { KITCHEN_BASE_DOOR_TOP_GAP, kitchenBaseDoorTopGap, kitchenBaseFrontTopExtra } from './materials'
 
 export const KITCHEN_BASE_TYPE_ID = 'kitchen-base'
+
+/** One board between the sides at the top: 3 screws through each side. */
+const KITCHEN_BASE_SCREWS_TOP_PANEL = 6
 
 export const DEFAULT_KITCHEN_BASE_PARAMS: KitchenBaseParams = {
   width: 600,
@@ -112,7 +116,12 @@ export function generateKitchenBase(
   const columns = cabinetColumns(partitions, m.innerW, p.thickness)
   const bayCount = Math.max(1, columns.length)
   const innerH = kitchenClearInnerH(p.height, p.thickness, p.topStyle)
-  const railScrews = p.topStyle === 'rails' ? KITCHEN_BASE_SCREWS_RAILS * bayCount : 0
+  const railScrews =
+    p.topStyle === 'rails'
+      ? KITCHEN_BASE_SCREWS_RAILS * bayCount
+      : p.topStyle === 'panel'
+        ? KITCHEN_BASE_SCREWS_TOP_PANEL * bayCount
+        : 0
   const bottomScrews = KITCHEN_BASE_SCREWS_BOTTOM
 
   const notes: string[] = [
@@ -126,6 +135,13 @@ export function generateKitchenBase(
         ? `Блендите влизат между страниците във всяка колона — по една отпред и отзад × ${bayCount} части.`
         : 'Блендите влизат между страниците горе — по една отпред и отзад.',
       `Сглобяване с винтове ${SCREW_5X60.name}: ${bottomScrews} на дъното (към външните страници) и ${railScrews} за блендите.`,
+    )
+  } else if (p.topStyle === 'panel') {
+    notes.push(
+      bayCount > 1
+        ? `Горната плоскост влиза между страниците във всяка колона — ${bayCount} части, по цялата дълбочина.`
+        : 'Горната плоскост влиза между страниците, по цялата дълбочина — вместо двете бленди.',
+      `Сглобяване с винтове ${SCREW_5X60.name}: ${bottomScrews} на дъното (към външните страници) и ${railScrews} за горната плоскост (${KITCHEN_BASE_SCREWS_TOP_PANEL / 2} от всяка страна).`,
     )
   } else if (p.topStyle === 'none') {
     notes.push(
@@ -154,7 +170,13 @@ export function generateKitchenBase(
           fastenerLine(
             { ...SCREW_5X60, packPriceEur: hardwareSettings.screw5x60_500PackEur },
             railScrews,
-            bayCount > 1 ? `Бленди горе · ${bayCount} колони` : 'Бленди горе',
+            p.topStyle === 'panel'
+              ? bayCount > 1
+                ? `Горна плоскост · ${bayCount} колони`
+                : 'Горна плоскост'
+              : bayCount > 1
+                ? `Бленди горе · ${bayCount} колони`
+                : 'Бленди горе',
           ),
         ]
       : []),
@@ -208,6 +230,27 @@ export function generateKitchenBase(
             : 'Кант: едната дълга страна. Предна и задна бленда са еднакви.',
       })
     }
+  } else if (p.topStyle === 'panel') {
+    const byWidth = new Map<number, string[]>()
+    columns.forEach((col, i) => {
+      const w = exactMm(col.innerW > 0 ? col.innerW : m.railLength)
+      const keys = byWidth.get(w) ?? []
+      keys.push(`top-${i}`)
+      byWidth.set(w, keys)
+    })
+    for (const [w, keys] of byWidth) {
+      panels.push({
+        role: 'top' as const,
+        name: bayCount > 1 ? 'Горна плоскост (част)' : 'Горна плоскост',
+        width: w,
+        height: m.sideD,
+        quantity: keys.length,
+        pieceKeys: keys,
+        canRotate: false,
+        edges: edges({ top: true }),
+        note: 'Влиза между страниците, по цялата им дълбочина. Кант: предната страна.',
+      })
+    }
   } else if (p.topStyle === 'fascia') {
     appendHangingFascias(
       {
@@ -236,7 +279,7 @@ export function generateKitchenBase(
       frontTopGap: p.doorTopGap,
       coveringBottom: true,
       overlayCovers:
-        p.topStyle === 'rails' ? { topExtra } : { top: false, bottom: true, topExtra },
+        kitchenTopBetweenSides(p.topStyle) ? { topExtra } : { top: false, bottom: true, topExtra },
     },
     panels,
     hardware,
@@ -269,7 +312,8 @@ export function generateKitchenBase(
     topRailPairCount: bayCount,
     hasFrontFascia: p.topStyle === 'fascia',
     frontFasciaCount: bayCount,
-    hasTop: false,
+    hasTop: p.topStyle === 'panel',
+    topName: 'горна плоскост между страниците',
     plinthCount: 0,
     hasBack: p.hasBack,
     nailBack: p.nailBack === true,
@@ -309,7 +353,7 @@ export const kitchenBaseType: CabinetTypeDefinition = {
   name: 'Долен кухненски шкаф',
   category: 'kitchen-base',
   description:
-    'Корпус на крачета. По избор фазер, врати и чекмеджета. Горе: две бленди, без плот или бленда надолу (мивка).',
+    'Корпус на крачета. По избор фазер, врати и чекмеджета. Горе: две бленди, една плоскост между страниците, без плот или бленда надолу (мивка).',
   defaultParams: { ...DEFAULT_KITCHEN_BASE_PARAMS },
   generate: generateKitchenBase,
 }

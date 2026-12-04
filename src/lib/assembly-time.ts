@@ -1117,6 +1117,8 @@ export function collectCabinetAssembly(input: {
   hasFrontFascia?: boolean
   frontFasciaCount?: number
   hasTop: boolean
+  /** What the top board is called in the steps, when it is not a worktop-style плот. */
+  topName?: string
   /** Covering top on the sides, held with plastic corners from inside. */
   topWithCorners?: boolean
   /** Wall cabinet: sides cover inner top and bottom — own prepare + carcass times. */
@@ -1414,7 +1416,7 @@ export function collectCabinetAssembly(input: {
     const corners = Boolean(input.topWithCorners)
     pushStep(steps, {
       id: corners ? 'top-corners' : 'top',
-      label: corners ? 'Слагане на плот с ъгълчета' : 'Слагане на плот',
+      label: corners ? 'Слагане на плот с ъгълчета' : `Слагане на ${input.topName ?? 'плот'}`,
       minutes: pickTier(
         tier,
         corners
