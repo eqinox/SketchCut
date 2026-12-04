@@ -13,7 +13,8 @@ import { CabinetsPanel } from '@/components/CabinetsPanel'
 import { RoomPlanView } from '@/components/RoomPlan'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { RulesDialog } from '@/components/RulesDialog'
-import { optimizeAllVariants, raiseSheetQuantities } from '@/lib/packing/optimizer'
+import { raiseSheetQuantities } from '@/lib/packing/optimizer'
+import { packingVariants } from '@/lib/packing/variants'
 import { syncEdgeBanding } from '@/lib/edge-banding'
 import {
   addCabinetAndLabel,
@@ -66,6 +67,9 @@ function App() {
   const [room, setRoom] = useState<RoomPlan>(initialDraft.room)
   const [editRequest, setEditRequest] = useState<{ cabinetId: string; nonce: number } | null>(null)
   const [packingResult, setPackingResult] = useState<PackingResult | null>(null)
+  // Up to six chipboard layouts, all with the fewest sheets. The chosen one is `packingResult`.
+  const [chipVariants, setChipVariants] = useState<PackingResult[]>([])
+  const [chipVariantIndex, setChipVariantIndex] = useState(0)
   const [hardboardResult, setHardboardResult] = useState<PackingResult | null>(null)
   const saveReadyRef = useRef(false)
 
@@ -140,6 +144,7 @@ function App() {
     setDailyRateEur(project.dailyRateEur ?? 0)
     setRoom(parseRoomPlan(project.room))
     setPackingResult(null)
+    setChipVariants([])
     setHardboardResult(null)
   }, [])
 
@@ -289,10 +294,13 @@ function App() {
     const chipboardSheets = stock.filter((s) => sheetKind(s) === 'chipboard')
     const hardboardSheets = stock.filter((s) => sheetKind(s) === 'hardboard')
 
-    const chipResult =
-      chipboardParts.length > 0 ? packChipboard(chipboardSheets, chipboardParts, settings.boardFinishes) : null
+    const chipOptions =
+      chipboardParts.length > 0 ? packChipboard(chipboardSheets, chipboardParts, settings.boardFinishes) : []
+    const chipResult = chipOptions[0] ?? null
     const boardResult =
-      hardboardParts.length > 0 ? (optimizeAllVariants(hardboardSheets, hardboardParts)[0]?.result ?? null) : null
+      hardboardParts.length > 0 ? (packingVariants(hardboardSheets, hardboardParts, 1)[0] ?? null) : null
+    setChipVariants(chipOptions)
+    setChipVariantIndex(0)
 
     setSheets(
       raiseSheetQuantities(stock, [...(chipResult?.sheets ?? []), ...(boardResult?.sheets ?? [])]),
@@ -305,9 +313,14 @@ function App() {
     setHardboardResult(updated)
   }, [])
 
-  const handleLayoutChange = useCallback((updated: PackingResult) => {
-    setPackingResult(updated)
-  }, [])
+  const handleLayoutChange = useCallback(
+    (updated: PackingResult) => {
+      setPackingResult(updated)
+      // A hand edit belongs to the layout that is shown, so keep it when switching back to it.
+      setChipVariants((prev) => prev.map((v, i) => (i === chipVariantIndex ? updated : v)))
+    },
+    [chipVariantIndex],
+  )
 
   const handleSaveProject = async (name: string, existingId?: string) => {
     if (!user) return
@@ -388,6 +401,7 @@ function App() {
 
   const resetPacking = () => {
     setPackingResult(null)
+    setChipVariants([])
     setHardboardResult(null)
   }
 
@@ -434,6 +448,7 @@ function App() {
   const clearChipboardSheets = () => {
     setSheets((prev) => prev.filter((s) => sheetKind(s) !== 'chipboard'))
     setPackingResult(null)
+    setChipVariants([])
   }
 
   const clearHardboardSheets = () => {
@@ -946,13 +961,46 @@ function App() {
 
         <Separator />
 
+        {packingResult && packingResult.sheets.length > 0 && chipVariants.length > 1 && (
+          <section aria-label="Варианти на разкроя" className="flex flex-col gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">Варианти на разкроя</h3>
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                Всички са с най-малко плочи и фира. Разликата е в подредбата и в това колко голям остатък остава.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {chipVariants.map((variant, i) => (
+                <Button
+                  key={variant.variantKey + i}
+                  type="button"
+                  size="sm"
+                  variant={i === chipVariantIndex ? 'default' : 'outline'}
+                  aria-pressed={i === chipVariantIndex}
+                  className="h-auto min-w-0 flex-col items-start whitespace-normal py-1.5 text-left"
+                  onClick={() => {
+                    setChipVariantIndex(i)
+                    setPackingResult(variant)
+                  }}
+                >
+                  <span className="font-semibold">Вариант {i + 1}</span>
+                  <span className="text-xs font-normal opacity-80">{variantSummary(variant)}</span>
+                </Button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {packingResult && packingResult.sheets.length > 0 && (
           <CuttingLayout
             title="Разкрой ПДЧ"
             result={packingResult}
             finishes={settings.boardFinishes}
             onResultChange={handleLayoutChange}
-            onClear={() => setPackingResult(null)}
+            onClear={() => {
+              setPackingResult(null)
+              setChipVariants([])
+            }}
           />
         )}
 
@@ -1043,22 +1091,43 @@ function mergePacked(results: PackingResult[]): PackingResult {
   }
 }
 
-function packChipboard(sheets: Sheet[], parts: Part[], finishes: BoardFinish[]): PackingResult | null {
-  if (!parts.some((part) => part.finishId)) {
-    return optimizeAllVariants(sheets, parts)[0]?.result ?? null
-  }
+/**
+ * Chipboard layouts, best first, all with the fewest sheets. Each colour is cut on its own boards;
+ * layout N puts together the N-th layout of every colour (or its last one, when a colour has fewer).
+ */
+function packChipboard(sheets: Sheet[], parts: Part[], finishes: BoardFinish[]): PackingResult[] {
+  if (!parts.some((part) => part.finishId)) return packingVariants(sheets, parts)
   const keys = [...new Set(parts.map((part) => part.finishId ?? ''))]
-  const results: PackingResult[] = []
+  const perColor: PackingResult[][] = []
   for (const key of keys) {
     const group = parts.filter((part) => (part.finishId ?? '') === key)
     const pool = sheets.filter((sheet) => (sheet.finishId ?? '') === key)
-    const hit = optimizeAllVariants(pool, group)[0]?.result
-    if (!hit) continue
+    const options = packingVariants(pool, group)
+    if (options.length === 0) continue
     const finish = key ? finishById(finishes, key) : undefined
-    results.push(stampBoard(hit, { name: finish?.name ?? (key ? 'Цвят' : undefined), id: key || undefined }))
+    const board = { name: finish?.name ?? (key ? 'Цвят' : undefined), id: key || undefined }
+    perColor.push(options.map((option) => stampBoard(option, board)))
   }
-  if (results.length === 0) return null
-  return mergePacked(results)
+  if (perColor.length === 0) return []
+  const count = Math.max(...perColor.map((options) => options.length))
+  return Array.from({ length: count }, (_, i) =>
+    mergePacked(perColor.map((options) => options[Math.min(i, options.length - 1)]!)),
+  )
+}
+
+/** Short line for a layout button: sheets, waste, and the biggest offcut left over. */
+function variantSummary(result: PackingResult): string {
+  const n = result.sheets.length
+  const sheetsText = n === 1 ? '1 плоча' : `${n} плочи`
+  const waste = result.totalWastePercent.toFixed(1).replace('.', ',')
+  let big: { width: number; height: number } | null = null
+  for (const sheet of result.sheets) {
+    for (const r of sheet.wasteRects) {
+      if (!big || r.width * r.height > big.width * big.height) big = r
+    }
+  }
+  const offcut = big ? ` · остатък ${Math.round(big.width)}×${Math.round(big.height)}` : ''
+  return `${sheetsText} · фира ${waste}%${offcut}`
 }
 
 function oversizedPartsSentence(result: PackingResult, material: string): string {
