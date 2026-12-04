@@ -259,6 +259,7 @@ export {
   remainingFrontHeight,
   equalDrawerFrontHeights,
   drawerFrontsAreEven,
+  fillDrawerFrontHeights,
   canCombineFronts,
   combinedFrontCutHeight,
   boardKindLabel,

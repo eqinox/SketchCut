@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
 import { PULL_CHOICES, parsePullSku, pullName, taraPull, type PullSku } from '@/lib/cabinets/pulls'
-import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Plus, Trash2 } from 'lucide-react'
+import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -82,6 +82,7 @@ import {
   remainingFrontHeight,
   equalDrawerFrontHeights,
   drawerFrontsAreEven,
+  fillDrawerFrontHeights,
   canCombineFronts,
   canCombineAdjacentZoneFronts,
   doorCutSize,
@@ -858,10 +859,51 @@ function remapZonesAfterFixedChange(
   return out
 }
 
-function filledDrawerRows(frontHeight: number, count: number, hasDoor: boolean, clearanceBottom = 0): string[] {
+/**
+ * Drawer rows that fill the opening. Rows in `locked` (fixed by the person) keep their height from
+ * `current` and the rest share what is left equally; without locks, or when the fixed ones leave too
+ * little, all are equal.
+ */
+function filledDrawerRows(
+  frontHeight: number,
+  count: number,
+  hasDoor: boolean,
+  clearanceBottom = 0,
+  current: string[] = [],
+  locked: number[] = [],
+): string[] {
   if (count < 1) return []
   if (hasDoor) return Array.from({ length: count }, () => String(DEFAULT_DRAWER_FRONT_HEIGHT))
+  const heights = Array.from({ length: count }, (_, i) => parseInt(current[i] ?? '', 10) || 0)
+  const flags = heights.map((h, i) => h > 0 && locked.includes(i))
+  if (flags.some(Boolean)) {
+    const filled = fillDrawerFrontHeights(frontHeight, heights, flags, clearanceBottom)
+    if (filled) return filled.map(String)
+  }
   return equalDrawerFrontHeights(frontHeight, count, clearanceBottom).map(String)
+}
+
+/** The lock beside a drawer front's height: a fixed front keeps its height when the rest are spread. */
+function DrawerLockButton({ locked, index, onToggle }: { locked: boolean; index: number; onToggle: () => void }) {
+  return (
+    <Button
+      type="button"
+      size="icon"
+      variant={locked ? 'default' : 'ghost'}
+      className="h-8 w-8 shrink-0"
+      aria-pressed={locked}
+      aria-label={locked ? `Отключи чело ${index + 1}` : `Застопори чело ${index + 1}`}
+      title={locked ? 'Застопорено: остава така при „Разпредели поравно“' : 'Застопори височината на това чело'}
+      onClick={onToggle}
+    >
+      {locked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
+    </Button>
+  )
+}
+
+/** Lock list after row `index` is taken out: later rows move up one. */
+function locksWithout(locks: number[], index: number): number[] {
+  return locks.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
 }
 
 type FrontTarget = CabinetZoneId | 'full'
@@ -1835,6 +1877,12 @@ function CabinetDialogForm({
   const [drawerFrontHeights, setDrawerFrontHeights] = useState<string[]>(
     initialFittings.drawerFrontHeights.map(String),
   )
+  // Drawer fronts the person fixed (by typing a height, or with the lock): „Разпредели поравно“
+  // and adding or removing a drawer keep them and share the rest of the opening among the others.
+  // Keyed by 'full' or the opening's id; row indexes.
+  const [drawerLocks, setDrawerLocks] = useState<Record<string, number[]>>({})
+  const locksOf = (key: string) => drawerLocks[key] ?? []
+  const setLocks = (key: string, locks: number[]) => setDrawerLocks((all) => ({ ...all, [key]: locks }))
   const [cutFromOneBoard, setCutFromOneBoard] = useState(initialFittings.cutFromOneBoard)
   const [includeHandles, setIncludeHandles] = useState(initialFittings.includeHandles !== false)
   const [handleSku, setHandleSku] = useState<PullSku>(initialFittings.handleSku ?? 'normal')
@@ -3127,7 +3175,7 @@ function CabinetDialogForm({
         setDrawerFrontHeights((rows) =>
           hasDoor
             ? [...rows, String(DEFAULT_DRAWER_FRONT_HEIGHT)]
-            : filledDrawerRows(drawerFrontH, rows.length + 1, false, drawerBottomGap),
+            : filledDrawerRows(drawerFrontH, rows.length + 1, false, drawerBottomGap, rows, locksOf('full')),
         )
       } else {
         const cur = zoneOf(zoneUi, target)
@@ -3147,6 +3195,8 @@ function CabinetDialogForm({
               n,
               false,
               zone.y0 <= 0.5 ? drawerBottomGap : 0,
+              cur.drawerFrontHeights,
+              locksOf(target),
             ),
           })
         } else {
@@ -3286,7 +3336,7 @@ function CabinetDialogForm({
       setDrawerFrontHeights((rows) =>
         !isSlidingCabinet && doorCount > 0
           ? [...rows, String(DEFAULT_DRAWER_FRONT_HEIGHT)]
-          : filledDrawerRows(drawerFrontH, rows.length + 1, false, drawerBottomGap),
+          : filledDrawerRows(drawerFrontH, rows.length + 1, false, drawerBottomGap, rows, locksOf('full')),
       )
     }
     else if (next.kind === 'door') setDoorCount(next.count)
@@ -3308,21 +3358,31 @@ function CabinetDialogForm({
 
   const fullDrawerHasDoor = isSlidingCabinet ? false : !hasSplit || doorSpan === 'full' ? doorCount > 0 : false
   const fullDrawerNums = parseDrawerRows(drawerFrontHeights)
+  /** What „Разпредели поравно“ makes of one stack: the fixed fronts stay, the rest share equally. */
+  const spreadRows = (key: string, frontH: number, rows: string[], bottomGap: number) =>
+    filledDrawerRows(frontH, parseDrawerRows(rows).length, false, bottomGap, rows, locksOf(key))
+  const sameRows = (a: string[], b: string[]) =>
+    a.length === b.length && a.every((v, i) => (parseInt(v, 10) || 0) === (parseInt(b[i], 10) || 0))
   const canEqualizeFull =
-    fullDrawerNums.length >= 1 && !fullDrawerHasDoor && !drawerFrontsAreEven(drawerFrontH, fullDrawerNums, drawerBottomGap)
+    fullDrawerNums.length >= 1 &&
+    !fullDrawerHasDoor &&
+    (locksOf('full').length > 0
+      ? !sameRows(spreadRows('full', drawerFrontH, drawerFrontHeights, drawerBottomGap), drawerFrontHeights)
+      : !drawerFrontsAreEven(drawerFrontH, fullDrawerNums, drawerBottomGap))
   const zoneEqualizeIds = hasSplit
     ? layout.zones
         .filter((z) => {
           const heights = parseDrawerRows(zoneOf(zoneUi, z.id).drawerFrontHeights)
           const hasDoor = isSlidingCabinet ? false : doorSpan === 'zones' && zoneOf(zoneUi, z.id).doorCount > 0
+          const opening = zoneStackOpeningHeight(z, innerDrawerFronts, innerDoors)
+          const bottomGap = z.y0 <= 0.5 ? drawerBottomGap : 0
+          const rows = zoneOf(zoneUi, z.id).drawerFrontHeights
           return (
             heights.length >= 1 &&
             !hasDoor &&
-            !drawerFrontsAreEven(
-              zoneStackOpeningHeight(z, innerDrawerFronts, innerDoors),
-              heights,
-              z.y0 <= 0.5 ? drawerBottomGap : 0,
-            )
+            (locksOf(z.id).length > 0
+              ? !sameRows(spreadRows(z.id, opening, rows, bottomGap), rows)
+              : !drawerFrontsAreEven(opening, heights, bottomGap))
           )
         })
         .map((z) => z.id)
@@ -3348,9 +3408,54 @@ function CabinetDialogForm({
         )) ||
       adjacentCombine)
 
+  /** The opening a stack of fronts fills, or null when a door is under the drawers (nothing to fill). */
+  const drawerStackOf = (key: string): { frontH: number; bottomGap: number; rows: string[] } | null => {
+    if (key === 'full') {
+      if (fullDrawerHasDoor) return null
+      return { frontH: drawerFrontH, bottomGap: drawerBottomGap, rows: drawerFrontHeights }
+    }
+    const zone = layout.zones.find((row) => row.id === key)
+    if (!zone) return null
+    const cur = zoneOf(zoneUi, key)
+    const hasDoor = isSlidingCabinet ? false : doorSpan === 'zones' && cur.doorCount > 0
+    if (hasDoor || zoneInVanityKnee(zone, kneeOpening)) return null
+    return {
+      frontH: zoneStackOpeningHeight(zone, innerDrawerFronts, innerDoors),
+      bottomGap: zone.y0 <= 0.5 ? drawerBottomGap : 0,
+      rows: cur.drawerFrontHeights,
+    }
+  }
+  const writeDrawerRows = (key: string, rows: string[]) => {
+    if (key === 'full') setDrawerFrontHeights(rows)
+    else patchZone(key as CabinetZoneId, { drawerFrontHeights: rows })
+  }
+  /**
+   * A typed height fixes that front. When the drawers fill their opening, the other unfixed fronts
+   * share what is left equally at once; if that leaves them too little, only the typed one changes.
+   */
+  const commitDrawerHeight = (key: string, index: number, height: number) => {
+    const stack = drawerStackOf(key)
+    const rows = (key === 'full' ? drawerFrontHeights : zoneOf(zoneUi, key as CabinetZoneId).drawerFrontHeights).map((v, j) =>
+      j === index ? String(height) : v,
+    )
+    const locks = locksOf(key).includes(index) ? locksOf(key) : [...locksOf(key), index]
+    setLocks(key, locks)
+    if (!stack || height <= 0) {
+      writeDrawerRows(key, rows)
+      return
+    }
+    const heights = rows.map((v) => parseInt(v, 10) || 0)
+    const spread = fillDrawerFrontHeights(stack.frontH, heights, heights.map((_, j) => locks.includes(j)), stack.bottomGap)
+    writeDrawerRows(key, spread ? spread.map(String) : rows)
+  }
+  const toggleDrawerLock = (key: string, index: number) => {
+    const locks = locksOf(key)
+    setLocks(key, locks.includes(index) ? locks.filter((j) => j !== index) : [...locks, index])
+  }
+
   const equalizeDrawers = () => {
     if (canEqualizeFull) {
-      setDrawerFrontHeights(equalDrawerFrontHeights(drawerFrontH, fullDrawerNums.length, drawerBottomGap).map(String))
+      setDrawerFrontHeights(spreadRows('full', drawerFrontH, drawerFrontHeights, drawerBottomGap))
     }
     if (zoneEqualizeIds.length > 0) {
       setZoneUi((z) => {
@@ -3359,14 +3464,14 @@ function CabinetDialogForm({
           const zone = layout.zones.find((row) => row.id === id)
           if (!zone) continue
           const cur = zoneOf(next, id)
-          const n = parseDrawerRows(cur.drawerFrontHeights).length
           next[id] = {
             ...cur,
-            drawerFrontHeights: equalDrawerFrontHeights(
+            drawerFrontHeights: spreadRows(
+              id,
               zoneStackOpeningHeight(zone, innerDrawerFronts, innerDoors),
-              n,
+              cur.drawerFrontHeights,
               zone.y0 <= 0.5 ? drawerBottomGap : 0,
-            ).map(String),
+            ),
           }
         }
         return next
@@ -6557,23 +6662,28 @@ function CabinetDialogForm({
                   id={`drawer-h-full-${i}`}
                   inputMode="numeric"
                   value={value}
-                  onCommit={(n) =>
-                    setDrawerFrontHeights((rows) => rows.map((v, j) => (j === i ? String(n) : v)))
-                  }
+                  onCommit={(n) => commitDrawerHeight('full', i, n)}
                   placeholder={String(DEFAULT_DRAWER_FRONT_HEIGHT)}
+                />
+                <DrawerLockButton
+                  locked={locksOf('full').includes(i)}
+                  index={i}
+                  onToggle={() => toggleDrawerLock('full', i)}
                 />
                 <Button
                   type="button"
                   size="icon"
                   variant="ghost"
                   className="h-8 w-8 shrink-0"
-                  onClick={() =>
+                  onClick={() => {
+                    const locks = locksWithout(locksOf('full'), i)
+                    setLocks('full', locks)
                     setDrawerFrontHeights((rows) => {
                       const next = rows.filter((_, j) => j !== i)
                       if (fullDrawerHasDoor) return next
-                      return filledDrawerRows(drawerFrontH, next.length, false, drawerBottomGap)
+                      return filledDrawerRows(drawerFrontH, next.length, false, drawerBottomGap, next, locks)
                     })
-                  }
+                  }}
                   aria-label={`Премахни чекмедже ${i + 1}`}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -6591,15 +6701,14 @@ function CabinetDialogForm({
                         id={`drawer-h-${z.id}-${i}`}
                         inputMode="numeric"
                         value={value}
-                        onCommit={(n) =>
-                          patchZone(z.id, {
-                            drawerFrontHeights: zoneOf(zoneUi, z.id).drawerFrontHeights.map((v, j) =>
-                              j === i ? String(n) : v,
-                            ),
-                          })
-                        }
+                        onCommit={(n) => commitDrawerHeight(z.id, i, n)}
                         placeholder={String(DEFAULT_DRAWER_FRONT_HEIGHT)}
                       />
+                    <DrawerLockButton
+                      locked={locksOf(z.id).includes(i)}
+                      index={i}
+                      onToggle={() => toggleDrawerLock(z.id, i)}
+                    />
                     <Button
                       type="button"
                       size="icon"
@@ -6609,6 +6718,8 @@ function CabinetDialogForm({
                         const nextRows = zoneOf(zoneUi, z.id).drawerFrontHeights.filter((_, j) => j !== i)
                         const hasDoor = isSlidingCabinet ? false : doorSpan === 'zones' && zoneOf(zoneUi, z.id).doorCount > 0
                         const hang = zoneInVanityKnee(z, kneeOpening)
+                        const locks = locksWithout(locksOf(z.id), i)
+                        setLocks(z.id, locks)
                         patchZone(z.id, {
                           drawerFrontHeights: hasDoor || hang
                             ? nextRows
@@ -6617,6 +6728,8 @@ function CabinetDialogForm({
                                 nextRows.length,
                                 false,
                                 z.y0 <= 0.5 ? drawerBottomGap : 0,
+                                nextRows,
+                                locks,
                               ),
                         })
                       }}

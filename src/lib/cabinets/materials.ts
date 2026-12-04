@@ -494,6 +494,38 @@ export function equalDrawerFrontHeights(
   return Array.from({ length: n }, (_, i) => base + (i < rem ? 1 : 0))
 }
 
+/** A drawer front is never made lower than this when the others are spread out. */
+export const MIN_SPREAD_DRAWER_FRONT_MM = 40
+
+/**
+ * The fronts the person fixed keep their height; the opening that is left (after the top фуга,
+ * the gaps between fronts and the bottom one) is shared out equally among the others, integer mm,
+ * the spare millimetres to the topmost. Null when nothing is free to change, or the fixed fronts
+ * leave too little for the others.
+ */
+export function fillDrawerFrontHeights(
+  frontHeight: number,
+  heights: number[],
+  locked: boolean[],
+  clearanceBottom = DOOR_CLEARANCE_BOTTOM,
+): number[] | null {
+  const n = heights.length
+  if (n < 1) return []
+  const free = heights.map((_, i) => i).filter((i) => !locked[i])
+  if (free.length === 0) return null
+  const fixed = heights.reduce((sum, h, i) => sum + (locked[i] ? h : 0), 0)
+  const left = drawerFrontFillMm(frontHeight, n, clearanceBottom) - fixed
+  const base = Math.floor(left / free.length)
+  if (base < MIN_SPREAD_DRAWER_FRONT_MM) return null
+  let spare = left - base * free.length
+  return heights.map((h, i) => {
+    if (locked[i]) return h
+    const extra = spare > 0 ? 1 : 0
+    spare -= extra
+    return base + extra
+  })
+}
+
 export function drawerFrontsAreEven(
   frontHeight: number,
   heights: number[],
