@@ -264,6 +264,9 @@ export function hardboardCutSize(
   }
 }
 
+/** The back stops this far from each outer edge of the cabinet and from the middle of a joint. */
+export const BACK_EDGE_GAP_MM = 1
+
 /** Nails along the back, every 12 cm. */
 export const BACK_NAIL_SPACING_MM = 120
 /** One hardboard piece stays at most this wide when a divider can take the joint. */
@@ -332,7 +335,12 @@ export function planHardboardBack(input: {
     const pieceW =
       index === spans.length - 1 ? Math.max(0, exactMm(width - used)) : exactMm(span.x1 - span.x0)
     if (index < spans.length - 1) used += pieceW
-    pieces.push({ width: pieceW, height })
+    // The back is nailed over the sides, the top and the bottom, 1 mm in from every edge; where two
+    // pieces meet on a divider each stops 1 mm short of its middle.
+    pieces.push({
+      width: Math.max(1, exactMm(pieceW - 2 * BACK_EDGE_GAP_MM)),
+      height: Math.max(1, exactMm(height - 2 * BACK_EDGE_GAP_MM)),
+    })
   })
   let straightNails = 0
   let jointNails = 0

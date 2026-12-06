@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CabinetPreview } from '@/components/CabinetPreview'
-import { HINGE_OPEN_DEG } from '@/lib/cabinets/draw-3d'
+import { HINGE_OPEN_3D_DEG } from '@/lib/cabinets/draw-3d'
 import { hingeOffsetsFromTop } from '@/lib/cabinets/hardware'
 import {
   DrawPlaceContext,
@@ -166,7 +166,7 @@ function SpanDoor({
     height: door.h,
     thickness: 18,
     side,
-    openDeg: HINGE_OPEN_DEG,
+    openDeg: HINGE_OPEN_3D_DEG,
     color,
     hingeFromTop: hingeOffsetsFromTop(door.h),
     pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku },

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Box, ChevronDown, ChevronUp, Copy, Link2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -54,7 +54,12 @@ interface CabinetsPanelProps {
   room: RoomPlan
   /** Opens the form for this cabinet. A new nonce opens it again. */
   editRequest?: { cabinetId: string; nonce: number } | null
+  /** Prints the list of everything to buy for the project on one A4 page. */
+  onPrintShoppingList?: (withPrices: boolean) => void
 }
+
+/** Whether the printed shopping list shows the prices; kept on this device. */
+const LIST_PRICES_KEY = 'sketchcut:shopping-list-prices'
 
 export function CabinetsPanel({
   cabinets,
@@ -70,8 +75,16 @@ export function CabinetsPanel({
   onClear,
   room,
   editRequest = null,
+  onPrintShoppingList,
 }: CabinetsPanelProps) {
   const [open, setOpen] = useState(false)
+  const [listPrices, setListPrices] = useState(() => {
+    try {
+      return localStorage.getItem(LIST_PRICES_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   const [editing, setEditing] = useState<CabinetInstance | null>(null)
   const [formKey, setFormKey] = useState(0)
   const [startAttached, setStartAttached] = useState<AttachedCabinet[]>([])
@@ -659,6 +672,34 @@ export function CabinetsPanel({
             </div>
           )}
           {breakdown && <PriceBreakdownView breakdown={breakdown} />}
+          {onPrintShoppingList && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1"
+                onClick={() => onPrintShoppingList(listPrices)}
+              >
+                <Printer className="h-4 w-4" />
+                Списък за пазаруване (A4)
+              </Button>
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox
+                  checked={listPrices}
+                  onCheckedChange={(c) => {
+                    const next = c === true
+                    setListPrices(next)
+                    try {
+                      localStorage.setItem(LIST_PRICES_KEY, next ? '1' : '0')
+                    } catch {
+                      // The choice is only kept for the next time.
+                    }
+                  }}
+                />
+                С цени
+              </label>
+            </div>
+          )}
         </div>
       )}
 

@@ -1,4 +1,6 @@
 import { stampPanelFinishes } from '@/lib/board-finishes'
+import { shelfPinColor } from './shelf-pins'
+import { SHELF_PIN } from './hardware'
 import { applyCabinetMirrors } from './mirror'
 import { COMBINATION_TYPE } from './compose'
 import { combinationResult, type CombinationMemberCabinet } from './combination'
@@ -47,9 +49,14 @@ export function generateCabinet(
     throw new Error(`Непознат тип шкаф: ${typeId}`)
   }
   const result = type.generate({ ...type.defaultParams, ...params }, settings)
+  // The shop needs the colour of the shelf pins.
+  const pinColor = shelfPinColor(params.shelfPinColor).label.toLowerCase()
   return applyCabinetMirrors(
     {
       ...result,
+      hardware: result.hardware.map((item) =>
+        item.id === SHELF_PIN.id ? { ...item, name: `${SHELF_PIN.name} · ${pinColor}` } : item,
+      ),
       panels: stampPanelFinishes(
         result.panels,
         params.carcassFinishId,

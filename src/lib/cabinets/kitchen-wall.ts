@@ -168,7 +168,7 @@ export function generateKitchenWall(
   const notes: string[] = [
     `Горен шкаф ${p.width} × ${p.height} × ${p.depth} мм, плоскост ${p.thickness} мм. Без крачета — окачва се на стената.`,
     `Страниците са външни: дъното и плотът влизат между тях (${m.bottomW} мм).`,
-    'Кант: страници — горе, долу и отпред; плот, дъно и рафтове — само отпред.',
+    'Кант 0.5 мм: страници — горе, долу и отпред; плот, дъно и рафтове — само отпред.',
     `Сглобяване с винтове ${SCREW_5X60.name}: ${bottomScrews} на дъното и ${topScrews} на плота (${perEnd} на страница).`,
   ]
 
@@ -210,8 +210,8 @@ export function generateKitchenWall(
       height: m.sideH,
       quantity: 2,
       canRotate: false,
-      edges: edges({ top: true, bottom: true, left: true }),
-      note: 'Кант: предна, горна и долна. Страницата захлупва плота и дъното.',
+      edges: edges({ top: true, bottom: true, left: true }, 'mm05'),
+      note: 'Кант 0.5 мм: предна, горна и долна. Страницата захлупва плота и дъното.',
       pieceKeys: ['side-left', 'side-right'],
     },
     {
@@ -221,10 +221,10 @@ export function generateKitchenWall(
       height: m.bottomD,
       quantity: 1,
       canRotate: false,
-      edges: edges({ top: true }),
+      edges: edges({ top: true }, 'mm05'),
       note: bottomHole
-        ? `Кант: предна. Влиза между страниците (${m.bottomW} мм). ${panelHoleNote(bottomHole)}`
-        : `Кант: предна. Влиза между страниците (${m.bottomW} мм).`,
+        ? `Кант 0.5 мм: предна. Влиза между страниците (${m.bottomW} мм). ${panelHoleNote(bottomHole)}`
+        : `Кант 0.5 мм: предна. Влиза между страниците (${m.bottomW} мм).`,
       hole: bottomHole,
       pieceKeys: ['bottom'],
     },
@@ -235,8 +235,8 @@ export function generateKitchenWall(
       height: m.sideD,
       quantity: 1,
       canRotate: false,
-      edges: edges({ top: true }),
-      note: `Кант: предна. Влиза между страниците (${m.railLength} мм). Хваща се с 5×60 през страниците.`,
+      edges: edges({ top: true }, 'mm05'),
+      note: `Кант 0.5 мм: предна. Влиза между страниците (${m.railLength} мм). Хваща се с 5×60 през страниците.`,
       pieceKeys: ['top'],
     },
   ]

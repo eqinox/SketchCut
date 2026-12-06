@@ -56,3 +56,64 @@ export function mirrorFillsWidth(spec: MirrorSpec): boolean {
   if (!spec.enabled) return false
   return spec.mode === 'full' || Math.max(spec.left, spec.right) < MIRROR_PULL_ROOM_MM
 }
+
+/**
+ * Where the hinges of a row of `count` doors over the width `width` sit, measured from the
+ * cabinet's outer left edge: the door edge on the hinge side. `keyStem` names the doors as in the
+ * list of doors (`door-full` → `door-full-0`, `door-full-1`…; one door is `door-full`).
+ */
+export function doorRowHingeLines(
+  width: number,
+  count: number,
+  hinges: DoorHinges,
+  keyStem: string,
+  span = false,
+): number[] {
+  const n = count === 2 || count === 3 || count === 4 ? count : count > 0 ? 1 : 0
+  const leafW = n > 0 ? width / n : 0
+  return Array.from({ length: n }, (_, i) => {
+    const key = n === 1 ? keyStem : `${keyStem}-${i}`
+    const side = hinges[key] ?? usualHingeSide(i, n, span)
+    return side === 'left' ? i * leafW : (i + 1) * leafW
+  })
+}
+
+/** How much board goes beside an inner drawer stack so its drawers miss the hinge plates, by zone. */
+export type DrawerFillers = Record<string, { left: number; right: number }>
+
+/**
+ * The filler starts just behind the inner drawer fronts (18 mm front + 2 mm), so the whole slide
+ * lies on it and it runs to the back.
+ */
+export const DRAWER_FILLER_FRONT_SETBACK_MM = 20
+
+/**
+ * Inner drawers sit right against the boards that bound them. When a door hinge is fixed to one of
+ * those boards, its plate is in the drawer's way, so a filler of board thickness goes on that side
+ * and the drawers and their fronts get narrower by as much.
+ * `zones` are in inner coordinates (from the inner face of the left side); `hingeLines` in outer
+ * ones (from the outer left edge).
+ */
+export function drawerFillersFor(
+  zones: readonly { id: string; x0: number; x1: number; drawerFrontHeights: readonly number[] }[],
+  hingeLines: readonly number[],
+  thickness: number,
+): DrawerFillers {
+  const out: DrawerFillers = {}
+  if (hingeLines.length === 0) return out
+  const slack = 6
+  const inner = hingeLines.map((x) => x - thickness)
+  for (const zone of zones) {
+    if (!zone.drawerFrontHeights.some((h) => h > 0)) continue
+    const left = inner.some((x) => x >= zone.x0 - thickness - slack && x <= zone.x0 + slack)
+    const right = inner.some((x) => x >= zone.x1 - slack && x <= zone.x1 + thickness + slack)
+    if (left || right) out[zone.id] = { left: left ? thickness : 0, right: right ? thickness : 0 }
+  }
+  return out
+}
+
+/** Hinge lines of the doors over two cabinets, saved on the main cabinet. */
+export function parseHingeLines(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((x): x is number => typeof x === 'number' && Number.isFinite(x))
+}

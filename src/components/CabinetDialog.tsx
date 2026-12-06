@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DEFAULT_SHELF_PIN_COLOR, parseShelfPinColor, SHELF_PIN_COLORS, type ShelfPinColorId } from '@/lib/cabinets/shelf-pins'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
 import { PULL_CHOICES, parsePullSku, pullName, taraPull, type PullSku } from '@/lib/cabinets/pulls'
 import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { CabinetPreview } from '@/components/CabinetPreview'
 import { BoardPickContext, CompartmentTagsContext, DoorNumbersContext } from '@/lib/cabinets/draw-3d'
+import { EDGE_BAND_COLORS, EdgeBandsContext } from '@/lib/cabinets/edge-bands'
 import { ProjectRoomContext, type ProjectRoom } from '@/lib/project-room'
 import { PieceColorChoiceContext, type PieceColorChoice } from '@/lib/piece-color-choice'
 import type { RoomPlan } from '@/lib/room'
@@ -25,6 +27,7 @@ import {
   isCombinationType,
   parseCombination,
   spanDoorCountOf,
+  spanDoorHingeLines,
   withAttachments,
   type AttachedCabinet,
 } from '@/lib/cabinets/compose'
@@ -1854,6 +1857,10 @@ function CabinetDialogForm({
   const [doorCount, setDoorCount] = useState(initialFittings.doorCount)
   const [externalDoors, setExternalDoors] = useState(initialFittings.externalDoors === true)
   const [innerDrawerFronts, setInnerDrawerFronts] = useState(initialFittings.innerDrawerFronts === true)
+  // Empty: the app decides (35 mm behind doors when the drawers have handles).
+  const [innerDrawerSetback, setInnerDrawerSetback] = useState(
+    typeof initialFittings.innerDrawerSetback === 'number' ? String(initialFittings.innerDrawerSetback) : '',
+  )
   const [innerDoors, setInnerDoors] = useState(initialFittings.innerDoors === true)
   const [doorStyle, setDoorStyle] = useState<DoorStyle>(
     editing?.typeId === 'wardrobe' ? 'sliding' : parseDoorStyle(initialFittings.doorStyle),
@@ -1951,10 +1958,14 @@ function CabinetDialogForm({
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1))
   const [showDimLines, setShowDimLines] = useState(false)
   const [showDoorNumbers, setShowDoorNumbers] = useState(false)
+  const [showEdgeBands, setShowEdgeBands] = useState(false)
   const [showOpeningDims, setShowOpeningDims] = useState(false)
   const [showFronts, setShowFronts] = useState(false)
   const [dimFontScale, setDimFontScale] = useState(() => parseDimFontScale(initialFittings.dimFontScale))
   const [shelfFrontInset, setShelfFrontInset] = useState(() => String(shelfFrontInsetMm(initialFittings)))
+  const [shelfPinColorId, setShelfPinColorId] = useState<ShelfPinColorId>(() =>
+    parseShelfPinColor(editing?.params.shelfPinColor),
+  )
   const [fixedShelves, setFixedShelves] = useState<FixedShelfUi[]>(
     (initialFittings.fixedShelves ?? []).map((s) => {
       const faces = defaultShelfFaces(s.from)
@@ -2105,6 +2116,9 @@ function CabinetDialogForm({
       drawerMeasureLevel,
       externalDoors,
       innerDrawerFronts,
+      ...(innerDrawerFronts && innerDrawerSetback.trim() !== '' && Number.isFinite(Number(innerDrawerSetback))
+        ? { innerDrawerSetback: Math.max(0, Math.round(Number(innerDrawerSetback))) }
+        : {}),
       innerDoors,
       fixedShelves: fixedShelves
         .map((s) => ({
@@ -2274,17 +2288,32 @@ function CabinetDialogForm({
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+
+  // Where the hinges of the doors over this and a joined cabinet sit: inner drawers beside them get a
+  // filler. Only the main cabinet carries those doors.
+  const spanHingeLines = useMemo(() => {
+    if (groupRole === 'guest' || attached.length === 0) return []
+    const rows = attached.filter((row) => projectCabinets.some((cabinet) => cabinet.id === row.cabinetId))
+    const sizes = rows.map((row) => {
+      const cabinet = projectCabinets.find((item) => item.id === row.cabinetId)!
+      const peer = peerDrafts?.[cabinet.id]
+      return cabinetOuterSize(peer?.typeId ?? cabinet.typeId, peer?.params ?? cabinet.params)
+    })
+    return spanDoorHingeLines(cabinetOuterSize(typeId, builtParams as Record<string, unknown>), rows, sizes, doorHinges)
+  }, [groupRole, attached, projectCabinets, peerDrafts, typeId, builtParams, doorHinges])
 
   const params = useMemo(
     () => ({
       ...builtParams,
+      ...(shelfPinColorId !== DEFAULT_SHELF_PIN_COLOR ? { shelfPinColor: shelfPinColorId } : {}),
+      ...(spanHingeLines.length > 0 ? { spanDoorHingeLines: spanHingeLines } : {}),
       ...(Object.keys(pieceFinishes).length > 0 ? { pieceFinishes } : {}),
       ...(carcassFinishId ? { carcassFinishId } : {}),
       ...(frontFinishId ? { frontFinishId } : {}),
       ...(stampAttached && attached.length > 0 ? { attached } : {}),
     }),
-    [builtParams, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
+    [builtParams, shelfPinColorId, spanHingeLines, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
   )
 
   const qty = Math.max(1, parseInt(quantity, 10) || 1)
@@ -3745,6 +3774,24 @@ function CabinetDialogForm({
               Номера
             </label>
           )}
+          {drawStyle === 'model' && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox checked={showEdgeBands} onCheckedChange={(c) => setShowEdgeBands(c === true)} />
+              Кант
+            </label>
+          )}
+          {drawStyle === 'model' && showEdgeBands && (
+            <p className="w-full text-xs text-[var(--color-muted-foreground)]">
+              <span className="font-semibold" style={{ color: EDGE_BAND_COLORS.mm2 }}>
+                ■ червено
+              </span>{' '}
+              — кант 2 мм ·{' '}
+              <span className="font-semibold" style={{ color: EDGE_BAND_COLORS.mm05 }}>
+                ■ синьо
+              </span>{' '}
+              — кант 0,5 мм. Без цвят: без кант.
+            </p>
+          )}
           {drawStyle === 'line' && (
             <label className="flex cursor-pointer items-center gap-2 text-sm">
               <Checkbox
@@ -3808,6 +3855,7 @@ function CabinetDialogForm({
         )}
 
         <DoorNumbersContext.Provider value={showDoorNumbers && drawStyle === 'model' ? doorNumbers : null}>
+        <EdgeBandsContext.Provider value={showEdgeBands && drawStyle === 'model' ? (result?.panels ?? null) : null}>
         <CompartmentTagsContext.Provider value={showDoorNumbers && drawStyle === 'model'}>
         {attachedGuests.length > 0 ? (
           <CabinetGroupView
@@ -3896,6 +3944,7 @@ function CabinetDialogForm({
         </BoardPickContext.Provider>
         )}
         </CompartmentTagsContext.Provider>
+        </EdgeBandsContext.Provider>
         </DoorNumbersContext.Provider>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -5620,6 +5669,30 @@ function CabinetDialogForm({
                       ? `${counts.shelfCount * SHELF_PINS_PER_SHELF} рафтоносача · ${formatEur(settings.hardware.shelfPinEur)}/бр. · дълбочина ${formatMm(shelfCutDepth)} мм`
                       : `Разстояние между рафтовете: ${formatMm(shelfGap)} мм · ${shelfCount * SHELF_PINS_PER_SHELF} рафтоносача · ${formatEur(settings.hardware.shelfPinEur)}/бр. · дълбочина ${formatMm(shelfCutDepth)} мм`}
               </p>
+              {counts.shelfCount > 0 && (
+                <div className="mt-2">
+                  <p className="text-sm">Цвят на рафтоносачите</p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {SHELF_PIN_COLORS.map((color) => (
+                      <Button
+                        key={color.id}
+                        type="button"
+                        size="sm"
+                        variant={shelfPinColorId === color.id ? 'default' : 'outline'}
+                        aria-pressed={shelfPinColorId === color.id}
+                        onClick={() => setShelfPinColorId(color.id)}
+                      >
+                        <span
+                          className="h-3 w-3 rounded-full border border-black/30"
+                          style={{ background: color.hex }}
+                          aria-hidden
+                        />
+                        {color.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </FormSection>
 
         <FormSection
@@ -6780,6 +6853,26 @@ function CabinetDialogForm({
             overlayHint="Челото покрива канта на страниците. Фуга 1.5 мм отляво и 1.5 мм отдясно (3 мм общо)."
             insetHint="Челото влиза между страниците и е обградено от тях. Вижда се кантът им и челото започва от него — в гардероб от вътрешните страници, в шкаф от страниците. До рафт, плот или дъно започва от този кант. Отгоре 3 мм фуга, отстрани 3 мм + 3 мм."
           />
+          {innerDrawerFronts && (
+            <label className="mt-2 flex flex-col gap-1 text-sm">
+              <span>Чекмеджетата почват на … мм от предния кант</span>
+              <Input
+                type="number"
+                min="0"
+                step="1"
+                inputMode="numeric"
+                className="h-9 w-32"
+                placeholder="сами"
+                aria-label="Чекмеджетата почват на мм от предния кант"
+                value={innerDrawerSetback}
+                onChange={(event) => setInnerDrawerSetback(event.target.value)}
+              />
+              <span className="text-xs text-[var(--color-muted-foreground)]">
+                Празно: 35 мм, когато чекмеджетата са с дръжка и пред тях има врата, за да не удря дръжката във
+                вратата. Иначе на канта. Водачът става най-дългият, който влиза зад челото.
+              </span>
+            </label>
+          )}
           <div className="mt-2 space-y-2">
             {drawerFrontHeights.map((value, i) => (
               <div key={`full-${i}`} className="flex items-center gap-2">

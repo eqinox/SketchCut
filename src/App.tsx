@@ -38,6 +38,7 @@ import { swapColor } from '@/lib/project-colors'
 import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
 import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
+import { buildShoppingList, printShoppingList } from '@/lib/shopping-list'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import {
   loadAssemblyTimeSettings,
@@ -877,6 +878,19 @@ function App() {
         </div>
 
         <CabinetsPanel
+          onPrintShoppingList={(withPrices) =>
+            printShoppingList(
+              buildShoppingList({
+                cabinets,
+                sheets,
+                finishes: settings.boardFinishes,
+                settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
+                chipboard: packingResult,
+                hardboard: hardboardResult,
+              }),
+              { withPrices },
+            )
+          }
           cabinets={cabinets}
           sheets={sheets}
           dailyRateEur={dailyRateEur}
