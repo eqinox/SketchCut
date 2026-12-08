@@ -7,7 +7,7 @@ import {
   shelfPinSpots,
   type CabinetInstance,
 } from '@/lib/cabinets'
-import { isCombinationType } from '@/lib/cabinets/compose'
+import { isCombinationType, paramsWithSpanHinges } from '@/lib/cabinets/compose'
 import type { AssemblyTimeSettings } from '@/lib/assembly-time'
 import type { HardwareSettings } from '@/lib/settings'
 import type { Sheet } from '@/types'
@@ -24,7 +24,7 @@ export function projectPriceEur(
   const rows = cabinets.flatMap((cabinet) => {
     try {
       const result = repriceShelfPins(
-        scaleCabinetResult(generateCabinet(cabinet.typeId, cabinet.params, settings, cabinets), cabinet.quantity),
+        scaleCabinetResult(generateCabinet(cabinet.typeId, paramsWithSpanHinges(cabinet, cabinets), settings, cabinets), cabinet.quantity),
         known,
       )
       for (const key of shelfPinSpots(result)) known.add(key)

@@ -17,6 +17,7 @@ import {
   groupOuterSize,
   isCombinationType,
   parseCombination,
+  paramsWithSpanHinges,
   spanDoorCountOf,
   spanDoorKey,
   spanFrontBox,
@@ -181,8 +182,10 @@ function SpanDoor({
 function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[], finishes: BoardFinish[]) {
   const parsed = parseCombination(cabinet.params)
   if (!parsed) return null
-  const host = cabinets.find((item) => item.id === parsed.hostId)
-  if (!host || isCombinationType(host.typeId)) return null
+  const found = cabinets.find((item) => item.id === parsed.hostId)
+  if (!found || isCombinationType(found.typeId)) return null
+  // The doors over both boxes: the inner drawers behind them step back so the handle misses them.
+  const host = { ...found, params: paramsWithSpanHinges(found, cabinets) }
   const guests = parsed.members.flatMap((member, index) => {
     if (member.place === 'host') return []
     const item = cabinets.find((row) => row.id === member.cabinetId)

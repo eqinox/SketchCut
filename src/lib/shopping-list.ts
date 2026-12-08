@@ -1,5 +1,5 @@
 import { generateCabinet, getCabinetType, scaleCabinetResult, type CabinetInstance } from '@/lib/cabinets'
-import { isCombinationType } from '@/lib/cabinets/compose'
+import { isCombinationType, paramsWithSpanHinges } from '@/lib/cabinets/compose'
 import { edgePurchases, groupBuyoutDoors } from '@/lib/cabinets/estimate'
 import { EDGE_PRICE_MM05_EUR, EDGE_PRICE_MM2_EUR, plannedSheetCount, referenceSheet, sheetsToBuy } from '@/lib/cabinets/materials'
 import { formatEur } from '@/lib/cabinets/estimate'
@@ -138,7 +138,7 @@ export function buildShoppingList(input: {
   for (const cabinet of cabinets) {
     try {
       const result = scaleCabinetResult(
-        generateCabinet(cabinet.typeId, cabinet.params, input.settings, cabinets),
+        generateCabinet(cabinet.typeId, paramsWithSpanHinges(cabinet, cabinets), input.settings, cabinets),
         cabinet.quantity,
       )
       panels.push(...result.panels)

@@ -13,7 +13,7 @@ import {
   SCREWS_4X20_PER_HINGE,
 } from './hardware'
 import { doorCutSize, kitchenBaseFrontTopExtra } from './materials'
-import { usualHingeSide, type DoorHinges } from './door-hinges'
+import { parseDoorHinges, parseHingeLines, usualHingeSide, type DoorHinges } from './door-hinges'
 import type { CabinetGeneratorResult, GeneratedPanel } from './types'
 import { formatMm } from '@/lib/utils'
 
@@ -550,4 +550,41 @@ export function withAttachments(
     )
   }
   return { ...result, hardware, panels, notes }
+}
+
+/**
+ * The main cabinet's settings with the hinge lines of the doors that a combination hangs over it.
+ * Its inner drawers need them: behind those doors the drawers step back so the handle misses the
+ * door, and beside a hinge they get a filler. A cabinet joined before the lines were kept gets them
+ * worked out here.
+ */
+export function paramsWithSpanHinges(
+  cabinet: { id: string; typeId: string; params: Record<string, unknown> },
+  catalog: readonly { id: string; typeId: string; params: Record<string, unknown> }[] | undefined,
+): Record<string, unknown> {
+  if (!catalog || isCombinationType(cabinet.typeId)) return cabinet.params
+  if (parseHingeLines(cabinet.params.spanDoorHingeLines).length > 0) return cabinet.params
+  for (const group of catalog) {
+    if (!isCombinationType(group.typeId)) continue
+    const parsed = parseCombination(group.params)
+    if (!parsed || parsed.hostId !== cabinet.id) continue
+    const rows: AttachedCabinet[] = []
+    const sizes: CabinetSize[] = []
+    for (const member of parsed.members) {
+      if (member.place === 'host') continue
+      const guest = catalog.find((item) => item.id === member.cabinetId)
+      if (!guest || isCombinationType(guest.typeId)) continue
+      rows.push({ ...member, place: member.place })
+      sizes.push(cabinetOuterSize(guest.typeId, guest.params))
+    }
+    if (!rows.some((row) => spanDoorCountOf(row) > 0)) continue
+    const lines = spanDoorHingeLines(
+      cabinetOuterSize(cabinet.typeId, cabinet.params),
+      rows,
+      sizes,
+      parseDoorHinges(cabinet.params.doorHinges),
+    )
+    if (lines.length > 0) return { ...cabinet.params, spanDoorHingeLines: lines }
+  }
+  return cabinet.params
 }

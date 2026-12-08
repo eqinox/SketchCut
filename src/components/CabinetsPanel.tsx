@@ -27,7 +27,7 @@ import {
   shelfPinSpots,
   type CabinetInstance,
 } from '@/lib/cabinets'
-import { isCombinationType, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
+import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
@@ -104,7 +104,7 @@ export function CabinetsPanel({
   const pinSpots = new Set<string>()
   const built = cabinets.flatMap((c) => {
     try {
-      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, c.params, settings, cabinets), c.quantity), pinSpots)
+      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, paramsWithSpanHinges(c, cabinets), settings, cabinets), c.quantity), pinSpots)
       for (const key of shelfPinSpots(result)) pinSpots.add(key)
       return [{ cabinet: c, result }]
     } catch {

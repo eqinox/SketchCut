@@ -45,5 +45,23 @@ service cloud.firestore {
       && request.resource.data.createdAt is number;
     allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
   }
+
+  // Bake a Wish (order.bakeawish.bg) uses the same Firebase project.
+  // Keep these blocks here: deploying this file replaces ALL rules in the project.
+  match /bakeawish_settings/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_products/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_orders/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_slots/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_mail/{id} {
+    allow read, write: if true;
+  }
 }
 }
