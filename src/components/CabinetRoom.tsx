@@ -28,6 +28,8 @@ import type { ProjectRoom } from '@/lib/project-room'
 import { defaultLift, pieceSpan, type RoomPiece } from '@/lib/room'
 import { mountRoomStudio, type RoomPlacement, type RoomStudio } from '@/lib/view3d/room-photo'
 import type { CabinetInstance } from '@/types'
+import { Loading3D } from '@/components/Loading3D'
+import { useTexturesLoading } from '@/lib/view3d/loading'
 
 function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
   // Also boards that are only in the Kronospan catalogue, not in this device's saved list.
@@ -273,6 +275,8 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     })
   }, [])
 
+  // Which decor list the boards were last made from, to tell when they are still coming.
+  const [sheetsDone, setSheetsDone] = useState('')
   const sheetKey = scene.finishes.map((finish) => `${finish.color}\n${finish.image ?? ''}`).join('|')
   useEffect(() => {
     let cancel = false
@@ -287,15 +291,23 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     }
     void Promise.all([...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const))
       .then((pairs) => {
-        if (!cancel) setFinishSheets(new Map(pairs))
+        if (cancel) return
+        setFinishSheets(new Map(pairs))
+        setSheetsDone(sheetKey)
       })
       .catch(() => {
-        if (!cancel) setFinishSheets(new Map())
+        if (cancel) return
+        setFinishSheets(new Map())
+        setSheetsDone(sheetKey)
       })
     return () => {
       cancel = true
     }
   }, [sheetKey, scene.finishes])
+  // The decor photos are still being made into boards, or the pictures are still on their way.
+  const texturesLoading = useTexturesLoading()
+  const needsSheets = scene.finishes.some((finish) => finish.color && finish.image)
+  const loading = solids.length === 0 || (needsSheets && sheetsDone !== sheetKey) || texturesLoading
 
   const sheets = useMemo(() => {
     const merged = new Map(finishSheets)
@@ -413,6 +425,7 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
       ))}
       <div className="relative h-[560px] w-full">
         <div ref={hostRef} className="h-full w-full" />
+        <Loading3D show={loading} />
       </div>
       <p className="mt-1 text-center text-[11px] text-neutral-500">
         {placed.anchored

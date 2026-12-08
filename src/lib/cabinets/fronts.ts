@@ -14,7 +14,6 @@ import {
   hingesForDoorHeight,
   SCREWS_4X16_PER_HINGE,
   SCREWS_4X20_PER_HINGE,
-  SLIDES_PER_DRAWER,
   SLIDE_LENGTHS,
   SCREWS_35X20_PER_DRAWER_NORMAL,
   SCREWS_4X16_PER_DRAWER_SOFT,
@@ -824,8 +823,9 @@ export function appendDoorsAndDrawers(
   if (hasDrawers) {
     const heightCounts = countByHeight(drawerHeights)
     const n = drawerHeights.length
-    const slideQty = n * SLIDES_PER_DRAWER
-    const slidePrice = slideUnitPriceEur(input.slideKind, input.slideLength, hardwareSettings)
+    // Bought, counted and priced by the pair: one pair (left and right) per drawer.
+    const slidePairs = n
+    const slidePairPrice = slideUnitPriceEur(input.slideKind, input.slideLength, hardwareSettings)
     
     const screws35x20 = softClose ? 0 : n * SCREWS_35X20_PER_DRAWER_NORMAL
     const screws4x16 = softClose ? n * SCREWS_4X16_PER_DRAWER_SOFT : 0
@@ -995,7 +995,7 @@ export function appendDoorsAndDrawers(
       : `винтчета 3.5×20: ${screws35x20} бр. (по ${SCREWS_35X20_PER_DRAWER_NORMAL} на чекмедже)`
     
     notes.push(
-      `Водачи: ${slideQty} бр. ${slideName(input.slideKind, input.slideLength)} (по ${SLIDES_PER_DRAWER} на чекмедже) · ${screwsNote}.`,
+      `Водачи: ${slidePairs} бр. ${slideName(input.slideKind, input.slideLength)}, 1 бр. = чифт (по 1 чифт на чекмедже) · ${screwsNote}.`,
     )
 
     let wroteBoxIntro = false
@@ -1027,10 +1027,10 @@ export function appendDoorsAndDrawers(
         height: box.inner.height,
         quantity: 2 * qty,
         canRotate: true,
-        edges: edges({ top: true }),
+        edges: edges({ top: true }, 'mm05'),
         note: softClose
-          ? `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. С ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски от външните заради канала за гърба. Кант: горната дълга страна.`
-          : `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. Кант: горната дълга страна.`,
+          ? `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. С ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски от външните заради канала за гърба. Кант 0.5 мм: горната дълга страна.`
+          : `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. Кант 0.5 мм: горната дълга страна.`,
       })
       panels.push({
         role: 'drawer-side',
@@ -1039,18 +1039,22 @@ export function appendDoorsAndDrawers(
         height: box.outer.height,
         quantity: 2 * qty,
         canRotate: true,
-        edges: edges({ top: true }),
+        edges: edges({ top: true }, 'mm05'),
         note: softClose
-          ? `Страници на кутията. Дължина = водач ${input.slideLength} − ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм. Кант: горната дълга страна. Канал за водача с плавно прибиране на по-високата царга.`
-          : `Страници на кутията. Дължина = водач ${input.slideLength} мм. Кант: горната дълга страна.`,
+          ? `Страници на кутията. Дължина = водач ${input.slideLength} − ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм. Кант 0.5 мм: горната дълга страна. Канал за водача с плавно прибиране на по-високата царга.`
+          : `Страници на кутията. Дължина = водач ${input.slideLength} мм. Кант 0.5 мм: горната дълга страна.`,
       })
     }
 
     hardware.push(
       pricedLine(
-        { id: slideId(input.slideKind, input.slideLength), name: slideName(input.slideKind, input.slideLength), unitPriceEur: slidePrice },
-        slideQty,
-        `по ${SLIDES_PER_DRAWER} на чекмедже`,
+        {
+          id: slideId(input.slideKind, input.slideLength),
+          name: `${slideName(input.slideKind, input.slideLength)} (чифт)`,
+          unitPriceEur: slidePairPrice,
+        },
+        slidePairs,
+        'по 1 чифт на чекмедже',
       ),
     )
     if (softClose) {

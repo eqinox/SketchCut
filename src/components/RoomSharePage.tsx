@@ -14,6 +14,7 @@ import {
   Palette,
   Rotate3d,
   Send,
+  ShoppingCart,
   Sun,
   X,
 } from 'lucide-react'
@@ -43,6 +44,10 @@ import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from 
 import type { RoomStudio } from '@/lib/view3d/room-photo'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { cn } from '@/lib/utils'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { PhotoShotButton } from '@/components/PhotoShot'
+import { ShoppingListView } from '@/components/ShoppingListView'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
 import type { CabinetInstance } from '@/types'
 
 /** The shared link: only the 3D room, on the whole screen. */
@@ -89,9 +94,14 @@ export function RoomPreviewPage() {
   )
 }
 
-type Panel = 'variants' | 'colors' | 'handles' | null
+type Panel = 'variants' | 'colors' | 'handles' | 'shopping' | null
 
-const PANEL_TITLE: Record<Exclude<Panel, null>, string> = { variants: 'Варианти', colors: 'Цветове', handles: 'Дръжки' }
+const PANEL_TITLE: Record<Exclude<Panel, null>, string> = {
+  variants: 'Варианти',
+  colors: 'Цветове',
+  handles: 'Дръжки',
+  shopping: 'Списък за пазаруване',
+}
 
 /**
  * The colours a client may pick: Kronospan decors with a photo, and Kastamonu ones (a plain colour
@@ -188,6 +198,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const [studio, setStudio] = useState<RoomStudio | null>(null)
   const [walk, setWalk] = useState(true)
   const [lampOn, setLampOn] = useState(true)
+  // A new quality builds the 3D room again from the start.
+  const graphics = useGraphicsQuality()
   const [night, setNight] = useState(false)
   const [blindsDown, setBlindsDown] = useState(true)
   const [panel, setPanel] = useState<Panel>(null)
@@ -341,6 +353,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       >
         <Blinds className="h-4 w-4" />
       </BarButton>
+      <PhotoShotButton
+        getStudio={() => studio}
+        className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm"
+      />
+      <GraphicsQualityButton className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 md:px-2.5 md:py-2 md:text-sm" />
       <BarButton
         on={anyOpen}
         label={anyOpen ? 'Затвори всички' : 'Отвори всички'}
@@ -380,6 +397,16 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       <BarButton on={panel === 'handles'} label="Дръжки" onClick={() => setPanel((now) => (now === 'handles' ? null : 'handles'))}>
         <GripHorizontal className="h-4 w-4" />
       </BarButton>
+      {share.shopping && (
+        <BarButton
+          on={panel === 'shopping'}
+          label="Материали"
+          title="Списък за пазаруване с цените: плочи, кант, фурнитура"
+          onClick={() => setPanel((now) => (now === 'shopping' ? null : 'shopping'))}
+        >
+          <ShoppingCart className="h-4 w-4" />
+        </BarButton>
+      )}
       {canFull && (
         <BarButton on={full} label={full ? 'Изход' : 'Цял екран'} title="Цял екран" onClick={toggleFull}>
           {full ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
@@ -578,6 +605,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     <div className="fixed inset-0 flex flex-col bg-[#c9d3dc] text-neutral-900 md:flex-row" role="region" aria-label="Стая">
       <div className="relative min-h-0 min-w-0 flex-1">
         <RoomPhoto
+          key={graphics}
           room={share.room}
           cabinets={cabinets}
           finishes={finishes}
@@ -587,6 +615,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           walk={walk}
           onStudio={setStudio}
           sizes={false}
+          photoButton={false}
         />
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:flex-nowrap">
           {bar}
@@ -751,7 +780,13 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
               <X className="h-5 w-5" />
             </button>
           </div>
-          {panel === 'variants' ? variantsPanel : panel === 'colors' ? colorsPanel : handlesPanel}
+          {panel === 'variants'
+            ? variantsPanel
+            : panel === 'colors'
+              ? colorsPanel
+              : panel === 'shopping' && share.shopping
+                ? <ShoppingListView list={share.shopping} />
+                : handlesPanel}
         </aside>
       )}
     </div>

@@ -18,12 +18,13 @@ import {
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import { STEEL, type SceneSolid } from '@/lib/cabinets/scene-solids'
-import { boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
+import { boardGeometry, boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
 import { doorKey, doorMatrix, type DoorSolid } from '@/lib/view3d/door-pose'
 import { addEuropeanHinge, type HingeRig } from '@/lib/view3d/hinge'
 import { addPull, fitPullLength } from '@/lib/view3d/pull'
 import { taraPull } from '@/lib/cabinets/pulls'
 import { EDGE_BAND_COLORS, type EdgeBand } from '@/lib/cabinets/edge-bands'
+import { shadeCabinetInside } from '@/lib/view3d/cavity'
 
 /** How thick the coloured edge stands off the board in 3D, so it shows from any side. */
 const BAND_MM = 1.6
@@ -154,7 +155,7 @@ function addBox(
   anisotropy: number,
   bin: Disposable[],
 ) {
-  const geo = new BoxGeometry(solid.w, solid.h, solid.d)
+  const geo = solid.mirrorGlass || solid.metal ? new BoxGeometry(solid.w, solid.h, solid.d) : boardGeometry(solid.w, solid.h, solid.d)
   const mesh = new Mesh(
     geo,
     solid.mirrorGlass
@@ -213,7 +214,7 @@ function addDoor(
   group.matrixAutoUpdate = false
   parent.add(group)
 
-  const geo = new BoxGeometry(solid.width, solid.height, solid.thickness)
+  const geo = boardGeometry(solid.width, solid.height, solid.thickness)
   const board = new Mesh(
     geo,
     boardMaterials(solid.color, sheet, solid.width, solid.height, solid.thickness, anisotropy, bin),
@@ -546,6 +547,8 @@ export function buildCabinet(
   sheets: ReadonlyMap<string, DecorSheet>,
   anisotropy: number,
   bin: Disposable[],
+  /** Darker inside the carcass toward the back. Off for loose pieces (the assembly film). */
+  insideShade = true,
 ): { doors: AnimatedDoor[]; drawers: AnimatedDrawer[] } {
   const doors: AnimatedDoor[] = []
   const drawers: AnimatedDrawer[] = []
@@ -572,5 +575,6 @@ export function buildCabinet(
   for (const [id, bucket] of buckets) {
     drawers.push(addDrawer(parent, id, bucket.travel, bucket.parts, sheets, anisotropy, bin))
   }
+  if (insideShade) shadeCabinetInside(parent, solids)
   return { doors, drawers }
 }

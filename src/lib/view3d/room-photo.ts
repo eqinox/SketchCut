@@ -28,7 +28,7 @@ import {
   CylinderGeometry,
   Shape,
   ShapeGeometry,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
   PlaneGeometry,
@@ -50,6 +50,8 @@ import { attachWalker, type WalkBox } from '@/lib/view3d/walk'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { addDimensions, addOverallDimensions } from '@/lib/view3d/dimensions'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { shootPhoto } from '@/lib/view3d/photo-shot'
+import { graphicsQuality, makePictureDrawer, qualityPixelRatio, qualityShadowSize } from '@/lib/view3d/quality'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
@@ -117,7 +119,18 @@ export type FloorRect = { x: number; y: number; w: number; d: number }
 /** Lamp on or off, day or night, and the windows' blinds down (true) or up. */
 export type RoomLighting = { lamp: boolean; night: boolean; blinds?: boolean }
 
+export type RoomView = { camera: [number, number, number]; target: [number, number, number]; fov: number }
+
 export type RoomStudio = {
+  /**
+   * A still photo of the current view, better than the live picture: soft shadows, smooth edges,
+   * shaded corners. Takes a few seconds; `onProgress` gets 0..1. Null when it could not be made.
+   */
+  photo(onProgress?: (done: number) => void): Promise<Blob | null>
+  /** Where the camera stands and looks, in scene mm, to send along with a question about the picture. */
+  view(): RoomView
+  /** Puts the camera back where `view()` said, to see the same picture. */
+  setView(view: RoomView): void
   setRoom(
     room: RoomPlan,
     placements: RoomPlacement[],
@@ -371,6 +384,46 @@ function slats(): CanvasTexture {
   return slatTexture
 }
 
+/**
+ * Fine plaster: grey noise the walls and the ceiling take as a faint relief, so they are not
+ * flat plastic. One square is 600 mm. Not on the light setting.
+ */
+let plaster: CanvasTexture | null = null
+function plasterTexture(): CanvasTexture {
+  if (plaster) return plaster
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 256
+  const ctx = canvas.getContext('2d')
+  if (ctx) {
+    const image = ctx.createImageData(256, 256)
+    let seed = 7
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647
+      return (seed & 0xffff) / 0xffff
+    }
+    // Two layers: fine grain, and soft blotches of a trowel four times larger.
+    const coarse: number[] = []
+    for (let i = 0; i < 64 * 64; i++) coarse.push(rand())
+    for (let y = 0; y < 256; y++) {
+      for (let x = 0; x < 256; x++) {
+        const c = coarse[((y >> 2) % 64) * 64 + ((x >> 2) % 64)]!
+        const v = 128 + (rand() - 0.5) * 70 + (c - 0.5) * 40
+        const at = (y * 256 + x) * 4
+        image.data[at] = v
+        image.data[at + 1] = v
+        image.data[at + 2] = v
+        image.data[at + 3] = 255
+      }
+    }
+    ctx.putImageData(image, 0, 0)
+  }
+  plaster = new CanvasTexture(canvas)
+  plaster.wrapS = RepeatWrapping
+  plaster.wrapT = RepeatWrapping
+  return plaster
+}
+
 function wallMaterial(color: string) {
   return new MeshStandardMaterial({
     color,
@@ -385,14 +438,14 @@ function wallMaterial(color: string) {
  * with daylight from a window on the left wall.
  */
 export function mountRoomStudio(host: HTMLElement): RoomStudio {
-  const renderer = new WebGLRenderer({ antialias: true, alpha: false })
-  // 1.5 is sharp enough on any screen and much lighter than 2 or 3.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  const quality = graphicsQuality()
+  const renderer = new WebGLRenderer({ antialias: quality !== 'low', alpha: false })
+  renderer.setPixelRatio(qualityPixelRatio(quality))
   renderer.outputColorSpace = SRGBColorSpace
   renderer.toneMapping = ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.08
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = PCFSoftShadowMap
+  renderer.shadowMap.enabled = quality !== 'low'
+  renderer.shadowMap.type = PCFShadowMap
   // Shadows do not change when only the camera turns, so they are worked out again only when
   // something in the scene changes (see the render loop).
   renderer.shadowMap.autoUpdate = false
@@ -426,6 +479,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   pmrem.dispose()
 
   const camera = new PerspectiveCamera(38, 1, 30, 80000)
+  const picture = makePictureDrawer(renderer, scene, camera, quality)
   const controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.dampingFactor = 0.08
@@ -468,7 +522,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   // through the opening.
   const sun = new DirectionalLight(0xfff3e2, 1.2)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.setScalar(qualityShadowSize(quality, 2048))
+  sun.shadow.radius = quality === 'high' ? 4 : 2
   sun.shadow.bias = -0.00025
   sun.shadow.normalBias = 6
   // The soft glow of the sky from the window opening itself.
@@ -476,10 +531,17 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   // The ceiling lamp in the middle of the room: a round fitting and a warm light under it.
   const lamp = new PointLight(0xffe2b8, 5e6, 0, 2)
   lamp.castShadow = true
-  lamp.shadow.mapSize.set(1024, 1024)
-  lamp.shadow.camera.near = 40
+  lamp.shadow.mapSize.setScalar(qualityShadowSize(quality, 1024))
+  // A lamp is not a point: its shadows fade at the edge (about 1–2 cm under a shelf) instead of
+  // cutting from black to white. And the white walls throw light back into them, so they are
+  // never quite black.
+  lamp.shadow.radius = quality === 'high' ? 14 : 8
+  lamp.shadow.intensity = 0.8
+  // The depth bias is tiny: a larger one let the light in 3–4 cm under every shelf, where the
+  // shelf meets the back. Nothing stands closer than 10 cm to the lamp, so the near plane is there.
+  lamp.shadow.camera.near = 100
   lamp.shadow.camera.far = 30000
-  lamp.shadow.bias = -0.0005
+  lamp.shadow.bias = -0.00003
   lamp.shadow.normalBias = 4
   const lampGeo = new CylinderGeometry(170, 190, 55, 48)
   const lampMat = new MeshStandardMaterial({ color: '#f7f5f0', emissive: '#fff1d6', emissiveIntensity: 1.6, roughness: 0.6 })
@@ -518,6 +580,18 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
   const walls = wallMaterial('#f3efe6')
   const ceilingMat = new MeshStandardMaterial({ color: '#f6f4f0', roughness: 0.94, metalness: 0, envMapIntensity: 0.15 })
+  // Medium and strong: plaster relief on the walls and ceiling, the board joints sunk into the floor.
+  const relief = quality !== 'low'
+  const ceilingPlaster = relief ? plasterTexture().clone() : null
+  if (relief) {
+    // The walls are measured in mm: one square of plaster every 600 mm.
+    const wallPlaster = plasterTexture().clone()
+    wallPlaster.repeat.set(1 / 600, 1 / 600)
+    walls.bumpMap = wallPlaster
+    walls.bumpScale = quality === 'high' ? 1.2 : 0.8
+    ceilingMat.bumpMap = ceilingPlaster
+    ceilingMat.bumpScale = 0.6
+  }
   const trimMat = new MeshStandardMaterial({ color: '#f7f4ef', roughness: 0.72, metalness: 0 })
   const frameMat = new MeshStandardMaterial({ color: '#f4f1eb', roughness: 0.55, metalness: 0 })
   const glassMat = new MeshStandardMaterial({
@@ -824,6 +898,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const width = host.clientWidth || 960
     const height = host.clientHeight || 640
     renderer.setSize(width, height, false)
+    picture.setSize(width, height)
     labels.setSize(width, height)
     camera.aspect = width / Math.max(1, height)
     camera.updateProjectionMatrix()
@@ -833,9 +908,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   resize()
 
   let last = performance.now()
+  // While a photo is being made, the live picture waits: the photo uses the same drawing board.
+  let shooting = false
   const tick = (now: number) => {
     if (disposed) return
     frame = requestAnimationFrame(tick)
+    if (shooting) return
     const delta = Math.min(0.05, (now - last) / 1000)
     last = now
     let moving = false
@@ -896,7 +974,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         mirrorsAgainAt = mirrorsDirty ? now + 1500 : 0
         mirrorsDirty = false
       }
-      renderer.render(scene, camera)
+      picture.draw()
       labels.render(scene, camera)
       lastDraw = now
     }
@@ -2263,6 +2341,11 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         floorMat.color.set('#ffffff')
         tex.repeat.set(width / 1200, depth / 1200)
       }
+      if (relief) {
+        floorMat.bumpMap = floorMat.map
+        floorMat.bumpScale = quality === 'high' ? 2.5 : 1.5
+      }
+      ceilingPlaster?.repeat.set(width / 600, depth / 600)
       floorMat.needsUpdate = true
       // Walls: the wall's shape is in mm, so a texture repeat of 1/1000 puts one copy per metre.
       if (room.wallImage) {
@@ -2550,6 +2633,37 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    view() {
+      const round = (v: Vector3): [number, number, number] => [Math.round(v.x), Math.round(v.y), Math.round(v.z)]
+      return { camera: round(camera.position), target: round(controls.target), fov: camera.fov }
+    },
+    setView(next) {
+      userMoved = true
+      camera.position.set(...next.camera)
+      controls.target.set(...next.target)
+      camera.fov = next.fov
+      camera.updateProjectionMatrix()
+      controls.update()
+      invalidate(400)
+    },
+    async photo(onProgress) {
+      if (shooting || disposed) return null
+      shooting = true
+      try {
+        // The lamp's light comes from a small bulb area, the sun from a slightly blurred disc: soft edges, no doubled shadows.
+        const lights = [
+          ...(lamp.visible ? [{ light: lamp, spread: 70 }] : []),
+          ...(hasWindow && sun.intensity > 0 ? [{ light: sun, spread: sun.position.distanceTo(sun.target.position) * 0.008 }] : []),
+        ]
+        return await shootPhoto({ renderer, scene, camera, lights, quality, onProgress, cancelled: () => disposed })
+      } catch {
+        return null
+      } finally {
+        shooting = false
+        shadowUntil = performance.now() + 400
+        invalidate(600)
+      }
+    },
     dispose() {
       disposed = true
       stopSticks()
@@ -2585,6 +2699,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       for (const item of bin) item.dispose()
       floor.geometry.dispose()
       floorMat.dispose()
+      walls.bumpMap?.dispose()
+      ceilingPlaster?.dispose()
       walls.dispose()
       ceilingMat.dispose()
       trimMat.dispose()
@@ -2602,6 +2718,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       env.dispose()
       lampGeo.dispose()
       lampMat.dispose()
+      picture.dispose()
       renderer.dispose()
       if (labels.domElement.parentElement === host) host.removeChild(labels.domElement)
       if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement)

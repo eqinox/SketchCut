@@ -62,7 +62,6 @@ import {
   PART_COLOR_FIELDS,
   SHELF_PINS_PER_SHELF,
   SLIDE_KIND_LABEL,
-  SLIDES_PER_DRAWER,
   eligibleSlideLengths,
   frontDoorOverhang,
   SLIDE_REAR_CLEARANCE_MM,
@@ -7130,13 +7129,11 @@ function CabinetDialogForm({
                 return (
                   <>
                     {SLIDE_KIND_LABEL[fit.slideKind]} · {fit.slideLength} мм ·{' '}
-                    {SLIDES_PER_DRAWER * counts.drawerCount} бр. ×{' '}
+                    {counts.drawerCount} чифт ×{' '}
                     {formatEur(slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware))} ={' '}
                     <strong>
                       {formatEur(
-                        slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware)
-                          * SLIDES_PER_DRAWER
-                          * counts.drawerCount,
+                        slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware) * counts.drawerCount,
                       )}
                     </strong>
                     {eligibleSlideLengths(slideDepth, fit.slideKind).length === 0

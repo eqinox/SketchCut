@@ -103,6 +103,39 @@ export function panelEdgeMeters(panel: GeneratedPanel): { mm2: number; mm05: num
   return { mm2: (mm2 * q) / 1000, mm05: (mm05 * q) / 1000 }
 }
 
+/** Extra edge for trimming the ends: every piece needs a little more than its length. */
+export const EDGE_RESERVE = 0.1
+
+/**
+ * Edge to buy for this many metres on the pieces: 10% more for the ends, then up to whole tens
+ * (24 m → 30 m), as the workshop buys it.
+ */
+export function edgeToBuyMeters(meters: number): number {
+  if (!(meters > 0)) return 0
+  return Math.ceil((meters * (1 + EDGE_RESERVE) - 1e-9) / 10) * 10
+}
+
+/**
+ * The edge to buy for these pieces, by thickness and by the decor of the pieces it goes on: each
+ * colour is a roll of its own.
+ */
+export function edgePurchases(
+  panels: GeneratedPanel[],
+): { kind: 'mm2' | 'mm05'; finishId: string | undefined; meters: number; buyMeters: number }[] {
+  const out = new Map<string, { kind: 'mm2' | 'mm05'; finishId: string | undefined; meters: number; buyMeters: number }>()
+  for (const panel of panels.filter((p) => (!p.excludeFromCutting || p.billEdges) && p.material !== 'hardboard')) {
+    const run = panelEdgeMeters(panel)
+    for (const kind of ['mm2', 'mm05'] as const) {
+      if (!(run[kind] > 0)) continue
+      const key = `${kind}|${panel.finishId ?? ''}`
+      const prev = out.get(key)
+      if (prev) prev.meters += run[kind]
+      else out.set(key, { kind, finishId: panel.finishId, meters: run[kind], buyMeters: 0 })
+    }
+  }
+  return [...out.values()].map((row) => ({ ...row, buyMeters: edgeToBuyMeters(row.meters) }))
+}
+
 export function hourlyRateEur(dailyRateEur: number): number {
   if (!dailyRateEur || dailyRateEur <= 0) return 0
   return dailyRateEur / WORK_HOURS_PER_DAY

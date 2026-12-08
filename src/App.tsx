@@ -789,6 +789,17 @@ function App() {
 
   const canGenerate = parts.length > 0
 
+  // The shopping list of the whole project: printed here, or sent with the client's link.
+  const makeShoppingList = () =>
+    buildShoppingList({
+      cabinets,
+      sheets,
+      finishes: settings.boardFinishes,
+      settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
+      chipboard: packingResult,
+      hardboard: hardboardResult,
+    })
+
   return (
     <div className="flex min-h-dvh flex-col">
       <DbErrorBanner error={dbError} onDismiss={() => setDbError(null)} />
@@ -878,19 +889,18 @@ function App() {
         </div>
 
         <CabinetsPanel
-          onPrintShoppingList={(withPrices) =>
-            printShoppingList(
-              buildShoppingList({
-                cabinets,
-                sheets,
-                finishes: settings.boardFinishes,
-                settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
-                chipboard: packingResult,
-                hardboard: hardboardResult,
-              }),
-              { withPrices },
-            )
-          }
+          onPrintShoppingList={(withPrices) => printShoppingList(makeShoppingList(), { withPrices })}
+          cuttingPlans={{ chipboard: packingResult, hardboard: hardboardResult }}
+          getShoppingCheck={() => ({
+            list: makeShoppingList(),
+            // The sheet counts come from the cutting plan when it has been made.
+            cuttingPlan: {
+              chipboard: packingResult
+                ? packingResult.sheets.map((sheet) => ({ finishId: sheet.finishId ?? null }))
+                : null,
+              hardboardSheets: hardboardResult ? hardboardResult.sheets.length : null,
+            },
+          })}
           cabinets={cabinets}
           sheets={sheets}
           dailyRateEur={dailyRateEur}
@@ -940,7 +950,7 @@ function App() {
           onApplyClientChoices={handleClientChoices}
           onShowVariant={handleShowVariant}
           projectPriceEur={projectPrice}
-          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur }}
+          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur, shoppingList: makeShoppingList }}
         />
 
         <div className="flex flex-wrap gap-3">

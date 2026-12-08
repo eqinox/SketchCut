@@ -1,4 +1,6 @@
 import {
+  BoxGeometry,
+  type BufferGeometry,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   RepeatWrapping,
@@ -7,7 +9,9 @@ import {
   TextureLoader,
   type Material,
 } from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import type { DecorSheet } from '@/lib/finish-photo'
+import { graphicsQuality } from '@/lib/view3d/quality'
 import { HARDBOARD_EDGE_COLOR } from '@/lib/cabinets/colors'
 
 const METAL = new Set(['#c5cad3', '#94a3b8', '#8b919a', '#9aa3ad'])
@@ -50,10 +54,25 @@ function faceTexture(sheet: DecorSheet, faceW: number, faceH: number, anisotropy
 }
 
 function laminate(color: string, map: Texture | undefined, bin: Disposable[]) {
+  const quality = graphicsQuality()
+  // Light: the plain material, no lacquer layer to work out.
+  if (quality === 'low') {
+    const plain = new MeshStandardMaterial({
+      color: map ? '#ffffff' : color,
+      ...(map ? { map } : {}),
+      roughness: 0.42,
+      metalness: 0.03,
+      envMapIntensity: 0.72,
+    })
+    bin.push({ dispose: () => plain.dispose() })
+    return plain
+  }
   const mat = new MeshPhysicalMaterial({
     color: map ? '#ffffff' : color,
     // Only with a photo: three.js warns on every board given `map: undefined`, thousands of times.
     ...(map ? { map } : {}),
+    // Strong: the decor's own grain as a faint relief, so the light catches the pores of the board.
+    ...(map && quality === 'high' ? { bumpMap: map, bumpScale: 0.35 } : {}),
     roughness: 0.38,
     metalness: 0.03,
     clearcoat: 0.2,
@@ -84,6 +103,16 @@ export function metalMaterial(color: string | number, bin: Disposable[], roughne
   })
   bin.push({ dispose: () => mat.dispose() })
   return mat
+}
+
+/**
+ * A board's shape. On the strong setting its edges are rounded off by a hair, as an edge band is,
+ * so they catch the light; otherwise a sharp box.
+ */
+export function boardGeometry(w: number, h: number, d: number): BufferGeometry {
+  const thin = Math.min(w, h, d)
+  if (graphicsQuality() !== 'high' || thin < 8) return new BoxGeometry(w, h, d)
+  return new RoundedBoxGeometry(w, h, d, 2, Math.min(1.5, thin / 8))
 }
 
 export function isMetalColor(color: string) {
@@ -123,6 +152,8 @@ export function boardMaterials(
 
   // Hardboard: its cut edge is the pale fibre, the far face (the back's outside, a bottom's underside) bare.
   const band = rearColor ? matte(HARDBOARD_EDGE_COLOR, bin) : laminate(color, undefined, bin)
+  // The edge band is the same decor as the board: its grain runs along the edge.
+  const decorEdges = !!sheet && !rearColor && graphicsQuality() !== 'low'
   const broad = new Map<number, Material>()
   for (const index of big) {
     if (rearColor && index === big[1]) {
@@ -138,5 +169,11 @@ export function boardMaterials(
     broad.set(index, laminate(color, map, bin))
   }
 
-  return [0, 1, 2, 3, 4, 5].map((index) => broad.get(index) ?? band)
+  return [0, 1, 2, 3, 4, 5].map((index) => {
+    const face = broad.get(index)
+    if (face) return face
+    if (!decorEdges) return band
+    const [faceW, faceH] = faceSize[index]!
+    return laminate(color, faceTexture(sheet!, faceW, faceH, anisotropy, bin), bin)
+  })
 }

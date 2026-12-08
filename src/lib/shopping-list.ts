@@ -1,7 +1,7 @@
 import { generateCabinet, getCabinetType, scaleCabinetResult, type CabinetInstance } from '@/lib/cabinets'
 import { isCombinationType } from '@/lib/cabinets/compose'
-import { groupBuyoutDoors, panelEdgeMeters } from '@/lib/cabinets/estimate'
-import { EDGE_PRICE_MM05_EUR, EDGE_PRICE_MM2_EUR, referenceSheet } from '@/lib/cabinets/materials'
+import { edgePurchases, groupBuyoutDoors } from '@/lib/cabinets/estimate'
+import { EDGE_PRICE_MM05_EUR, EDGE_PRICE_MM2_EUR, plannedSheetCount, referenceSheet, sheetsToBuy } from '@/lib/cabinets/materials'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { FASTENERS } from '@/lib/cabinets/hardware'
 import type { GeneratedPanel, HardwareItem } from '@/lib/cabinets/types'
@@ -33,9 +33,6 @@ export interface ShoppingList {
   /** Some rows have no price, so the sum is short of them. */
   missingPrices: boolean
 }
-
-/** Extra edge for trimming the ends: every piece needs a little more than its length. */
-const EDGE_RESERVE = 0.1
 
 function meters(value: number): string {
   return `${value.toFixed(1).replace('.', ',')} м`
@@ -107,21 +104,6 @@ function mergeHardware(items: HardwareItem[]): ShoppingRow[] {
     }))
 }
 
-function sheetCount(
-  result: PackingResult | null,
-  matches: (sheet: PackingResult['sheets'][number]) => boolean,
-): number | null {
-  if (!result || result.sheets.length === 0) return null
-  return result.sheets.filter(matches).length
-}
-
-function estimateSheets(areaM2: number, width: number, height: number): number {
-  const sheetM2 = (width * height) / 1_000_000
-  if (!(sheetM2 > 0) || !(areaM2 > 0)) return 0
-  // The cut wastes some board; without a cutting plan count a little over the bare area.
-  return Math.max(1, Math.ceil((areaM2 * 1.15) / sheetM2))
-}
-
 function areaM2(panels: GeneratedPanel[]): number {
   return panels.reduce((sum, panel) => sum + (panel.width * panel.height * panel.quantity) / 1_000_000, 0)
 }
@@ -177,8 +159,8 @@ export function buildShoppingList(input: {
   for (const id of finishIds) {
     const own = chip.filter((panel) => panel.finishId === id)
     const sheet = id ? sheetForFinish(sheets, id, finishes) : referenceSheet(sheets, 'chipboard')
-    const planned = sheetCount(input.chipboard, (packed) => (packed.finishId ?? undefined) === id)
-    const count = planned != null && planned > 0 ? planned : estimateSheets(areaM2(own), sheet.width, sheet.height)
+    const planned = plannedSheetCount(input.chipboard, id)
+    const count = sheetsToBuy(areaM2(own), sheet.width, sheet.height, planned)
     boardRows.push({
       name: `ПДЧ ${finishName(id, finishes)}`,
       qty: `${count} бр.`,
@@ -189,8 +171,8 @@ export function buildShoppingList(input: {
   const back = cut.filter((panel) => panel.material === 'hardboard')
   if (back.length > 0) {
     const sheet = referenceSheet(sheets, 'hardboard')
-    const planned = sheetCount(input.hardboard, () => true)
-    const count = planned != null && planned > 0 ? planned : estimateSheets(areaM2(back), sheet.width, sheet.height)
+    const planned = plannedSheetCount(input.hardboard, null)
+    const count = sheetsToBuy(areaM2(back), sheet.width, sheet.height, planned)
     boardRows.push({
       name: 'Фазер 3 мм',
       qty: `${count} бр.`,
@@ -201,32 +183,21 @@ export function buildShoppingList(input: {
   if (boardRows.length > 0) sections.push({ title: 'Плочи', rows: boardRows })
 
   // Edge, by thickness and by the decor of the pieces it goes on.
-  const edge = new Map<string, { label: string; m: number; unitEur: number }>()
   const edgeUnit = {
     mm2: input.settings.hardware.edgeMm2Eur ?? EDGE_PRICE_MM2_EUR,
     mm05: input.settings.hardware.edgeMm05Eur ?? EDGE_PRICE_MM05_EUR,
   }
-  for (const panel of panels.filter((p) => (!p.excludeFromCutting || p.billEdges) && p.material !== 'hardboard')) {
-    const run = panelEdgeMeters(panel)
-    const decor = finishName(panel.finishId, finishes)
-    for (const [kind, value, unitEur] of [
-      ['2 мм', run.mm2, edgeUnit.mm2],
-      ['0,5 мм', run.mm05, edgeUnit.mm05],
-    ] as const) {
-      if (!(value > 0)) continue
-      const key = `${kind}|${decor}`
-      const prev = edge.get(key)
-      if (prev) prev.m += value
-      else edge.set(key, { label: `Кант ${kind} · ${decor}`, m: value, unitEur })
-    }
-  }
-  const edgeRows = [...edge.values()]
+  const edgeRows = edgePurchases(panels)
+    .map((row) => ({
+      label: `Кант ${row.kind === 'mm2' ? '2 мм' : '0,5 мм'} · ${finishName(row.finishId, finishes)}`,
+      ...row,
+    }))
     .sort((a, b) => a.label.localeCompare(b.label, 'bg'))
     .map((row) => ({
       name: row.label,
-      qty: `${Math.ceil(row.m * (1 + EDGE_RESERVE))} м`,
-      priceEur: row.unitEur > 0 ? Math.ceil(row.m * (1 + EDGE_RESERVE)) * row.unitEur : null,
-      note: `по детайлите ${meters(row.m)} + 10% за краищата`,
+      qty: `${row.buyMeters} м`,
+      priceEur: edgeUnit[row.kind] > 0 ? row.buyMeters * edgeUnit[row.kind] : null,
+      note: `по детайлите ${meters(row.meters)} + 10% за краищата, закръглено нагоре до 10 м`,
     }))
   if (edgeRows.length > 0) sections.push({ title: 'Кант', rows: edgeRows })
 
@@ -256,12 +227,51 @@ export function buildShoppingList(input: {
   }
 }
 
+/** The sum of the known prices in one section. */
+export function sectionSumEur(section: ShoppingSection): number {
+  return section.rows.reduce((sum, row) => sum + (row.priceEur ?? 0), 0)
+}
+
+/** A list that came with a client link: only what is well formed is kept. */
+export function parseShoppingList(raw: unknown): ShoppingList | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const row = raw as Record<string, unknown>
+  const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '')
+  const sections: ShoppingSection[] = []
+  for (const item of Array.isArray(row.sections) ? row.sections.slice(0, 20) : []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const section = item as Record<string, unknown>
+    const rows: ShoppingRow[] = []
+    for (const line of Array.isArray(section.rows) ? section.rows.slice(0, 300) : []) {
+      if (!line || typeof line !== 'object' || Array.isArray(line)) continue
+      const cells = line as Record<string, unknown>
+      const name = text(cells.name, 200)
+      if (!name) continue
+      const price = typeof cells.priceEur === 'number' && Number.isFinite(cells.priceEur) ? cells.priceEur : null
+      const note = text(cells.note, 400)
+      rows.push({ name, qty: text(cells.qty, 40), priceEur: price, ...(note ? { note } : {}) })
+    }
+    if (rows.length > 0) sections.push({ title: text(section.title, 80) || 'Други', rows })
+  }
+  if (sections.length === 0) return undefined
+  const rows = sections.flatMap((section) => section.rows)
+  return {
+    cabinets: Array.isArray(row.cabinets) ? row.cabinets.slice(0, 60).map((line) => text(line, 200)).filter(Boolean) : [],
+    sections,
+    totalEur: rows.reduce((sum, line) => sum + (line.priceEur ?? 0), 0),
+    missingPrices: rows.some((line) => line.priceEur == null),
+  }
+}
+
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 }
 
 /** Opens the list on an A4 page, ready to print, with a box to tick for each thing. */
-export function printShoppingList(list: ShoppingList, options: { withPrices: boolean } = { withPrices: false }): void {
+export function printShoppingList(
+  list: ShoppingList,
+  options: { withPrices: boolean; forClient?: boolean } = { withPrices: false },
+): void {
   const priced = options.withPrices
   const price = (row: ShoppingRow) =>
     priced ? `<td class="price">${row.priceEur != null ? escapeHtml(formatEur(row.priceEur)) : '—'}</td>` : ''
@@ -288,7 +298,7 @@ export function printShoppingList(list: ShoppingList, options: { withPrices: boo
       </table>`,
     )
     .join('')
-  const sectionSum = (section: ShoppingSection) => section.rows.reduce((sum, row) => sum + (row.priceEur ?? 0), 0)
+  const sectionSum = sectionSumEur
   const total = priced
     ? `<div class="total">
         ${list.sections
@@ -296,7 +306,11 @@ export function printShoppingList(list: ShoppingList, options: { withPrices: boo
           .map((section) => `<div><span>${escapeHtml(section.title)}</span><span>${escapeHtml(formatEur(sectionSum(section)))}</span></div>`)
           .join('')}
         <div class="sum"><span>Общо</span><span>${escapeHtml(formatEur(list.totalEur))}</span></div>
-        <p class="note">Цените са за това, което купуваш: цели плочи и кант с резерв. Затова са повече от „Обща цена“ при шкафовете, където се смята само изразходваното.${list.missingPrices ? ' Редовете с „—“ нямат цена и не влизат в сбора.' : ''}</p>
+        <p class="note">${
+          options.forClient
+            ? 'Цените са за материала: цели плочи и кант с резерв, без изработката.'
+            : 'Цените са за това, което купуваш: цели плочи и кант с резерв, закръглен до 10 м. Капарото при шкафовете е по същия начин.'
+        }${list.missingPrices ? ' Редовете с „—“ нямат цена и не влизат в сбора.' : ''}</p>
       </div>`
     : ''
   win.document.write(`<!DOCTYPE html>

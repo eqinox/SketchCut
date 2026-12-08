@@ -676,7 +676,7 @@ export function SettingsDialog({
           </div>
 
           <div className="rounded-md border border-[var(--color-border)] p-4">
-            <h3 className="mb-3 font-medium">Водачи (€/бр. по дължина)</h3>
+            <h3 className="mb-3 font-medium">Водачи (€ за чифт по дължина)</h3>
             <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
               2 водача на чекмедже. Плавно прибиране: +4 винтчета 3.5×16 на водач за перките.
             </p>

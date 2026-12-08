@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Box, ChevronDown, ChevronUp, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, ClipboardCopy, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -34,7 +34,7 @@ import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
 import type { AssemblyTimeSettings } from '@/lib/assembly-time'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
 import type { RoomPlan } from '@/lib/room'
-import type { Sheet } from '@/types'
+import type { PackingResult, Sheet } from '@/types'
 
 interface CabinetsPanelProps {
   cabinets: CabinetInstance[]
@@ -56,6 +56,10 @@ interface CabinetsPanelProps {
   editRequest?: { cabinetId: string; nonce: number } | null
   /** Prints the list of everything to buy for the project on one A4 page. */
   onPrintShoppingList?: (withPrices: boolean) => void
+  /** The shopping list and how its sheet counts came about, for „Копирай за Claude“. */
+  getShoppingCheck?: () => unknown
+  /** The cutting plans, when made: the deposit buys as many sheets as they use. */
+  cuttingPlans?: { chipboard: PackingResult | null; hardboard: PackingResult | null }
 }
 
 /** Whether the printed shopping list shows the prices; kept on this device. */
@@ -76,8 +80,11 @@ export function CabinetsPanel({
   room,
   editRequest = null,
   onPrintShoppingList,
+  getShoppingCheck,
+  cuttingPlans,
 }: CabinetsPanelProps) {
   const [open, setOpen] = useState(false)
+  const [copiedPrice, setCopiedPrice] = useState(false)
   const [listPrices, setListPrices] = useState(() => {
     try {
       return localStorage.getItem(LIST_PRICES_KEY) === '1'
@@ -184,8 +191,56 @@ export function CabinetsPanel({
           dailyRateEur,
           sheets,
           settings.hardware,
+          cuttingPlans,
         )
       : null
+
+  // Everything behind the deposit and the shopping list, to compare them line by line.
+  const copyPriceForClaude = async () => {
+    if (!breakdown) return
+    const h = settings.hardware
+    const data = {
+      sketchcutPrice: 1,
+      deposit: breakdown.depositEur,
+      total: breakdown.totalEur,
+      sections: breakdown.sections.map((section) => ({
+        title: section.title,
+        subtotal: section.subtotalEur,
+        intro: section.intro,
+        lines: section.lines.map((line) => [line.label, line.hint ?? '', line.amountEur]),
+      })),
+      shopping: getShoppingCheck?.() ?? null,
+      settings: {
+        billWholeSheets: h.billWholeSheets,
+        billWholeHardboardSheets: h.billWholeHardboardSheets,
+        skipBoardAndEdgeCost: h.skipBoardAndEdgeCost,
+        edgeMm2Eur: h.edgeMm2Eur,
+        edgeMm05Eur: h.edgeMm05Eur,
+        externalDoors: h.externalDoors,
+      },
+      sheets,
+      cabinets: cabinets.map((cabinet) => ({
+        name: cabinet.name,
+        typeId: cabinet.typeId,
+        quantity: cabinet.quantity,
+        params: cabinet.params,
+      })),
+    }
+    const text = `Капаро и списък за пазаруване от SketchCut:\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\``
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // Older phones: through a hidden text box.
+      const area = document.createElement('textarea')
+      area.value = text
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      area.remove()
+    }
+    setCopiedPrice(true)
+    window.setTimeout(() => setCopiedPrice(false), 2000)
+  }
 
   const buyoutOrder = collectBuyoutDoorOrderList(
     priced.map((row) => ({
@@ -699,6 +754,19 @@ export function CabinetsPanel({
                 С цени
               </label>
             </div>
+          )}
+          {breakdown && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              title="Копира капарото, цената по части и списъка за пазаруване, за да ги видя и сравня."
+              onClick={() => void copyPriceForClaude()}
+            >
+              <ClipboardCopy className="h-4 w-4" />
+              {copiedPrice ? 'Копирано' : 'Копирай за Claude'}
+            </Button>
           )}
         </div>
       )}

@@ -58,6 +58,9 @@ import { generateId } from '@/lib/utils'
 import { DraftNumber } from '@/components/DraftNumber'
 import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import { Button } from '@/components/ui/button'
+import { PhotoShotButton } from '@/components/PhotoShot'
+import { Loading3D } from '@/components/Loading3D'
+import { useTexturesLoading } from '@/lib/view3d/loading'
 import type { CabinetInstance } from '@/types'
 
 function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
@@ -250,7 +253,10 @@ export function RoomPhoto({
   selectedOpeningId,
   onSelectOpening,
   editOpenings = false,
+  photoButton = true,
 }: {
+  /** The „Снимка“ button over the picture. Off where the page has its own. */
+  photoButton?: boolean
   room: RoomPlan
   cabinets: CabinetInstance[]
   finishes: BoardFinish[]
@@ -363,6 +369,8 @@ export function RoomPhoto({
     })
   }, [])
 
+  // Which decor list the boards were last made from, to tell when they are still coming.
+  const [sheetsDone, setSheetsDone] = useState('')
   const sheetKey = finishes.map((finish) => `${finish.color}\n${finish.image ?? ''}`).join('|')
   useEffect(() => {
     let cancel = false
@@ -377,15 +385,25 @@ export function RoomPhoto({
     }
     void Promise.all([...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const))
       .then((pairs) => {
-        if (!cancel) setSheets(new Map(pairs))
+        if (cancel) return
+        setSheets(new Map(pairs))
+        setSheetsDone(sheetKey)
       })
       .catch(() => {
-        if (!cancel) setSheets(new Map())
+        if (cancel) return
+        setSheets(new Map())
+        setSheetsDone(sheetKey)
       })
     return () => {
       cancel = true
     }
   }, [sheetKey, finishes])
+  // Still coming: the decor photos, a cabinet's boards, or the floor and wall pictures.
+  const texturesLoading = useTexturesLoading()
+  const needsSheets = finishes.some((finish) => finish.color && finish.image)
+  const loading =
+    !failed &&
+    ((needsSheets && sheetsDone !== sheetKey) || placed.some(({ cabinet }) => !packs.has(cabinet.id)) || texturesLoading)
 
   useEffect(() => {
     const host = hostRef.current
@@ -398,6 +416,8 @@ export function RoomPhoto({
       return
     }
     studioRef.current = studio
+    // While developing: the copied view („Копирай за Claude“) can be put back from the console.
+    if (import.meta.env.DEV) (window as unknown as { __roomStudio?: RoomStudio }).__roomStudio = studio
     setReady(true)
     onStudioRef.current?.(studio)
     return () => {
@@ -703,6 +723,13 @@ export function RoomPhoto({
         ) : (
           <div ref={hostRef} className={`${heightClass ?? 'h-full'} w-full overflow-hidden rounded-md bg-[#c9d3dc]`} />
         )}
+        <Loading3D show={loading} />
+        {photoButton && !failed && (
+          <PhotoShotButton
+            getStudio={() => studioRef.current}
+            className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md bg-black/60 px-2.5 py-1.5 text-sm text-white shadow hover:bg-black/75 disabled:opacity-60"
+          />
+        )}
         {toolHint && (
           <p className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto w-fit max-w-[90%] rounded-md bg-black/65 px-3 py-1.5 text-center text-xs text-white">
             {toolHint}
@@ -728,8 +755,10 @@ export function RoomPhoto({
   return (
     <figure className="rounded-md border border-neutral-300 bg-white p-2">
       <figcaption className="mb-1 text-sm font-medium text-neutral-800">Снимка</figcaption>
-      {onChange && (
+      {(onChange || photoButton) && (
         <div className="mb-2 flex flex-wrap gap-1">
+          {onChange && (
+            <>
           {(
             [
               ['look', 'Оглед'],
@@ -753,15 +782,26 @@ export function RoomPhoto({
               {label}
             </Button>
           ))}
+            </>
+          )}
+          {photoButton && !failed && (
+            <PhotoShotButton
+              getStudio={() => studioRef.current}
+              className="ml-auto flex h-8 items-center gap-1.5 rounded-md bg-neutral-900 px-3 text-sm text-white hover:bg-neutral-800 disabled:opacity-60"
+            />
+          )}
         </div>
       )}
       {failed ? (
         <p className="py-8 text-center text-sm text-neutral-600">Браузърът не пуска 3D картината.</p>
       ) : (
-        <div
-          ref={hostRef}
-          className={`${heightClass ?? (tall ? 'h-[min(78vh,820px)]' : 'h-[640px]')} w-full overflow-hidden rounded-sm bg-[#c9d3dc]`}
-        />
+        <div className="relative rounded-sm">
+          <div
+            ref={hostRef}
+            className={`${heightClass ?? (tall ? 'h-[min(78vh,820px)]' : 'h-[640px]')} w-full overflow-hidden rounded-sm bg-[#c9d3dc]`}
+          />
+          <Loading3D show={loading} />
+        </div>
       )}
       <p className="mt-1 text-center text-[11px] text-neutral-500">
         {tool === 'look'

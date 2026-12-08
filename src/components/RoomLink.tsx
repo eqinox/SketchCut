@@ -44,6 +44,7 @@ export function RoomLink({
   const [note, setNote] = useState('')
   const [showPrice, setShowPrice] = useState(false)
   const [showBoardPrice, setShowBoardPrice] = useState(false)
+  const [showShoppingList, setShowShoppingList] = useState(false)
   const placed = room.pieces.length > 0
 
   const publish = async () => {
@@ -52,7 +53,7 @@ export function RoomLink({
     setNote('')
     setUrl('')
     try {
-      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice }, pricing)
+      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing)
       const result = await publishRoomShare(userId, share)
       setUrl(result.url)
       try {
@@ -72,7 +73,7 @@ export function RoomLink({
   const preview = () => {
     if (!placed) return
     try {
-      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice }, pricing))
+      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing))
       window.open(address, '_blank', 'noopener')
     } catch {
       setNote('Прегледът не се отвори.')
@@ -115,6 +116,16 @@ export function RoomLink({
             onChange={(event) => setShowBoardPrice(event.target.checked)}
           />
           Клиентът вижда цената на плочата, когато сменя цвета
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={showShoppingList}
+            disabled={!pricing?.shoppingList}
+            onChange={(event) => setShowShoppingList(event.target.checked)}
+          />
+          Клиентът вижда списъка за пазаруване с цените (плочи, кант, фурнитура)
         </label>
       </div>
       <div className="mt-2 flex flex-wrap gap-2">

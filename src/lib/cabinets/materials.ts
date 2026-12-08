@@ -1,4 +1,4 @@
-import type { BoardKind, Sheet } from '@/types'
+import type { BoardKind, PackingResult, Sheet } from '@/types'
 import { exactMm, formatMm } from '../utils'
 import type { RuleBlock, RuleSection } from './rule-text'
 import { KERF } from '@/lib/packing/types'
@@ -153,6 +153,27 @@ export function billedSheetCount(
   if (!billWholeSheets) return frac
   const rounded = Math.round(frac * 1e6) / 1e6
   return Math.max(1, Math.ceil(rounded - 1e-9))
+}
+
+/** The cut wastes some board: without a cutting plan, this much more than the bare area is bought. */
+export const SHEET_WASTE_RESERVE = 0.15
+
+/** Sheets of one colour that the cutting plan used, or null when there is no plan. */
+export function plannedSheetCount(plan: PackingResult | null | undefined, finishId?: string | null): number | null {
+  if (!plan || plan.sheets.length === 0) return null
+  const count = finishId === null ? plan.sheets.length : plan.sheets.filter((sheet) => (sheet.finishId ?? undefined) === finishId).length
+  return count > 0 ? count : null
+}
+
+/**
+ * Whole sheets to buy, the same in the deposit and the shopping list: as many as the cutting plan
+ * used, or without a plan the area with 15% for the cut, rounded up.
+ */
+export function sheetsToBuy(usedAreaM2: number, sheetWidth: number, sheetHeight: number, planned: number | null): number {
+  if (planned != null && planned > 0) return planned
+  const frac = sheetFraction(usedAreaM2, sheetWidth, sheetHeight)
+  if (!(frac > 0)) return 0
+  return Math.max(1, Math.ceil(Math.round(frac * (1 + SHEET_WASTE_RESERVE) * 1e6) / 1e6 - 1e-9))
 }
 
 /** Price of used board as a fraction of one full sheet, or of whole bought sheets. */
@@ -752,7 +773,7 @@ export function drawerRuleSection(): RuleSection {
           `При плавно прибиране вътрешните страници са с ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски, а дължината е водачът минус ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм.` +
             (soft ? ` Същият пример: страница ${formatMm(soft.outer.height)} × ${formatMm(soft.outer.width)} мм, вътре ${formatMm(soft.inner.height)} × ${formatMm(soft.inner.width)} мм.` : ''),
           `Отстъп от страницата на шкафа: ${formatMm(ROLLER_SLIDE_SIDE_GAP)} мм от всяка страна при ролкови, ${SOFT_SLIDE_SIDE_GAP} мм при плавно.`,
-          `${SLIDES_PER_DRAWER} водача на чекмедже.`,
+          `${SLIDES_PER_DRAWER} водача на чекмедже: в списъците 1 бр. = 1 чифт.`,
           `Винтчета при ролкови: ${SCREWS_35X20_PER_DRAWER_NORMAL} бр. 3,5×20 на чекмедже. При плавно: ${SCREWS_4X16_PER_DRAWER_SOFT} бр. 4×16 и ${SCREWS_35X16_PER_DRAWER_SOFT} бр. 3,5×16.`,
           `${HANDLES_PER_DRAWER} дръжка на чекмедже и ${HANDLES_PER_DOOR} на врата, ако дръжките са включени.`,
         ].filter((line) => line !== ''),

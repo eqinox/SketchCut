@@ -10,6 +10,10 @@ import { kronospanBoardId, kronospanCodeFromFinish } from '@/lib/kronospan-color
 import { mountCabinetStudio, type CabinetStudio, type StudioPick } from '@/lib/view3d/studio'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
 import { AssemblyFilm } from '@/components/AssemblyFilm'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
+import { Loading3D } from '@/components/Loading3D'
+import { useTexturesLoading } from '@/lib/view3d/loading'
 
 export function CabinetModel({ store }: { store: CaptureStore }) {
   const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
@@ -24,6 +28,7 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   // A mirror lit from behind hides its frame, LED strip and driver; this shows them through the glass.
   const [seeThrough, setSeeThrough] = useState(false)
   const hasHalo = solids.some((solid) => solid.kind === 'glow')
+  const texturesLoading = useTexturesLoading()
 
   useEffect(() => {
     const host = hostRef.current
@@ -89,6 +94,7 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   return (
     <div className="relative h-[520px] w-full">
       <div ref={hostRef} className="h-full w-full" />
+      <Loading3D show={solids.length === 0 || texturesLoading} />
       {hasHalo && (
         <button
           type="button"
@@ -198,6 +204,8 @@ export function CapturedModel({ children }: { children: ReactNode }) {
   const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const scene = useContext(ProjectRoomContext)
   const film = useContext(AssemblyFilmContext)
+  // A new quality builds the 3D picture again from the start.
+  const graphics = useGraphicsQuality()
   return (
     <SceneCaptureContext.Provider value={store}>
       <div className="relative w-full">
@@ -207,14 +215,19 @@ export function CapturedModel({ children }: { children: ReactNode }) {
         {film ? (
           <AssemblyFilm store={store} />
         ) : scene ? (
-          <CabinetRoom scene={scene} solids={solids} />
+          <CabinetRoom key={graphics} scene={scene} solids={solids} />
         ) : (
           <>
-            <CabinetModel store={store} />
+            <CabinetModel key={graphics} store={store} />
             <p className="mt-1 text-center text-[11px] text-neutral-500">
               Размерите се четат и докато въртиш · клик на врата или чекмедже го отваря · десен клик на детайл: дръжка и свой цвят · колелцето приближава
             </p>
           </>
+        )}
+        {!film && (
+          <div className="mt-1 flex justify-center">
+            <GraphicsQualityButton className="flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 hover:bg-neutral-100" />
+          </div>
         )}
       </div>
     </SceneCaptureContext.Provider>

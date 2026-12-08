@@ -2,6 +2,8 @@ import React, { type ReactNode } from 'react'
 import { BACK_EDGE_GAP_MM, DEFAULT_HARDBOARD_THICKNESS, planHardboardBack } from '@/lib/cabinets/materials'
 import { backNailGeometry } from '@/lib/cabinets/fronts'
 import { SHELF_PIN_EDGE_MM, shelfPinColor, ShelfPinColorContext } from '@/lib/cabinets/shelf-pins'
+import { EdgeBandsContext, type EdgeBand } from '@/lib/cabinets/edge-bands'
+import { edgeSideThickness } from '@/lib/cabinets/types'
 import { formatMm } from '@/lib/utils'
 import { KITCHEN_BASE_JOINERY, KITCHEN_WALL_JOINERY, measureCarcass } from '@/lib/cabinets/joinery'
 import { innerDrawerFit } from '@/lib/cabinets/fronts'
@@ -2555,7 +2557,13 @@ function DrawerFront({
 }) {
   const hardware = React.useContext(DrawerHardwareContext)
   const pulls = React.useContext(PullChoiceContext)
+  const edgePanels = React.useContext(EdgeBandsContext)
   const sku = pulls?.skuFor(slideId) ?? 'none'
+  // „Кант“ in 3D: the rails are edged on their top long side, as the pieces say.
+  const railBands = (role: 'drawer-side' | 'drawer-back'): { bands?: EdgeBand[] } => {
+    const piece = edgePanels?.find((panel) => panel.role === role)
+    return piece?.edges.top ? { bands: [{ face: 'y0', kind: edgeSideThickness(piece.edges, 'top') }] } : {}
+  }
   const box = hardware
     ? drawerBoxRails(hardware.cabinetWidth, thickness, h, hardware.slideLength, hardware.soft, openingW)
     : null
@@ -2573,10 +2581,10 @@ function DrawerFront({
     const z0 = z + d
     const sideColor = hardware.sideColor
     parts.push(
-      { kind: 'box', x: left, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide },
-      { kind: 'box', x: left + box.drawerOuterW - thickness, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide },
-      { kind: 'box', x: left + thickness, y: innerTop, z: z0, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
-      { kind: 'box', x: left + thickness, y: innerTop, z: z0 + depth - thickness, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
+      { kind: 'box', x: left, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide, ...railBands('drawer-side') },
+      { kind: 'box', x: left + box.drawerOuterW - thickness, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide, ...railBands('drawer-side') },
+      { kind: 'box', x: left + thickness, y: innerTop, z: z0, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide, ...railBands('drawer-back') },
+      { kind: 'box', x: left + thickness, y: innerTop, z: z0 + depth - thickness, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide, ...railBands('drawer-back') },
     )
     // The hardboard bottom, nailed on from below over the whole box (as in the assembly film).
     const yBot = railTop + sideH
