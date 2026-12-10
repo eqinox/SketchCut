@@ -50,8 +50,10 @@ export function combinationResult(
     return [{ row, cabinet }]
   })
   if (guests.length === 0) return empty
-  const hardware =
-    (settings as { hardware?: HardwareSettings } | undefined)?.hardware ?? DEFAULT_HARDWARE_SETTINGS
+  const base = (settings as { hardware?: HardwareSettings } | undefined)?.hardware ?? DEFAULT_HARDWARE_SETTINGS
+  // The doors over both boxes hang on the main cabinet's kind of hinge.
+  const kind = host.params.hingeKind
+  const hardware = kind === 'soft' || kind === 'normal' ? { ...base, useNormalHinge: kind === 'normal' } : base
   const finish = String(host.params.frontFinishId || host.params.carcassFinishId || '')
   const joined = withAttachments(
     empty,

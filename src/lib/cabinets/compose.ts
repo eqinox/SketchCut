@@ -13,6 +13,7 @@ import {
   SCREWS_4X20_PER_HINGE,
 } from './hardware'
 import { doorCutSize, kitchenBaseFrontTopExtra } from './materials'
+import { parseDoorHinges, parseHingeLines, usualHingeSide, type DoorHinges } from './door-hinges'
 import type { CabinetGeneratorResult, GeneratedPanel } from './types'
 import { formatMm } from '@/lib/utils'
 
@@ -51,6 +52,12 @@ export interface DrawFrame {
   feet: number
   vbW: number
   vbH: number
+  /**
+   * How far the front edge of the sides sits from (ox, top) on the drawing, when the sides start
+   * behind the door instead of at its face. The joined drawings line up on the sides, not the doors.
+   */
+  frontDx?: number
+  frontDy?: number
 }
 
 const PLACES: CabinetPlace[] = ['left', 'right', 'above', 'below']
@@ -382,10 +389,14 @@ export function arrangeMany(
 }
 
 /** Where each drawing sits in the shared picture, after the padding is pulled back. */
-export function stageBoxes(spots: { x: number; y: number; frame: DrawFrame }[]) {
+export function stageBoxes(spots: { x: number; y: number; frame: DrawFrame }[], ref?: DrawFrame) {
+  // Every drawing is moved so the front edges of its sides meet those of the main cabinet; the doors
+  // over both cabinets are drawn from the main cabinet's face, so it keeps its place.
+  const refDx = ref?.frontDx ?? 0
+  const refDy = ref?.frontDy ?? 0
   const placed = spots.map((spot) => ({
-    left: spot.x - spot.frame.ox,
-    top: spot.y - spot.frame.top,
+    left: spot.x - spot.frame.ox - ((spot.frame.frontDx ?? 0) - refDx),
+    top: spot.y - spot.frame.top - ((spot.frame.frontDy ?? 0) - refDy),
     frame: spot.frame,
   }))
   const minL = Math.min(...placed.map((box) => box.left))
@@ -411,6 +422,36 @@ export function joinScrewCount(place: CabinetPlace, host: CabinetSize, guest: Ca
 /** The key of one door over both cabinets: the mirror's door choice and the drawings use it. */
 export function spanDoorKey(guestIndex: number, leaf: number): string {
   return `door-span-${guestIndex}-${leaf}`
+}
+
+/**
+ * Where the hinges of the doors over two cabinets sit, from the main cabinet's outer left edge.
+ * The main cabinet keeps these, so its inner drawers beside them get a filler.
+ */
+export function spanDoorHingeLines(
+  host: CabinetSize,
+  rows: AttachedCabinet[],
+  guests: CabinetSize[],
+  hinges: DoorHinges,
+): number[] {
+  const laid = arrangeMany(
+    host,
+    rows.map((row, index) => ({ size: guests[index] ?? host, place: row.place })),
+  )
+  const out: number[] = []
+  rows.forEach((row, index) => {
+    const guest = guests[index]
+    const leaves = spanDoorCountOf(row)
+    if (!guest || leaves < 1 || !attachmentTouchesHost(rows, index)) return
+    const box = spanFrontBox(host, guest, row.place, laid.host, laid.guests[index]!)
+    const leafW = box.w / leaves
+    for (let leaf = 0; leaf < leaves; leaf++) {
+      const side = hinges[spanDoorKey(index, leaf)] ?? usualHingeSide(leaf, leaves, true)
+      const x = box.x - laid.host.x + (side === 'left' ? leaf * leafW : (leaf + 1) * leafW)
+      out.push(Math.round(x * 10) / 10)
+    }
+  })
+  return out
 }
 
 /** Equal doors covering both boxes, the same way one cabinet gets its doors. */
@@ -509,4 +550,41 @@ export function withAttachments(
     )
   }
   return { ...result, hardware, panels, notes }
+}
+
+/**
+ * The main cabinet's settings with the hinge lines of the doors that a combination hangs over it.
+ * Its inner drawers need them: behind those doors the drawers step back so the handle misses the
+ * door, and beside a hinge they get a filler. A cabinet joined before the lines were kept gets them
+ * worked out here.
+ */
+export function paramsWithSpanHinges(
+  cabinet: { id: string; typeId: string; params: Record<string, unknown> },
+  catalog: readonly { id: string; typeId: string; params: Record<string, unknown> }[] | undefined,
+): Record<string, unknown> {
+  if (!catalog || isCombinationType(cabinet.typeId)) return cabinet.params
+  if (parseHingeLines(cabinet.params.spanDoorHingeLines).length > 0) return cabinet.params
+  for (const group of catalog) {
+    if (!isCombinationType(group.typeId)) continue
+    const parsed = parseCombination(group.params)
+    if (!parsed || parsed.hostId !== cabinet.id) continue
+    const rows: AttachedCabinet[] = []
+    const sizes: CabinetSize[] = []
+    for (const member of parsed.members) {
+      if (member.place === 'host') continue
+      const guest = catalog.find((item) => item.id === member.cabinetId)
+      if (!guest || isCombinationType(guest.typeId)) continue
+      rows.push({ ...member, place: member.place })
+      sizes.push(cabinetOuterSize(guest.typeId, guest.params))
+    }
+    if (!rows.some((row) => spanDoorCountOf(row) > 0)) continue
+    const lines = spanDoorHingeLines(
+      cabinetOuterSize(cabinet.typeId, cabinet.params),
+      rows,
+      sizes,
+      parseDoorHinges(cabinet.params.doorHinges),
+    )
+    if (lines.length > 0) return { ...cabinet.params, spanDoorHingeLines: lines }
+  }
+  return cabinet.params
 }

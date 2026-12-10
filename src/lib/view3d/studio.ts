@@ -13,7 +13,7 @@ import {
   BoxGeometry,
   CylinderGeometry,
   Object3D,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
   PlaneGeometry,
@@ -31,6 +31,7 @@ import { constantWheelZoom } from '@/lib/view3d/wheel-zoom'
 import { createToolTag } from '@/lib/view3d/tool-tag'
 import { addDimensions } from '@/lib/view3d/dimensions'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
+import { graphicsQuality, makePictureDrawer, qualityPixelRatio, qualityShadowSize } from '@/lib/view3d/quality'
 import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
 import { buildCabinet, refreshMirrors, type AnimatedDoor, type AnimatedDrawer } from '@/lib/view3d/assemble'
@@ -173,14 +174,14 @@ export function mountCabinetStudio(
   host: HTMLElement,
   options?: { onPick?: (pick: StudioPick) => void; onGestureStart?: () => void },
 ): CabinetStudio {
-  const renderer = new WebGLRenderer({ antialias: true, alpha: false })
-  // 1.5 is sharp enough on any screen and much lighter than 2 or 3.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+  const quality = graphicsQuality()
+  const renderer = new WebGLRenderer({ antialias: quality !== 'low', alpha: false })
+  renderer.setPixelRatio(qualityPixelRatio(quality))
   renderer.outputColorSpace = SRGBColorSpace
   renderer.toneMapping = ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.05
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = PCFSoftShadowMap
+  renderer.shadowMap.enabled = quality !== 'low'
+  renderer.shadowMap.type = PCFShadowMap
   // Shadows do not change when only the camera turns, so they are worked out again only when
   // something in the scene changes (see the render loop).
   renderer.shadowMap.autoUpdate = false
@@ -226,6 +227,7 @@ export function mountCabinetStudio(
   pmrem.dispose()
 
   const camera = new PerspectiveCamera(32, 1, 10, 30000)
+  const picture = makePictureDrawer(renderer, scene, camera, quality)
   const controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.dampingFactor = 0.08
@@ -256,7 +258,9 @@ export function mountCabinetStudio(
   scene.add(new HemisphereLight(0xfff6ea, 0xb7b0a4, 0.35))
   const sun = new DirectionalLight(0xfff4e5, 2.4)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.mapSize.setScalar(qualityShadowSize(quality, 2048))
+  // Soft shadow edges, the way a window or a lamp gives them.
+  sun.shadow.radius = quality === 'high' ? 6 : 3
   sun.shadow.bias = -0.0002
   sun.shadow.normalBias = 4
   const shadowCam = sun.shadow.camera
@@ -383,6 +387,7 @@ export function mountCabinetStudio(
     const width = host.clientWidth || 640
     const height = host.clientHeight || 520
     renderer.setSize(width, height, false)
+    picture.setSize(width, height)
     labels.setSize(width, height)
     camera.aspect = width / Math.max(1, height)
     camera.updateProjectionMatrix()
@@ -608,7 +613,7 @@ export function mountCabinetStudio(
         mirrorsAgainAt = mirrorsDirty ? now + 1500 : 0
         mirrorsDirty = false
       }
-      renderer.render(scene, camera)
+      picture.draw()
       labels.render(scene, camera)
       lastDraw = now
     }
@@ -658,7 +663,7 @@ export function mountCabinetStudio(
     setAssembly(standing, motion, all, sheets, onDone) {
       lastAssembly = [standing, motion, all, sheets, onDone]
       const build = (list: SceneSolid[], parent: Group) =>
-        buildCabinet(parent, list.filter((solid) => solid.kind !== 'dim'), sheets, anisotropy, bin)
+        buildCabinet(parent, list.filter((solid) => solid.kind !== 'dim'), sheets, anisotropy, bin, false)
       for (const item of bin) item.dispose()
       bin = []
       root.clear()
@@ -935,6 +940,7 @@ export function mountCabinetStudio(
       wallGeo.dispose()
       wallMat.dispose()
       env.dispose()
+      picture.dispose()
       renderer.dispose()
       if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement)
       if (labels.domElement.parentElement === host) host.removeChild(labels.domElement)

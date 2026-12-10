@@ -1,5 +1,6 @@
 import type { BoardFinish } from '@/lib/board-finishes'
 import { KRONOSPAN_BOARDS as BOARD_ROWS } from '@/data/kronospan-boards'
+import { KASTAMONU_BOARDS } from '@/data/kastamonu-boards'
 import { KRONOSPAN_COLORS } from '@/data/kronospan-color'
 
 export interface KronospanSwatch {
@@ -14,12 +15,40 @@ export interface KronospanColor extends KronospanSwatch {
   combinations: KronospanSwatch[]
 }
 
-/** One shop board: the decor plus the surface Kronospan presses into it, with that sheet's price. */
+/** Who makes the board. Each brand has its own codes, ids and shop. */
+export type BoardBrand = 'kronospan' | 'kastamonu'
+
+export const BOARD_BRANDS: { id: BoardBrand; name: string; supplier: string }[] = [
+  { id: 'kronospan', name: 'Kronospan', supplier: 'G-Stroy' },
+  { id: 'kastamonu', name: 'Kastamonu', supplier: 'Asko' },
+]
+
+export function boardBrandName(brand: BoardBrand): string {
+  return BOARD_BRANDS.find((item) => item.id === brand)?.name ?? brand
+}
+
+/** Brand of a saved colour, from its id. Colours the workshop made itself have none. */
+export function brandOfFinishId(id: string): BoardBrand | null {
+  if (id.startsWith('krono-')) return 'kronospan'
+  if (id.startsWith('kast-')) return 'kastamonu'
+  return null
+}
+
+/**
+ * One shop board: the decor plus the surface pressed into it, with that sheet's price.
+ * `priceEur` 0: the shop gives no price; the workshop types it in before it counts.
+ */
 export interface KronospanBoard extends KronospanSwatch {
+  brand: BoardBrand
   surface: string
   surfaceLabel: string
   priceEur: number
   group: string
+  /** The sheet, when it is not 2800 × 2070. */
+  sheetWidth?: number
+  sheetHeight?: number
+  /** Product page at the shop. */
+  url?: string
 }
 
 export const KRONOSPAN_COLOR_COLLECTION: KronospanColor[] = KRONOSPAN_COLORS
@@ -35,7 +64,24 @@ export const KRONOSPAN_GROUP_ORDER = [
   'Други',
 ] as const
 
-export const KRONOSPAN_BOARDS: KronospanBoard[] = BOARD_ROWS
+/** Every board the app knows, of every brand: Kronospan first, then Kastamonu. */
+export const KRONOSPAN_BOARDS: KronospanBoard[] = [
+  ...BOARD_ROWS.map((row) => ({ ...row, brand: 'kronospan' as const })),
+  ...KASTAMONU_BOARDS.map((row) => ({ ...row })),
+]
+
+/** A saved colour's name with its brand in front, so Kronospan and Kastamonu never look alike. */
+export function finishLabel(finish: { id: string; name: string }): string {
+  const brand = brandOfFinishId(finish.id)
+  if (!brand) return finish.name
+  const name = boardBrandName(brand)
+  return finish.name.startsWith(name) ? finish.name : `${name} ${finish.name}`
+}
+
+/** Whether the shop gave no price for this board. */
+export function boardNeedsPrice(board: { priceEur: number }): boolean {
+  return !(board.priceEur > 0)
+}
 
 const byCode = new Map<string, KronospanSwatch>()
 for (const color of KRONOSPAN_COLOR_COLLECTION) {
@@ -60,11 +106,12 @@ function surfaceRank(surface: string): number {
 }
 
 export function kronospanPriceLabel(price: number): string {
+  if (!(price > 0)) return 'цена по запитване'
   return `${price.toFixed(2).replace('.', ',')} €`
 }
 
-export function kronospanBoardId(board: { code: string; surface: string }): string {
-  return `krono-${board.code}-${board.surface}`
+export function kronospanBoardId(board: { code: string; surface: string; brand?: BoardBrand }): string {
+  return `${board.brand === 'kastamonu' ? 'kast' : 'krono'}-${board.code}-${board.surface}`
 }
 
 export function kronospanFinishId(code: string): string {
@@ -81,10 +128,17 @@ export function kronospanBoardsFor(code: string | null | undefined): KronospanBo
 export function defaultKronospanBoard(code: string | null | undefined): KronospanBoard | undefined {
   const rows = kronospanBoardsFor(code)
   if (rows.length === 0) return undefined
-  return [...rows].sort((a, b) => a.priceEur - b.priceEur || surfaceRank(a.surface) - surfaceRank(b.surface))[0]
+  // A board with no price in the shop comes last: it is not the cheap one, its price is unknown.
+  const price = (board: KronospanBoard) => (board.priceEur > 0 ? board.priceEur : Number.POSITIVE_INFINITY)
+  return [...rows].sort((a, b) => price(a) - price(b) || surfaceRank(a.surface) - surfaceRank(b.surface))[0]
 }
 
 export function kronospanBoardByFinishId(id: string): KronospanBoard | undefined {
+  if (id.startsWith('kast-')) {
+    const split = id.slice('kast-'.length).match(/^(.*)-([A-Z0-9]{2,4})$/)
+    if (!split) return defaultKronospanBoard(id.slice('kast-'.length))
+    return kronospanBoardsFor(split[1]).find((board) => board.brand === 'kastamonu' && board.surface === split[2])
+  }
   if (!id.startsWith('krono-')) return undefined
   const rest = id.slice('krono-'.length)
   const split = rest.match(/^(.*)-([A-Z]{2})$/)
@@ -121,7 +175,7 @@ export function kronospanSwatchByFinishId(id: string): KronospanSwatch | undefin
 export function boardFinishFromBoard(board: KronospanBoard): BoardFinish {
   return {
     id: kronospanBoardId(board),
-    name: `${board.code} ${board.name} · ${board.surfaceLabel}`,
+    name: `${board.brand === 'kastamonu' ? 'Kastamonu ' : ''}${board.code} ${board.name} · ${board.surfaceLabel}`,
     color: board.color,
     sheetPriceEur: board.priceEur,
     ...(board.image ? { image: board.image } : {}),

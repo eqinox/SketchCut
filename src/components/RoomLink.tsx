@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
-import { PULL_CHOICES } from '@/lib/cabinets/pulls'
+import { pullName } from '@/lib/cabinets/pulls'
 import { fetchClientReplies, type ClientChoices, type ClientReply } from '@/lib/client-room'
 import { captureVariant, variantFinishIds, variantMatches, type ColorVariant } from '@/lib/color-variants'
 import { generateId } from '@/lib/utils'
 import { deleteClientReply } from '@/lib/firebase'
-import { resolveBoardFinish } from '@/lib/kronospan-color'
+import { finishLabel, resolveBoardFinish } from '@/lib/kronospan-color'
 import { PLAIN_BOARD } from '@/lib/project-colors'
 import { buildRoomShare, publishRoomShare, savePreview, type OwnerPricing } from '@/lib/room-share'
 import type { RoomPlan } from '@/lib/room'
@@ -44,6 +44,7 @@ export function RoomLink({
   const [note, setNote] = useState('')
   const [showPrice, setShowPrice] = useState(false)
   const [showBoardPrice, setShowBoardPrice] = useState(false)
+  const [showShoppingList, setShowShoppingList] = useState(false)
   const placed = room.pieces.length > 0
 
   const publish = async () => {
@@ -52,7 +53,7 @@ export function RoomLink({
     setNote('')
     setUrl('')
     try {
-      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice }, pricing)
+      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing)
       const result = await publishRoomShare(userId, share)
       setUrl(result.url)
       try {
@@ -72,7 +73,7 @@ export function RoomLink({
   const preview = () => {
     if (!placed) return
     try {
-      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice }, pricing))
+      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing))
       window.open(address, '_blank', 'noopener')
     } catch {
       setNote('Прегледът не се отвори.')
@@ -115,6 +116,16 @@ export function RoomLink({
             onChange={(event) => setShowBoardPrice(event.target.checked)}
           />
           Клиентът вижда цената на плочата, когато сменя цвета
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={showShoppingList}
+            disabled={!pricing?.shoppingList}
+            onChange={(event) => setShowShoppingList(event.target.checked)}
+          />
+          Клиентът вижда списъка за пазаруване с цените (плочи, кант, фурнитура)
         </label>
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -205,7 +216,7 @@ function VariantList({
                   className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 text-sm text-neutral-900"
                   onChange={(event) => patch(variant.id, { name: event.target.value })}
                 />
-                <span className="flex gap-0.5" aria-hidden>
+                <span className="flex gap-0.5">
                   {ids.slice(0, 6).map((id) => (
                     <FinishDot key={id} finishes={finishes} id={id} />
                   ))}
@@ -278,9 +289,13 @@ function finishName(finishes: BoardFinish[], id: string): string {
 
 function FinishDot({ finishes, id }: { finishes: BoardFinish[]; id: string }) {
   const finish = id ? resolveBoardFinish(finishes, id) : undefined
+  // The name shows on hover, with the brand in front (Kronospan or Kastamonu).
+  const name = finish ? finishLabel(finish) : id ? id : 'Обикновена плоча'
   return (
     <span
-      aria-hidden
+      role="img"
+      aria-label={name}
+      title={name}
       className="inline-block h-4 w-4 shrink-0 overflow-hidden rounded border border-neutral-400 align-middle"
       style={{ background: finish?.color ?? '#c4a574' }}
     >
@@ -357,7 +372,7 @@ function ClientReplies({
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете и дръжките
+        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете, дръжките, пантите и водачите
         в този проект (може да се върне с «Назад»).
       </p>
       {error && <p className="mt-2 text-sm text-[var(--color-destructive)]">{error}</p>}
@@ -365,8 +380,9 @@ function ClientReplies({
       <ul className="mt-2 flex flex-col gap-2">
         {replies?.map((reply) => {
           const swaps = Object.entries(reply.choices.colors)
-          const handle = reply.choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === reply.choices.handle)?.name ?? reply.choices.handle) : null
-          const nothing = swaps.length === 0 && !handle
+          const handle = reply.choices.handle ? pullName(reply.choices.handle) : null
+          const motion = (m: string | null | undefined) => (m === 'soft' ? 'с плавно прибиране' : 'обикновени')
+          const nothing = swaps.length === 0 && !handle && !reply.choices.hinges && !reply.choices.slides
           return (
             <li key={reply.id} className="rounded-md border border-[var(--color-border)] p-2 text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -387,6 +403,8 @@ function ClientReplies({
                 </p>
               ))}
               {handle && <p className="mt-1">Дръжки: {handle}</p>}
+              {reply.choices.hinges && <p className="mt-1">Панти: {motion(reply.choices.hinges)}</p>}
+              {reply.choices.slides && <p className="mt-1">Водачи: {motion(reply.choices.slides)}</p>}
               {reply.price != null && <p className="mt-1">Цена, която видя: {formatEur(reply.price)}</p>}
               {reply.note && <p className="mt-1 rounded bg-[var(--color-muted)] px-2 py-1 whitespace-pre-wrap">{reply.note}</p>}
               <div className="mt-2 flex flex-wrap gap-2">

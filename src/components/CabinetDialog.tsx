@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { DEFAULT_SHELF_PIN_COLOR, parseShelfPinColor, SHELF_PIN_COLORS, type ShelfPinColorId } from '@/lib/cabinets/shelf-pins'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
-import { PULL_CHOICES, parsePullSku, pullName, taraPull, type PullSku } from '@/lib/cabinets/pulls'
+import { PULL_CHOICES, parsePullSku, pullDetail, pullName, pullPriceEur, type PullSku } from '@/lib/cabinets/pulls'
 import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -14,16 +16,19 @@ import {
 } from '@/components/ui/dialog'
 import { CabinetPreview } from '@/components/CabinetPreview'
 import { BoardPickContext, CompartmentTagsContext, DoorNumbersContext } from '@/lib/cabinets/draw-3d'
+import { EDGE_BAND_COLORS, EdgeBandsContext } from '@/lib/cabinets/edge-bands'
 import { ProjectRoomContext, type ProjectRoom } from '@/lib/project-room'
 import { PieceColorChoiceContext, type PieceColorChoice } from '@/lib/piece-color-choice'
 import type { RoomPlan } from '@/lib/room'
 import { CabinetGroupView } from '@/components/CabinetGroupView'
+import { PullSelect } from '@/components/PullPicker'
 import {
   attachmentTouchesHost,
   cabinetOuterSize,
   isCombinationType,
   parseCombination,
   spanDoorCountOf,
+  spanDoorHingeLines,
   withAttachments,
   type AttachedCabinet,
 } from '@/lib/cabinets/compose'
@@ -58,7 +63,6 @@ import {
   PART_COLOR_FIELDS,
   SHELF_PINS_PER_SHELF,
   SLIDE_KIND_LABEL,
-  SLIDES_PER_DRAWER,
   eligibleSlideLengths,
   frontDoorOverhang,
   SLIDE_REAR_CLEARANCE_MM,
@@ -191,6 +195,8 @@ import {
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishSelect } from '@/components/KronospanColors'
 import {
+  boardFinishFromBoard,
+  finishLabel,
   kronospanBoardByFinishId,
   kronospanBoardId,
   kronospanCodeFromFinish,
@@ -240,6 +246,7 @@ import {
   isMirrorBoard,
   MIRROR_HALO_LABEL,
   mirrorDoorTargets,
+  MIRROR_FIT_MINUTES,
   mirrorGlass,
   mirrorQuote,
   parseMirrorSpec,
@@ -1743,7 +1750,7 @@ function MirrorFields({
                 : !glass
                   ? `Не се събира в ${formatMm(first.width)} × ${formatMm(first.height)} мм. 0 мм е ръбът на плоскостта, не кантът.`
                   : sameSize
-                    ? `${priced.length > 1 ? `${priced.length} × ` : ''}огледало ${formatMm(glass.width)} × ${formatMm(glass.height)} мм · ${formatEur(quote?.eur ?? 0)}/бр. Слагането е 30 мин и една бутилка силикон.`
+                    ? `${priced.length > 1 ? `${priced.length} × ` : ''}огледало ${formatMm(glass.width)} × ${formatMm(glass.height)} мм · ${formatEur(quote?.eur ?? 0)}/бр. Слагането е ${MIRROR_FIT_MINUTES} мин и една бутилка силикон.`
                     : `${chosenDoors
                         .map((door) => {
                           const fit = mirrorGlass(door.width, door.height, spec)
@@ -1752,7 +1759,7 @@ function MirrorFields({
                             ? `${door.label}: ${formatMm(fit.width)} × ${formatMm(fit.height)} мм · ${formatEur(price?.eur ?? 0)}`
                             : `${door.label}: не се събира`
                         })
-                        .join(' · ')}. Слагането е 30 мин и една бутилка силикон.`}
+                        .join(' · ')}. Слагането е ${MIRROR_FIT_MINUTES} мин и една бутилка силикон.`}
           </p>
         </>
       )}
@@ -1850,6 +1857,10 @@ function CabinetDialogForm({
   const [doorCount, setDoorCount] = useState(initialFittings.doorCount)
   const [externalDoors, setExternalDoors] = useState(initialFittings.externalDoors === true)
   const [innerDrawerFronts, setInnerDrawerFronts] = useState(initialFittings.innerDrawerFronts === true)
+  // Empty: the app decides (35 mm behind doors when the drawers have handles).
+  const [innerDrawerSetback, setInnerDrawerSetback] = useState(
+    typeof initialFittings.innerDrawerSetback === 'number' ? String(initialFittings.innerDrawerSetback) : '',
+  )
   const [innerDoors, setInnerDoors] = useState(initialFittings.innerDoors === true)
   const [doorStyle, setDoorStyle] = useState<DoorStyle>(
     editing?.typeId === 'wardrobe' ? 'sliding' : parseDoorStyle(initialFittings.doorStyle),
@@ -1947,10 +1958,14 @@ function CabinetDialogForm({
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1))
   const [showDimLines, setShowDimLines] = useState(false)
   const [showDoorNumbers, setShowDoorNumbers] = useState(false)
+  const [showEdgeBands, setShowEdgeBands] = useState(false)
   const [showOpeningDims, setShowOpeningDims] = useState(false)
   const [showFronts, setShowFronts] = useState(false)
   const [dimFontScale, setDimFontScale] = useState(() => parseDimFontScale(initialFittings.dimFontScale))
   const [shelfFrontInset, setShelfFrontInset] = useState(() => String(shelfFrontInsetMm(initialFittings)))
+  const [shelfPinColorId, setShelfPinColorId] = useState<ShelfPinColorId>(() =>
+    parseShelfPinColor(editing?.params.shelfPinColor),
+  )
   const [fixedShelves, setFixedShelves] = useState<FixedShelfUi[]>(
     (initialFittings.fixedShelves ?? []).map((s) => {
       const faces = defaultShelfFaces(s.from)
@@ -2101,6 +2116,9 @@ function CabinetDialogForm({
       drawerMeasureLevel,
       externalDoors,
       innerDrawerFronts,
+      ...(innerDrawerFronts && innerDrawerSetback.trim() !== '' && Number.isFinite(Number(innerDrawerSetback))
+        ? { innerDrawerSetback: Math.max(0, Math.round(Number(innerDrawerSetback))) }
+        : {}),
       innerDoors,
       fixedShelves: fixedShelves
         .map((s) => ({
@@ -2270,17 +2288,32 @@ function CabinetDialogForm({
       colors,
       ...fittings,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+
+  // Where the hinges of the doors over this and a joined cabinet sit: inner drawers beside them get a
+  // filler. Only the main cabinet carries those doors.
+  const spanHingeLines = useMemo(() => {
+    if (groupRole === 'guest' || attached.length === 0) return []
+    const rows = attached.filter((row) => projectCabinets.some((cabinet) => cabinet.id === row.cabinetId))
+    const sizes = rows.map((row) => {
+      const cabinet = projectCabinets.find((item) => item.id === row.cabinetId)!
+      const peer = peerDrafts?.[cabinet.id]
+      return cabinetOuterSize(peer?.typeId ?? cabinet.typeId, peer?.params ?? cabinet.params)
+    })
+    return spanDoorHingeLines(cabinetOuterSize(typeId, builtParams as Record<string, unknown>), rows, sizes, doorHinges)
+  }, [groupRole, attached, projectCabinets, peerDrafts, typeId, builtParams, doorHinges])
 
   const params = useMemo(
     () => ({
       ...builtParams,
+      ...(shelfPinColorId !== DEFAULT_SHELF_PIN_COLOR ? { shelfPinColor: shelfPinColorId } : {}),
+      ...(spanHingeLines.length > 0 ? { spanDoorHingeLines: spanHingeLines } : {}),
       ...(Object.keys(pieceFinishes).length > 0 ? { pieceFinishes } : {}),
       ...(carcassFinishId ? { carcassFinishId } : {}),
       ...(frontFinishId ? { frontFinishId } : {}),
       ...(stampAttached && attached.length > 0 ? { attached } : {}),
     }),
-    [builtParams, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
+    [builtParams, shelfPinColorId, spanHingeLines, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
   )
 
   const qty = Math.max(1, parseInt(quantity, 10) || 1)
@@ -3717,6 +3750,7 @@ function CabinetDialogForm({
                   {choice.name}
                 </option>
               ))}
+              {handleSku.startsWith('by-') && <option value={handleSku}>{pullName(handleSku)}</option>}
             </select>
           </label>
           <label className="flex items-center gap-2 text-sm">
@@ -3740,6 +3774,24 @@ function CabinetDialogForm({
               <Checkbox checked={showDoorNumbers} onCheckedChange={(c) => setShowDoorNumbers(c === true)} />
               Номера
             </label>
+          )}
+          {drawStyle === 'model' && (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox checked={showEdgeBands} onCheckedChange={(c) => setShowEdgeBands(c === true)} />
+              Кант
+            </label>
+          )}
+          {drawStyle === 'model' && showEdgeBands && (
+            <p className="w-full text-xs text-[var(--color-muted-foreground)]">
+              <span className="font-semibold" style={{ color: EDGE_BAND_COLORS.mm2 }}>
+                ■ червено
+              </span>{' '}
+              — кант 2 мм ·{' '}
+              <span className="font-semibold" style={{ color: EDGE_BAND_COLORS.mm05 }}>
+                ■ синьо
+              </span>{' '}
+              — кант 0,5 мм. Без цвят: без кант.
+            </p>
           )}
           {drawStyle === 'line' && (
             <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -3804,6 +3856,7 @@ function CabinetDialogForm({
         )}
 
         <DoorNumbersContext.Provider value={showDoorNumbers && drawStyle === 'model' ? doorNumbers : null}>
+        <EdgeBandsContext.Provider value={showEdgeBands && drawStyle === 'model' ? (result?.panels ?? null) : null}>
         <CompartmentTagsContext.Provider value={showDoorNumbers && drawStyle === 'model'}>
         {attachedGuests.length > 0 ? (
           <CabinetGroupView
@@ -3892,6 +3945,7 @@ function CabinetDialogForm({
         </BoardPickContext.Provider>
         )}
         </CompartmentTagsContext.Provider>
+        </EdgeBandsContext.Provider>
         </DoorNumbersContext.Provider>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -5616,6 +5670,30 @@ function CabinetDialogForm({
                       ? `${counts.shelfCount * SHELF_PINS_PER_SHELF} рафтоносача · ${formatEur(settings.hardware.shelfPinEur)}/бр. · дълбочина ${formatMm(shelfCutDepth)} мм`
                       : `Разстояние между рафтовете: ${formatMm(shelfGap)} мм · ${shelfCount * SHELF_PINS_PER_SHELF} рафтоносача · ${formatEur(settings.hardware.shelfPinEur)}/бр. · дълбочина ${formatMm(shelfCutDepth)} мм`}
               </p>
+              {counts.shelfCount > 0 && (
+                <div className="mt-2">
+                  <p className="text-sm">Цвят на рафтоносачите</p>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    {SHELF_PIN_COLORS.map((color) => (
+                      <Button
+                        key={color.id}
+                        type="button"
+                        size="sm"
+                        variant={shelfPinColorId === color.id ? 'default' : 'outline'}
+                        aria-pressed={shelfPinColorId === color.id}
+                        onClick={() => setShelfPinColorId(color.id)}
+                      >
+                        <span
+                          className="h-3 w-3 rounded-full border border-black/30"
+                          style={{ background: color.hex }}
+                          aria-hidden
+                        />
+                        {color.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </FormSection>
 
         <FormSection
@@ -6679,26 +6757,18 @@ function CabinetDialogForm({
             />
             Дръжки в цената
           </label>
-          <label className="mt-2 block text-sm" htmlFor="cab-handle">
-            Дръжка
-            <select
-              id="cab-handle"
-              className="mt-1 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2 py-1.5"
+          <div className="mt-2 block text-sm">
+            <span>Дръжка</span>
+            <PullSelect
+              className="mt-1"
               value={!includeHandles || handleSku === 'none' ? 'none' : handleSku}
-              onChange={(event) => {
-                const sku = parsePullSku(event.target.value)
+              onChange={(sku) => {
                 setHandleSku(sku)
                 setIncludeHandles(sku !== 'none')
                 setHandleOverrides({})
               }}
-            >
-              {PULL_CHOICES.map((choice) => (
-                <option key={choice.sku} value={choice.sku}>
-                  {choice.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
           <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
             {(() => {
               // Doors with a mirror may go without a handle.
@@ -6707,15 +6777,13 @@ function CabinetDialogForm({
                   ? Math.min(counts.doorCount, doorMirror.on ? doorMirror.on.length : counts.doorCount)
                   : 0
               const n = counts.doorCount - bareDoors + counts.drawerCount
-              const tara = taraPull(handleSku)
               const name = pullName(handleSku)
+              const detail = handleSku === 'none' ? null : pullDetail(handleSku)
               if (n === 0) {
-                return tara
-                  ? `${name}: отвор ${tara.c} или ${tara.c1} мм, дължина ${tara.l} мм, ${tara.color}.`
-                  : 'По 1 обикновена дръжка на врата и на чекмедже.'
+                return detail ? `${name}: ${detail}.` : 'По 1 обикновена дръжка на врата и на чекмедже.'
               }
               if (!includeHandles && Object.keys(handleOverrides).length === 0) return 'Дръжките не влизат в цената.'
-              const unit = tara ? settings.hardware.handleTaraEur : settings.hardware.handleNormalEur
+              const unit = handleSku === 'none' ? 0 : pullPriceEur(handleSku, settings.hardware)
               const mixed = Object.keys(handleOverrides).length > 0
               return mixed
                 ? 'На някои врати и чекмеджета дръжката е сменена от 3D изгледа.'
@@ -6776,6 +6844,26 @@ function CabinetDialogForm({
             overlayHint="Челото покрива канта на страниците. Фуга 1.5 мм отляво и 1.5 мм отдясно (3 мм общо)."
             insetHint="Челото влиза между страниците и е обградено от тях. Вижда се кантът им и челото започва от него — в гардероб от вътрешните страници, в шкаф от страниците. До рафт, плот или дъно започва от този кант. Отгоре 3 мм фуга, отстрани 3 мм + 3 мм."
           />
+          {innerDrawerFronts && (
+            <label className="mt-2 flex flex-col gap-1 text-sm">
+              <span>Чекмеджетата почват на … мм от предния кант</span>
+              <Input
+                type="number"
+                min="0"
+                step="1"
+                inputMode="numeric"
+                className="h-9 w-32"
+                placeholder="сами"
+                aria-label="Чекмеджетата почват на мм от предния кант"
+                value={innerDrawerSetback}
+                onChange={(event) => setInnerDrawerSetback(event.target.value)}
+              />
+              <span className="text-xs text-[var(--color-muted-foreground)]">
+                Празно: 35 мм, когато чекмеджетата са с дръжка и пред тях има врата, за да не удря дръжката във
+                вратата. Иначе на канта. Водачът става най-дългият, който влиза зад челото.
+              </span>
+            </label>
+          )}
           <div className="mt-2 space-y-2">
             {drawerFrontHeights.map((value, i) => (
               <div key={`full-${i}`} className="flex items-center gap-2">
@@ -7033,13 +7121,11 @@ function CabinetDialogForm({
                 return (
                   <>
                     {SLIDE_KIND_LABEL[fit.slideKind]} · {fit.slideLength} мм ·{' '}
-                    {SLIDES_PER_DRAWER * counts.drawerCount} бр. ×{' '}
+                    {counts.drawerCount} чифт ×{' '}
                     {formatEur(slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware))} ={' '}
                     <strong>
                       {formatEur(
-                        slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware)
-                          * SLIDES_PER_DRAWER
-                          * counts.drawerCount,
+                        slideUnitPriceEur(fit.slideKind, fit.slideLength, settings.hardware) * counts.drawerCount,
                       )}
                     </strong>
                     {eligibleSlideLengths(slideDepth, fit.slideKind).length === 0
@@ -7489,7 +7575,18 @@ function CabinetDialogForm({
           </>
         )}
 
-        <FormSection defaultOpen={false} title="Цветове">
+        <FormSection
+          defaultOpen={false}
+          title="Цветове"
+          summary={
+            [carcassFinishId, frontFinishId].some((id) => {
+              const finish = id ? resolveBoardFinish(settings.hardware.boardFinishes, id) : undefined
+              return Boolean(finish && !(finish.sheetPriceEur > 0))
+            })
+              ? 'Плоча без цена!'
+              : undefined
+          }
+        >
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
             Корпусът и вратите могат да са от различни плочи. Всеки цвят се реже отделно и има своята цена.
             Кантът на корпуса е цветът на корпуса, кантът на вратите е цветът на вратите.
@@ -7523,6 +7620,45 @@ function CabinetDialogForm({
               </span>
             </div>
           </div>
+          {[...new Set([carcassFinishId, frontFinishId].filter(Boolean))].map((id) => {
+            // A shop board with no price counts as free until the workshop types the price in.
+            const finish = resolveBoardFinish(settings.hardware.boardFinishes, id)
+            if (!finish || finish.sheetPriceEur > 0) return null
+            return (
+              <div key={id} className="mt-2 rounded-md border border-amber-500 bg-amber-500/10 p-2 text-sm">
+                <p>
+                  <span className="font-medium">{finishLabel(finish)}</span> няма цена в магазина. Докато не въведеш цената,
+                  плочата не влиза в сметката.
+                </p>
+                <label className="mt-1 flex items-center gap-2 text-xs">
+                  Цена на плочата
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    aria-label={`Цена на плочата ${finishLabel(finish)}`}
+                    className="h-8 w-28"
+                    placeholder="€"
+                    onBlur={(event) => {
+                      const price = parseFloat(event.target.value.replace(',', '.'))
+                      if (!(price > 0)) return
+                      const rows = settings.hardware.boardFinishes
+                      const board = kronospanBoardByFinishId(id)
+                      const base = rows.some((row) => row.id === id)
+                        ? rows
+                        : [...rows, board ? boardFinishFromBoard(board) : finish]
+                      onHardwareSettingsChange?.({
+                        ...settings.hardware,
+                        boardFinishes: base.map((row) => (row.id === id ? { ...row, sheetPriceEur: price } : row)),
+                      })
+                    }}
+                  />
+                  € · записва се, като излезеш от полето
+                </label>
+              </div>
+            )
+          })}
           <div className="mt-3 rounded-md border border-[var(--color-border)] p-2">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">Цветът, който избереш отдолу, е за:</span>

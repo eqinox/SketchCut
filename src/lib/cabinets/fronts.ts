@@ -4,6 +4,7 @@ import {
   CLOTHES_RAIL,
   SCREW_4X16,
   SCREW_4X20,
+  SCREW_4X30,
   SCREW_35X16,
   SCREW_35X20,
   SHELF_PIN,
@@ -13,7 +14,7 @@ import {
   hingesForDoorHeight,
   SCREWS_4X16_PER_HINGE,
   SCREWS_4X20_PER_HINGE,
-  SLIDES_PER_DRAWER,
+  SLIDE_LENGTHS,
   SCREWS_35X20_PER_DRAWER_NORMAL,
   SCREWS_4X16_PER_DRAWER_SOFT,
   SCREWS_35X16_PER_DRAWER_SOFT,
@@ -29,14 +30,23 @@ import {
 } from './hardware'
 import { evenShelfBottoms, evenShelfGap } from './joinery'
 import { EMPTY_MIRROR, mirrorCoversDoor, parseMirrorSpec, type MirrorSpec } from './mirror'
-import { mirrorLeavesNoPull, parseDoorHinges, type DoorHinges } from './door-hinges'
+import {
+  DRAWER_FILLER_FRONT_SETBACK_MM,
+  doorRowHingeLines,
+  drawerFillersFor,
+  mirrorLeavesNoPull,
+  parseDoorHinges,
+  parseHingeLines,
+  type DoorHinges,
+} from './door-hinges'
 import type { CabinetGeneratorResult } from './types'
 import {
   parsePullOverrides,
   parsePullSku,
   pullHardwareId,
+  pullPriceEur,
+  pullDetail,
   pullName,
-  taraPull,
   type PullSku,
 } from './pulls'
 import {
@@ -58,6 +68,7 @@ import {
   SOFT_INNER_RAIL_HEIGHT_DROP,
   DEFAULT_HARDBOARD_THICKNESS,
   hardboardCutSize,
+  BACK_EDGE_GAP_MM,
   planHardboardBack,
   MAX_SHELVES,
   type DoorCount,
@@ -194,6 +205,16 @@ export interface InteriorFittings {
   boardMirror?: MirrorSpec
   /** The hinge side chosen for a door, by door key. Doors not listed keep the usual side. */
   doorHinges?: DoorHinges
+  /**
+   * Where the hinges of doors over this and a joined cabinet sit, from this cabinet's outer left
+   * edge. Set by the dialog; inner drawers beside them get a filler.
+   */
+  spanDoorHingeLines?: number[]
+  /**
+   * How far behind the front edge of the sides the inner drawer fronts sit, mm. Missing: 35 mm when
+   * the drawers have handles behind doors (the handle must not hit the closed door), else 0.
+   */
+  innerDrawerSetback?: number
 }
 
 export const DEFAULT_DIM_FONT_SCALE = 1
@@ -312,7 +333,46 @@ export function parseInteriorFittings(raw: Record<string, unknown>, slideDepth: 
     doorMirror: parseMirrorSpec(raw.doorMirror),
     boardMirror: parseMirrorSpec(raw.boardMirror),
     ...withDoorHinges(raw.doorHinges),
+    ...withSpanHingeLines(raw.spanDoorHingeLines),
+    ...(typeof raw.innerDrawerSetback === 'number' && Number.isFinite(raw.innerDrawerSetback) && raw.innerDrawerSetback >= 0
+      ? { innerDrawerSetback: Math.min(200, Math.round(raw.innerDrawerSetback)) }
+      : {}),
   }
+}
+
+/** A handle stands up to 28 mm off the front; with a few mm to spare it misses the closed door. */
+export const INNER_DRAWER_HANDLE_SETBACK_MM = 35
+/** Room left behind the drawer box, mm. */
+export const INNER_DRAWER_REAR_CLEARANCE_MM = 10
+
+/**
+ * Where inner drawers sit and which slide they get. Behind doors, a drawer with a handle starts
+ * `INNER_DRAWER_HANDLE_SETBACK_MM` back (unless a setback is typed in), and the slide is the
+ * longest one that still fits behind the front, no longer than the one chosen.
+ */
+export function innerDrawerFit(
+  f: Pick<
+    InteriorFittings,
+    'innerDrawerFronts' | 'innerDrawerSetback' | 'spanDoorHingeLines' | 'handleSku' | 'includeHandles' | 'slideLength' | 'slideKind' | 'doorStyle'
+  >,
+  fullDoorCount: number,
+  sideD: number,
+  thickness: number,
+): { setback: number; slideLength: number; auto: boolean } {
+  if (!f.innerDrawerFronts || f.doorStyle === 'sliding') return { setback: 0, slideLength: f.slideLength, auto: true }
+  const typed = typeof f.innerDrawerSetback === 'number'
+  const doorsInFront = fullDoorCount > 0 || (f.spanDoorHingeLines?.length ?? 0) > 0
+  const handle = f.includeHandles !== false && f.handleSku !== 'none'
+  const setback = typed ? f.innerDrawerSetback! : doorsInFront && handle ? INNER_DRAWER_HANDLE_SETBACK_MM : 0
+  const room = sideD - setback - thickness - INNER_DRAWER_REAR_CLEARANCE_MM
+  const fits = SLIDE_LENGTHS[f.slideKind].filter((len) => len <= Math.min(f.slideLength, room))
+  const slideLength = fits.length > 0 ? fits[fits.length - 1]! : SLIDE_LENGTHS[f.slideKind][0]!
+  return { setback, slideLength, auto: !typed }
+}
+
+function withSpanHingeLines(raw: unknown): { spanDoorHingeLines?: number[] } {
+  const lines = parseHingeLines(raw)
+  return lines.length > 0 ? { spanDoorHingeLines: lines } : {}
 }
 
 /** The chosen hinge sides, left out when there are none. */
@@ -369,10 +429,11 @@ export function appendHardboard(
   })
   const sizes = plan.pieces.map((piece) => `${formatMm(piece.width)} × ${formatMm(piece.height)} мм`).join(', ')
   const split = plan.pieces.length > 1
+  const nailed = `Кове се върху страниците, плота и дъното, на ${BACK_EDGE_GAP_MM} мм от всеки край${split ? ' и от средата на разделителната' : ''}.`
   notes.push(
     plinth > 0
-      ? `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — цокълът ${plinth} мм не се покрива.${split ? ' Над 1 м се дели на разделителната страница.' : ''}`
-      : `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — покрива целия гръб.${split ? ' Над 1 м се дели на разделителната страница.' : ''}`,
+      ? `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — цокълът ${plinth} мм не се покрива.${split ? ' Над 1 м се дели на разделителната страница.' : ''} ${nailed}`
+      : `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — покрива целия гръб.${split ? ' Над 1 м се дели на разделителната страница.' : ''} ${nailed}`,
   )
   const bySize = new Map<string, { width: number; height: number; quantity: number }>()
   for (const piece of plan.pieces) {
@@ -485,10 +546,10 @@ export function appendShelves(
     height: shelfDepth,
       quantity: count,
       canRotate: true,
-      edges: edges({ top: true }),
+      edges: edges({ top: true }, 'mm05'),
       note: hole
-      ? `Кант: предната видима страна. Дълбочина ${shelfDepth} мм${frontInset > 0 ? ` (страницата минус ${frontInset} мм отпред)` : ''}. ${panelHoleNote(hole)}`
-      : `Кант: предната видима страна. Дълбочина ${shelfDepth} мм${frontInset > 0 ? ` (страницата минус ${frontInset} мм отпред)` : ''}.`,
+      ? `Кант 0.5 мм: предната видима страна. Дълбочина ${shelfDepth} мм${frontInset > 0 ? ` (страницата минус ${frontInset} мм отпред)` : ''}. ${panelHoleNote(hole)}`
+      : `Кант 0.5 мм: предната видима страна. Дълбочина ${shelfDepth} мм${frontInset > 0 ? ` (страницата минус ${frontInset} мм отпред)` : ''}.`,
     hole,
     ...(input.pieceKeys && input.pieceKeys.length > 0 ? { pieceKeys: input.pieceKeys } : {}),
     // Where each shelf sits: the same text means its pins go exactly where they went before.
@@ -590,10 +651,10 @@ export function appendFixedShelves(
       quantity: keys.length,
       ...(keys.some(Boolean) ? { pieceKeys: keys } : {}),
       canRotate: true,
-      edges: edges({ top: true }),
+      edges: edges({ top: true }, 'mm05'),
       note: hole
-        ? `Кант: предната видима страна. Хваща се с 5×60 през страниците. Дълбочина ${input.sideD} мм. ${panelHoleNote(hole)}`
-        : `Кант: предната видима страна. Хваща се с 5×60 през страниците. Дълбочина ${input.sideD} мм.`,
+        ? `Кант 0.5 мм: предната видима страна. Хваща се с 5×60 през страниците. Дълбочина ${input.sideD} мм. ${panelHoleNote(hole)}`
+        : `Кант 0.5 мм: предната видима страна. Хваща се с 5×60 през страниците. Дълбочина ${input.sideD} мм.`,
       hole,
     })
   }
@@ -667,12 +728,12 @@ export function appendPartitions(
     height: input.sideH,
     quantity: input.count,
     canRotate: false,
-    edges: edges({ top: true, left: true }),
+    edges: edges({ top: true, left: true }, 'mm05'),
     note: input.aboveShelf
-      ? 'Кант: предна и горна. Стъпва на фиксирания рафт и не продължава под него.'
+      ? 'Кант 0.5 мм: предна и горна. Стъпва на фиксирания рафт и не продължава под него.'
       : input.stopsAtShelf
-        ? 'Кант: предна и горна. Сяда на дъното и стига до долната страна на фиксирания рафт.'
-        : 'Кант: предна и горна. Сяда на дъното като вътрешна страница.',
+        ? 'Кант 0.5 мм: предна и горна. Сяда на дъното и стига до долната страна на фиксирания рафт.'
+        : 'Кант 0.5 мм: предна и горна. Сяда на дъното като вътрешна страница.',
     ...(input.pieceKeys && input.pieceKeys.length > 0 ? { pieceKeys: input.pieceKeys } : {}),
   })
 }
@@ -763,8 +824,9 @@ export function appendDoorsAndDrawers(
   if (hasDrawers) {
     const heightCounts = countByHeight(drawerHeights)
     const n = drawerHeights.length
-    const slideQty = n * SLIDES_PER_DRAWER
-    const slidePrice = slideUnitPriceEur(input.slideKind, input.slideLength, hardwareSettings)
+    // Bought, counted and priced by the pair: one pair (left and right) per drawer.
+    const slidePairs = n
+    const slidePairPrice = slideUnitPriceEur(input.slideKind, input.slideLength, hardwareSettings)
     
     const screws35x20 = softClose ? 0 : n * SCREWS_35X20_PER_DRAWER_NORMAL
     const screws4x16 = softClose ? n * SCREWS_4X16_PER_DRAWER_SOFT : 0
@@ -934,7 +996,7 @@ export function appendDoorsAndDrawers(
       : `винтчета 3.5×20: ${screws35x20} бр. (по ${SCREWS_35X20_PER_DRAWER_NORMAL} на чекмедже)`
     
     notes.push(
-      `Водачи: ${slideQty} бр. ${slideName(input.slideKind, input.slideLength)} (по ${SLIDES_PER_DRAWER} на чекмедже) · ${screwsNote}.`,
+      `Водачи: ${slidePairs} бр. ${slideName(input.slideKind, input.slideLength)}, 1 бр. = чифт (по 1 чифт на чекмедже) · ${screwsNote}.`,
     )
 
     let wroteBoxIntro = false
@@ -966,10 +1028,10 @@ export function appendDoorsAndDrawers(
         height: box.inner.height,
         quantity: 2 * qty,
         canRotate: true,
-        edges: edges({ top: true }),
+        edges: edges({ top: true }, 'mm05'),
         note: softClose
-          ? `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. С ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски от външните заради канала за гърба. Кант: горната дълга страна.`
-          : `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. Кант: горната дълга страна.`,
+          ? `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. С ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски от външните заради канала за гърба. Кант 0.5 мм: горната дълга страна.`
+          : `Предна и задна на кутията. ${formatMm(box.drawerOuterW)} − 2×${input.thickness} = ${formatMm(box.inner.width)} мм. Кант 0.5 мм: горната дълга страна.`,
       })
       panels.push({
         role: 'drawer-side',
@@ -978,18 +1040,22 @@ export function appendDoorsAndDrawers(
         height: box.outer.height,
         quantity: 2 * qty,
         canRotate: true,
-        edges: edges({ top: true }),
+        edges: edges({ top: true }, 'mm05'),
         note: softClose
-          ? `Страници на кутията. Дължина = водач ${input.slideLength} − ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм. Кант: горната дълга страна. Канал за водача с плавно прибиране на по-високата царга.`
-          : `Страници на кутията. Дължина = водач ${input.slideLength} мм. Кант: горната дълга страна.`,
+          ? `Страници на кутията. Дължина = водач ${input.slideLength} − ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм. Кант 0.5 мм: горната дълга страна. Канал за водача с плавно прибиране на по-високата царга.`
+          : `Страници на кутията. Дължина = водач ${input.slideLength} мм. Кант 0.5 мм: горната дълга страна.`,
       })
     }
 
     hardware.push(
       pricedLine(
-        { id: slideId(input.slideKind, input.slideLength), name: slideName(input.slideKind, input.slideLength), unitPriceEur: slidePrice },
-        slideQty,
-        `по ${SLIDES_PER_DRAWER} на чекмедже`,
+        {
+          id: slideId(input.slideKind, input.slideLength),
+          name: `${slideName(input.slideKind, input.slideLength)} (чифт)`,
+          unitPriceEur: slidePairPrice,
+        },
+        slidePairs,
+        'по 1 чифт на чекмедже',
       ),
     )
     if (softClose) {
@@ -1377,6 +1443,21 @@ export function appendZonedInterior(
 
   let doorCount = 0
   let drawerCount = 0
+  // Inner drawers behind doors sit back so their handles miss the door; the slide is what fits then.
+  const innerFit = innerDrawerFit(f, layout.fullDoorCount, shelfReferenceD, input.thickness)
+  const drawerSlide = sliding ? f.slideLength : innerFit.slideLength
+  if (!sliding && f.innerDrawerFronts && (layout.zones.some((z) => z.drawerFrontHeights.length > 0) || layout.fullDrawerFrontHeights.length > 0)) {
+    if (innerFit.setback > 0) {
+      notes.push(
+        `Вътрешните чекмеджета почват на ${formatMm(innerFit.setback)} мм от предния кант на страницата${innerFit.auto ? ', за да не удря дръжката във вратата' : ''}.`,
+      )
+    }
+    if (innerFit.slideLength < f.slideLength) {
+      notes.push(
+        `Водач ${innerFit.slideLength} мм вместо ${f.slideLength} мм: толкова влиза зад челото (страница ${formatMm(shelfReferenceD)} − ${formatMm(innerFit.setback)} отстъп − ${formatMm(input.thickness)} чело − ${INNER_DRAWER_REAR_CLEARANCE_MM} луфт).`,
+      )
+    }
+  }
   const crossGroup = new Map<string, string>()
 
   if (sliding && f.doorCount === 2) {
@@ -1465,7 +1546,7 @@ export function appendZonedInterior(
         cutFromOneBoard: f.cutFromOneBoard,
         includeHandles: f.includeHandles,
         slideKind: f.slideKind,
-        slideLength: f.slideLength,
+        slideLength: drawerSlide,
         zoneLabel: zoned ? 'Цял шкаф' : undefined,
         groupKey: 'full-fronts',
         externalDoors: boughtDoors,
@@ -1512,9 +1593,24 @@ export function appendZonedInterior(
     drawerCount += r.drawerCount
   }
 
+  // Inner drawers beside a board that carries a door hinge get a filler, so they miss the plate.
+  const fillers =
+    !sliding && f.innerDrawerFronts
+      ? drawerFillersFor(
+          layout.zones,
+          [
+            ...doorRowHingeLines(input.width, layout.fullDoorCount, f.doorHinges ?? {}, 'door-full'),
+            ...(f.spanDoorHingeLines ?? []),
+          ],
+          input.thickness,
+        )
+      : {}
+
   if (!sliding) {
     for (const z of layout.zones) {
       if (z.doorCount === 0 && z.drawerFrontHeights.length === 0) continue
+      const fill = fillers[z.id]
+      const fillW = fill ? fill.left + fill.right : 0
       const r = appendDoorsAndDrawers(
         {
           width: z.frontWidth > 0 ? z.frontWidth : input.width,
@@ -1526,14 +1622,14 @@ export function appendZonedInterior(
           cutFromOneBoard: crossGroup.has(z.id) ? false : z.cutFromOneBoard,
           includeHandles: f.includeHandles,
           slideKind: f.slideKind,
-          slideLength: f.slideLength,
+          slideLength: drawerSlide,
           zoneLabel: zoned ? z.label : undefined,
           groupKey: zoned ? `zone-${z.id}` : zoneNote,
           externalCombined: crossGroup.has(z.id) ? { groupId: crossGroup.get(z.id)! } : undefined,
           externalDoors: boughtDoors,
           innerDrawerFronts: f.innerDrawerFronts,
           innerDoors: f.innerDoors,
-          innerWidth: z.innerW > 0 ? z.innerW : input.innerW,
+          innerWidth: (z.innerW > 0 ? z.innerW : input.innerW) - fillW,
           innerHeight: z.innerH,
           pieceStem: z.id,
         },
@@ -1544,6 +1640,7 @@ export function appendZonedInterior(
       )
       doorCount += r.doorCount
       drawerCount += r.drawerCount
+      if (fill) appendDrawerFillers(z, fill, shelfReferenceD, input.thickness, drawerSlide, innerFit.setback, zoned, panels, hardware, notes, hardwareSettings)
     }
   } else {
     for (const z of layout.zones) {
@@ -1708,12 +1805,9 @@ function billCabinetHandles(
     counts.set(sku, (counts.get(sku) ?? 0) + 1)
   }
   for (const [sku, count] of counts) {
-    const tara = taraPull(sku)
-    const price = tara ? hardwareSettings.handleTaraEur : hardwareSettings.handleNormalEur
+    const price = pullPriceEur(sku, hardwareSettings)
     const name = pullName(sku)
-    const detail = tara
-      ? `отвор ${formatMm(tara.c)} или ${formatMm(tara.c1)} мм, дължина ${formatMm(tara.l)} мм, височина ${formatMm(tara.h)} мм, широчина ${formatMm(tara.w)} мм, ${tara.color}`
-      : 'по 1 на врата и на чекмедже'
+    const detail = pullDetail(sku) ?? 'по 1 на врата и на чекмедже'
     notes.push(`${name}: ${count} бр. · ${price.toFixed(2).replace('.', ',')} €/бр. · ${detail}`)
     hardware.push(pricedLine({ id: pullHardwareId(sku), name, unitPriceEur: price }, count, detail))
   }
@@ -1742,8 +1836,7 @@ export function billSpanDoorHandles(
     }
   }
   if (count === 0) return result
-  const tara = taraPull(sku)
-  const price = tara ? hardwareSettings.handleTaraEur : hardwareSettings.handleNormalEur
+  const price = pullPriceEur(sku, hardwareSettings)
   const name = pullName(sku)
   const detail = 'по 1 на обща врата (без тези с огледало през цялата широчина)'
   return {
@@ -1751,6 +1844,54 @@ export function billSpanDoorHandles(
     hardware: [...result.hardware, pricedLine({ id: pullHardwareId(sku), name, unitPriceEur: price }, count, detail)],
     notes: [...result.notes, `${name} на общите врати: ${count} бр. · ${price.toFixed(2).replace('.', ',')} €/бр.`],
   }
+}
+
+/**
+ * The fillers beside an inner drawer stack: a strip of board on each side that carries a door hinge,
+ * as tall as the compartment, from behind the hinge plate to the back. The slides go on it.
+ */
+function appendDrawerFillers(
+  zone: { id: string; label: string; innerH: number },
+  fill: { left: number; right: number },
+  sideD: number,
+  thickness: number,
+  slideLength: number,
+  setback: number,
+  zoned: boolean,
+  panels: GeneratedPanel[],
+  hardware: HardwareItem[],
+  notes: string[],
+  hardwareSettings: HardwareSettings,
+): void {
+  const count = (fill.left > 0 ? 1 : 0) + (fill.right > 0 ? 1 : 0)
+  if (count === 0) return
+  const start = setback + DRAWER_FILLER_FRONT_SETBACK_MM
+  const depth = Math.max(100, Math.round(sideD - start))
+  const height = Math.round(zone.innerH)
+  const where = zoned ? ` (${zone.label})` : ''
+  const sides = fill.left > 0 && fill.right > 0 ? 'от двете страни' : fill.left > 0 ? 'отляво' : 'отдясно'
+  panels.push({
+    role: 'side',
+    name: `Пълнеж за пантата${where}`,
+    width: depth,
+    height,
+    quantity: count,
+    canRotate: false,
+    edges: edges({ left: true }, 'mm05'),
+    note: `Кант 0.5 мм: предна. Лайсна ${formatMm(thickness)} мм ${sides} на чекмеджетата, от ${formatMm(start)} мм зад предния кант до гърба. Водачът ${formatMm(slideLength)} мм ляга целият на нея. Ако основата на панта е на тази височина, изрежи място за нея отпред.`,
+    pieceKeys: [
+      ...(fill.left > 0 ? [`filler-${zone.id}-left`] : []),
+      ...(fill.right > 0 ? [`filler-${zone.id}-right`] : []),
+    ],
+  })
+  const screws = count * 4
+  hardware.push(
+    fastenerLine({ ...SCREW_4X30, packPriceEur: hardwareSettings.smallScrew1000PackEur }, screws, 'Пълнеж за пантата — по 4'),
+  )
+  notes.push(
+    `${zoned ? `${zone.label}: ` : ''}Пълнеж ${formatMm(thickness)} мм ${sides}: ${formatMm(height)} × ${formatMm(depth)} мм, водачът ${formatMm(slideLength)} мм ляга целият на него. Пантата на вратата е на същата страница и иначе пречи на чекмеджето; чекмеджетата и челата са по-тесни с ${formatMm(thickness * count)} мм.` +
+      (depth < slideLength ? ` Внимание: пълнежът е по-къс от водача с ${formatMm(slideLength - depth)} мм.` : ''),
+  )
 }
 
 /** One hanging fascia per column: innerW × railWidth, thickness as depth, 3 mm setback. */
@@ -1847,7 +1988,7 @@ export function shelfRuleSection(): RuleSection {
           `До ${MAX_FIXED_SHELVES} фиксирани рафта в една колона и до ${MAX_PARTITIONS} разделителни страници. Между тях остават поне ${MIN_ZONE_CLEAR_MM} мм.`,
           '„По средата“ слага фиксирания рафт с равни празнини над и под него.',
           `Фиксираният рафт се хваща с 5×60 през страниците: при дълбочина ${sideD} мм това е ${confirmatCount(sideD)} винта на страна.`,
-          'Разделителят сяда на дъното като вътрешна страница. Кант: предна и горна. Винтове 5×60 в двата му края.',
+          'Разделителят сяда на дъното като вътрешна страница. Кант 0.5 мм: предна и горна. Винтове 5×60 в двата му края.',
         ],
       },
     ],

@@ -1,4 +1,6 @@
 import { createContext, useContext, useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
+import { SketchStageContext } from './sketch-stage'
+import { bandsForBoard, EdgeBandsContext } from './edge-bands'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { useCaptureSolid } from '@/lib/cabinets/scene-solids'
 import { PullChoiceContext, type PullSku } from '@/lib/cabinets/pulls'
@@ -13,6 +15,12 @@ export const DRAW_DEPTH_SCALE = 0.5
 export const DRAW_DEPTH_ANGLE = 30
 /** Open enough to see inside, and short of 90° so two doors on one side do not cross. */
 export const HINGE_OPEN_DEG = 80
+/**
+ * How far a door opens in the 3D picture and the assembly film: a standard hinge's 110°, so the
+ * door is clear of the opening and a drawer behind it comes out without touching its edge.
+ * The flat drawing keeps HINGE_OPEN_DEG so an open door stays inside the picture.
+ */
+export const HINGE_OPEN_3D_DEG = 110
 export const DRAW_DIM = '#111111'
 export const DRAW_PAPER = '#ffffff'
 
@@ -378,9 +386,26 @@ export function Board({
 }) {
   const piece = usePiecePaint(pick, color)
   const chosen = piece.chosen
+  const edgePanels = useContext(EdgeBandsContext)
+  const bands = edgePanels && !mirrorGlass ? bandsForBoard(edgePanels, { x: w, y: h, z: d }, pick) : []
   useCaptureSolid(
     capture && w > 0.4 && h > 0.4 && d > 0.2
-      ? { kind: 'box', x, y, z, w, h, d, color: piece.color, rearColor, slide, pull, ...(mirrorGlass ? { mirrorGlass: true } : {}), ...(pick ? { piece: pick } : {}) }
+      ? {
+          kind: 'box',
+          x,
+          y,
+          z,
+          w,
+          h,
+          d,
+          color: piece.color,
+          rearColor,
+          slide,
+          pull,
+          ...(mirrorGlass ? { mirrorGlass: true } : {}),
+          ...(pick ? { piece: pick } : {}),
+          ...(bands.length > 0 ? { bands } : {}),
+        }
       : null,
   )
   const c = partFaces(piece.color)
@@ -557,6 +582,8 @@ export function HingedDoor({
   numberKey?: string
 }) {
   const paint = usePiecePaint(pick, color)
+  const edgePanels = useContext(EdgeBandsContext)
+  const bands = edgePanels ? bandsForBoard(edgePanels, { x: width, y: height, z: thickness }, pick) : []
   const numbers = useContext(DoorNumbersContext)
   const number = numbers?.[numberKey ?? pick ?? '']
   const tone = paint.color
@@ -575,7 +602,7 @@ export function HingedDoor({
     height,
     thickness,
     side,
-    openDeg: HINGE_OPEN_DEG,
+    openDeg: HINGE_OPEN_3D_DEG,
     color: tone,
     hingeFromTop,
     inset,
@@ -583,6 +610,7 @@ export function HingedDoor({
     ...(mirror && mirror.width > 1 && mirror.height > 1 ? { mirror } : {}),
     ...(pick ? { piece: pick } : {}),
     ...(number ? { number } : {}),
+    ...(bands.length > 0 ? { bands } : {}),
   })
   const rad = (HINGE_OPEN_DEG * Math.PI) / 180
   const c = Math.cos(rad)
@@ -856,6 +884,22 @@ export function SketchSvg({
   children: ReactNode
 }) {
   const grouped = useContext(SketchGroupContext)
+  const stage = useContext(SketchStageContext)
+  if (stage) {
+    return (
+      <svg
+        viewBox={`0 0 ${stage.width} ${stage.height}`}
+        className="w-full select-none"
+        style={{ height: '100%', background: 'transparent', pointerEvents: 'none' }}
+        role="img"
+        aria-label={label}
+      >
+        <svg x={stage.left} y={stage.top} width={vbW} height={vbH} viewBox={`0 0 ${vbW} ${vbH}`} style={{ pointerEvents: 'auto' }}>
+          {children}
+        </svg>
+      </svg>
+    )
+  }
   return (
     <svg
       viewBox={`0 0 ${vbW} ${vbH}`}

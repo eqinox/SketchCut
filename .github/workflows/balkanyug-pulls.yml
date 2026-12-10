@@ -1,0 +1,34 @@
+# Every Monday: the handles from Balkan Yug again (prices and new models). When something changed,
+# the new list goes into main and Vercel puts the new version up.
+name: Дръжки от Балкан Юг
+
+on:
+  schedule:
+    # Monday 05:00 UTC (07:00 or 08:00 in Bulgaria).
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Тегли дръжките
+        run: node scripts/fetch-balkanyug-pulls.mjs
+      - name: Запиши, ако има промяна
+        run: |
+          if git diff --quiet -- src/data/balkanyug-pulls.json; then
+            echo "Няма промяна."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/balkanyug-pulls.json
+          git commit -m "Дръжки от Балкан Юг: нови цени и модели ($(date +%d.%m.%Y))"
+          git push

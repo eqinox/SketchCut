@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import type { PullSku } from '@/lib/cabinets/pulls'
+import type { EdgeBand } from '@/lib/cabinets/edge-bands'
 
 /** Colour a drawing gives bought steel (a bed's lift mechanism). 3D draws it as dark painted metal. */
 export const STEEL = '#1c1c1e'
@@ -33,6 +34,8 @@ export type SceneSolid =
       assembly?: 'feet' | 'mirror' | 'slide' | 'detail'
       /** Drawn as metal (a slide's steel), not as a board. */
       metal?: boolean
+      /** Edged ends, shown in colour when the dialog asks for the edge. */
+      bands?: EdgeBand[]
     }
   | {
       kind: 'door'
@@ -57,6 +60,8 @@ export type SceneSolid =
       piece?: string
       /** The door's number, shown on its face so it can be found in the list of doors. */
       number?: number
+      /** Edged ends of the door: x0 its left, y0 its top, z0 its outer face, as it stands closed. */
+      bands?: EdgeBand[]
     }
   | {
       /**

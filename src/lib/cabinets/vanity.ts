@@ -341,8 +341,8 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     height: parsed.plinthHeight,
     quantity,
     canRotate: false,
-    edges: oldPlinth?.edges ?? edges({ bottom: true }, 'mm2'),
-    note: `Кант 2 мм: само долната дълга страна. ${formatMm(width)} мм, само под ${names}.`,
+    edges: oldPlinth?.edges ?? edges({ bottom: true }, 'mm05'),
+    note: `Кант 0.5 мм: само долната дълга страна. ${formatMm(width)} мм, само под ${names}.`,
   }))
   const railH = Math.min(parsed.backRailHeight, Math.max(40, measured.innerH - 40))
   const fasciaScrews = confirmatCount(railH) * 2
@@ -390,8 +390,8 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
           height: parsed.railWidth,
           quantity,
           canRotate: false,
-          edges: edges({ top: true }),
-          note: `Кант: едната дълга страна. Предна и задна бленда горе между страниците на шкафчето, ${formatMm(width)} мм. Плотът ляга върху тях. ${names}.`,
+          edges: edges({ top: true }, 'mm05'),
+          note: `Кант 0.5 мм: едната дълга страна. Предна и задна бленда горе между страниците на шкафчето, ${formatMm(width)} мм. Плотът ляга върху тях. ${names}.`,
         }),
       )
     : []
@@ -404,15 +404,8 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     height: mirrorH,
     quantity: 1,
     canRotate: false,
-    edges: {
-      top: true,
-      bottom: true,
-      left: true,
-      right: true,
-      thickness: 'mm2',
-      sideThickness: { bottom: 'mm05' },
-    },
-    note: `Кант 2 мм: горна и двете страни. Кант 0.5 мм: долна. Зад тоалетката, от долния край на блендата нагоре, ${formatMm(parsed.width)} × ${formatMm(mirrorH)} мм. Огледалото се хваща на нея и не се реже от плочата.`,
+    edges: edges({ top: true, left: true, right: true }, 'mm05'),
+    note: `Кант 0.5 мм: горна и двете страни. Отдолу без кант. Зад тоалетката, от долния край на блендата нагоре, ${formatMm(parsed.width)} × ${formatMm(mirrorH)} мм. Огледалото се хваща на нея и не се реже от плочата.`,
     pieceKeys: ['mirror-board'],
   }
   const panels = built.panels

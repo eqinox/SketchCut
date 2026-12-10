@@ -13,7 +13,7 @@ export const MIRROR_EDGE_EUR_PER_M = 1.79
 /** One bottle of silicone per mirror. */
 export const MIRROR_SILICONE_EUR = 5
 /** Fitting one mirror. */
-export const MIRROR_FIT_MINUTES = 30
+export const MIRROR_FIT_MINUTES = 15
 
 /**
  * How the glass sits on the board.
@@ -324,9 +324,9 @@ export function applyCabinetMirrors(
             width: w,
             height: h,
             canRotate: true,
-            edges: { top: true, bottom: true, left: true, right: true, thickness: 'mm05' },
+            edges: { top: false, bottom: false, left: false, right: false, thickness: 'mm05' },
             pieceKeys: undefined,
-            note: `Кант 0.5 мм: и четирите страни (по канта се лепи LED лентата). Винтира се на плоскостта за огледалото, ${MIRROR_HALO_INSET_MM} мм навътре от ръба на огледалото; огледалото се лепи отгоре ѝ.`,
+            note: `Без кант. LED лентата се лепи по ръба ѝ. Винтира се на плоскостта за огледалото, ${MIRROR_HALO_INSET_MM} мм навътре от ръба на огледалото; огледалото се лепи отгоре ѝ.`,
           })
         }
       }

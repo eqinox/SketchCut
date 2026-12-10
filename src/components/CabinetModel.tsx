@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DecorSheetContext } from '@/lib/cabinets/draw-3d'
-import { PULL_CHOICES, PullChoiceContext, type PullSku } from '@/lib/cabinets/pulls'
+import { PULL_CHOICES, PullChoiceContext, pullName, type PullSku } from '@/lib/cabinets/pulls'
+import { PullCatalog } from '@/components/PullPicker'
 import { SceneCaptureContext, createCaptureStore, type CaptureStore } from '@/lib/cabinets/scene-solids'
 import { CabinetRoom } from '@/components/CabinetRoom'
 import { ProjectRoomContext } from '@/lib/project-room'
@@ -10,6 +11,10 @@ import { kronospanBoardId, kronospanCodeFromFinish } from '@/lib/kronospan-color
 import { mountCabinetStudio, type CabinetStudio, type StudioPick } from '@/lib/view3d/studio'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
 import { AssemblyFilm } from '@/components/AssemblyFilm'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
+import { Loading3D } from '@/components/Loading3D'
+import { useTexturesLoading } from '@/lib/view3d/loading'
 
 export function CabinetModel({ store }: { store: CaptureStore }) {
   const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
@@ -20,10 +25,13 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   const studioRef = useRef<CabinetStudio | null>(null)
   const [failed, setFailed] = useState(false)
   const [menu, setMenu] = useState<(StudioPick & { left: number; top: number }) | null>(null)
+  // The long list of Balkan Yug handles, opened from the menu.
+  const [shopOpen, setShopOpen] = useState(false)
   const [opened, setOpened] = useState(false)
   // A mirror lit from behind hides its frame, LED strip and driver; this shows them through the glass.
   const [seeThrough, setSeeThrough] = useState(false)
   const hasHalo = solids.some((solid) => solid.kind === 'glow')
+  const texturesLoading = useTexturesLoading()
 
   useEffect(() => {
     const host = hostRef.current
@@ -89,6 +97,7 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   return (
     <div className="relative h-[520px] w-full">
       <div ref={hostRef} className="h-full w-full" />
+      <Loading3D show={solids.length === 0 || texturesLoading} />
       {hasHalo && (
         <button
           type="button"
@@ -150,7 +159,27 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
                     {choice.name}
                   </option>
                 ))}
+                {current.startsWith('by-') && <option value={current}>{pullName(current)}</option>}
               </select>
+              <button
+                type="button"
+                className="mt-1 rounded border border-neutral-300 px-2 py-1 text-left text-xs text-neutral-800"
+                onClick={() => setShopOpen((on) => !on)}
+              >
+                {shopOpen ? 'Скрий дръжките от Балкан Юг' : 'Още дръжки от Балкан Юг…'}
+              </button>
+              {shopOpen && (
+                <div className="max-h-[50vh] w-[min(80vw,22rem)] overflow-y-auto rounded border border-neutral-200 bg-neutral-50 p-2">
+                  <PullCatalog
+                    value={current}
+                    onPick={(sku) => {
+                      pulls.choose?.(menu.pullKey, sku)
+                      setShopOpen(false)
+                      setMenu(null)
+                    }}
+                  />
+                </div>
+              )}
             </label>
           )}
           {/* The back is always white fibreboard for now, so it has no colour choice. */}
@@ -198,6 +227,8 @@ export function CapturedModel({ children }: { children: ReactNode }) {
   const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const scene = useContext(ProjectRoomContext)
   const film = useContext(AssemblyFilmContext)
+  // A new quality builds the 3D picture again from the start.
+  const graphics = useGraphicsQuality()
   return (
     <SceneCaptureContext.Provider value={store}>
       <div className="relative w-full">
@@ -207,14 +238,19 @@ export function CapturedModel({ children }: { children: ReactNode }) {
         {film ? (
           <AssemblyFilm store={store} />
         ) : scene ? (
-          <CabinetRoom scene={scene} solids={solids} />
+          <CabinetRoom key={graphics} scene={scene} solids={solids} />
         ) : (
           <>
-            <CabinetModel store={store} />
+            <CabinetModel key={graphics} store={store} />
             <p className="mt-1 text-center text-[11px] text-neutral-500">
               Размерите се четат и докато въртиш · клик на врата или чекмедже го отваря · десен клик на детайл: дръжка и свой цвят · колелцето приближава
             </p>
           </>
+        )}
+        {!film && (
+          <div className="mt-1 flex justify-center">
+            <GraphicsQualityButton className="flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-2 py-1 text-xs text-neutral-900 hover:bg-neutral-100" />
+          </div>
         )}
       </div>
     </SceneCaptureContext.Provider>

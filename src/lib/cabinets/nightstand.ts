@@ -582,10 +582,10 @@ export function generatePlinthCabinet(
             quantity: 1,
             canRotate: false,
             edges: innerTop
-              ? edges({ top: true })
+              ? edges({ top: true }, 'mm05')
               : edges({ top: true, left: true, right: true, bottom: false }),
             note: innerTop
-              ? `Кант 2 мм: предна. Влиза между страниците (${m.topW} × ${m.topD} мм). Хваща се с 5×60 през страниците.`
+              ? `Кант 0.5 мм: предна. Влиза между страниците (${m.topW} × ${m.topD} мм). Хваща се с 5×60 през страниците.`
               : 'Кант 2 мм: предна и две странични. Седи отгоре върху страниците. Хваща се с ъгълчета отвътре.',
             pieceKeys: ['top'],
           } satisfies GeneratedPanel,
@@ -601,8 +601,8 @@ export function generatePlinthCabinet(
       height: m.plinthHeight,
       quantity: p.plinthCount,
       canRotate: false,
-      edges: edges({ bottom: true, top: false, left: false, right: false }),
-      note: `Кант 2 мм: само долната дълга страна (кантът е надолу към земята). ${PLINTH_INSET} мм навътре от канта на дъното.`,
+      edges: edges({ bottom: true, top: false, left: false, right: false }, 'mm05'),
+      note: `Кант 0.5 мм: само долната дълга страна (кантът е надолу към земята). ${PLINTH_INSET} мм навътре от канта на дъното.`,
       pieceKeys: Array.from({ length: p.plinthCount }, () => 'plinth'),
     })
   }

@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Blinds, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { Blinds, ClipboardCopy, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { PhotoShotButton } from '@/components/PhotoShot'
+import type { RoomStudio } from '@/lib/view3d/room-photo'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { Button } from '@/components/ui/button'
 import { ProjectColors } from '@/components/ProjectColors'
@@ -319,6 +323,69 @@ export function RoomPlanView({
   const [moveOn, setMoveOn] = useState(false)
   // The 3D room's light: the ceiling lamp and day or night outside the window.
   const [lampOn, setLampOn] = useState(true)
+  // A new quality builds the 3D room again from the start.
+  const graphics = useGraphicsQuality()
+  // The 3D room on screen, for its „Снимка“ button.
+  const [roomStudio, setRoomStudio] = useState<RoomStudio | null>(null)
+  const [copiedRoom, setCopiedRoom] = useState(false)
+  /**
+   * The whole design as text for Claude: the room, its cabinets, where the camera looks from, the
+   * light and the graphics. Pasted into a chat, the same picture can be set up and looked at.
+   */
+  const copyRoomForClaude = async () => {
+    // Uploaded photos are long; only that there is one matters.
+    const photo = (value: string | undefined) => (value ? (value.startsWith('data:') ? '(снимка)' : value) : undefined)
+    const data = {
+      sketchcutRoom: 1,
+      room: {
+        ...room,
+        wallImage: photo(room.wallImage),
+        floorImage: photo(room.floorImage),
+        ceilingImage: photo(room.ceilingImage),
+        openings: room.openings?.map((opening) =>
+          'image' in opening && typeof opening.image === 'string' ? { ...opening, image: photo(opening.image) } : opening,
+        ),
+        // The client's colour variants do not change the picture on screen.
+        variants: undefined,
+      },
+      cabinets: cabinets.map((cabinet) => ({
+        id: cabinet.id,
+        name: cabinet.name,
+        typeId: cabinet.typeId,
+        quantity: cabinet.quantity,
+        params: cabinet.params,
+      })),
+      finishes: finishes.map((finish) => ({ id: finish.id, name: finish.name, color: finish.color, image: photo(finish.image) })),
+      view: roomStudio?.view() ?? null,
+      lighting: { lamp: lampOn, night, blinds: blindsDown },
+      walk,
+      graphics,
+      screen: { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio },
+    }
+    const text = `3D проектиране от SketchCut:\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\``
+    let ok = false
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      try {
+        ok = document.execCommand('copy')
+      } catch {
+        // left as not copied
+      }
+      area.remove()
+    }
+    if (ok) {
+      setCopiedRoom(true)
+      window.setTimeout(() => setCopiedRoom(false), 2000)
+    }
+  }
   const [night, setNight] = useState(false)
   // The windows' venetian blinds: down (as in the photo of the room) or pulled up.
   const [blindsDown, setBlindsDown] = useState(true)
@@ -1068,6 +1135,7 @@ export function RoomPlanView({
 
   const photo = (heightClass: string, bare: boolean) => (
     <RoomPhoto
+      key={graphics}
       room={room}
       cabinets={cabinets}
       finishes={finishes}
@@ -1108,6 +1176,9 @@ export function RoomPlanView({
       }
       editOpenings={studio}
       keyFly={studio}
+      onStudio={setRoomStudio}
+      // In the design mode the button is in the top bar.
+      photoButton={!studio}
     />
   )
 
@@ -1257,6 +1328,7 @@ export function RoomPlanView({
 
   // The 3D room's light: the ceiling lamp, and day or night outside the window.
   const lightButtons = (
+    <>
     <div className="flex overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Светлина">
       <button
         type="button"
@@ -1291,6 +1363,9 @@ export function RoomPlanView({
         {blindsDown ? 'Щори: долу' : 'Щори: горе'}
       </button>
     </div>
+    {/* How hard the 3D works: a slow phone picks light graphics. */}
+    <GraphicsQualityButton className="flex w-fit items-center gap-1 rounded-md border border-[var(--color-border)] px-2.5 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--color-muted)]" />
+    </>
   )
 
   if (studio) {
@@ -1408,6 +1483,22 @@ export function RoomPlanView({
               <Palette className="h-4 w-4" />
               Цветове
             </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title="Копира стаята, шкафовете и откъде гледаш, за да го пратиш на Claude"
+            onClick={() => void copyRoomForClaude()}
+          >
+            <ClipboardCopy className="h-4 w-4" />
+            {copiedRoom ? 'Копирано' : 'Копирай за Claude'}
+          </Button>
+          {show3d && (
+            <PhotoShotButton
+              getStudio={() => roomStudio}
+              className="order-[-1] inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-sm font-medium whitespace-nowrap hover:bg-[var(--color-muted)] disabled:opacity-60 md:order-none"
+            />
           )}
           <div className="flex overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Изглед">
             {(

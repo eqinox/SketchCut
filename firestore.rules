@@ -17,7 +17,7 @@ service cloud.firestore {
     // one, only to the person who made that link; only that person reads or deletes them.
     match /replies/{replyId} {
       allow read, delete: if request.auth != null && request.auth.uid == userId;
-      allow create: if request.resource.data.keys().hasOnly(['shareId', 'createdAt', 'name', 'note', 'colors', 'handle', 'price', 'variant', 'variantName'])
+      allow create: if request.resource.data.keys().hasOnly(['shareId', 'createdAt', 'name', 'note', 'colors', 'handle', 'price', 'variant', 'variantName', 'hinges', 'slides'])
         && request.resource.data.shareId is string
         && request.resource.data.shareId.size() <= 40
         && exists(/databases/$(database)/documents/shares/$(request.resource.data.shareId))
@@ -29,7 +29,9 @@ service cloud.firestore {
         && (request.resource.data.handle == null || (request.resource.data.handle is string && request.resource.data.handle.size() <= 40))
         && (request.resource.data.price == null || request.resource.data.price is number)
         && (!('variant' in request.resource.data) || request.resource.data.variant == null || (request.resource.data.variant is string && request.resource.data.variant.size() <= 40))
-        && (!('variantName' in request.resource.data) || (request.resource.data.variantName is string && request.resource.data.variantName.size() <= 60));
+        && (!('variantName' in request.resource.data) || (request.resource.data.variantName is string && request.resource.data.variantName.size() <= 60))
+        && (!('hinges' in request.resource.data) || request.resource.data.hinges == null || request.resource.data.hinges in ['soft', 'normal'])
+        && (!('slides' in request.resource.data) || request.resource.data.slides == null || request.resource.data.slides in ['soft', 'normal']);
     }
   }
 
@@ -44,6 +46,24 @@ service cloud.firestore {
       && request.resource.data.finishes is list
       && request.resource.data.createdAt is number;
     allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
+  }
+
+  // Bake a Wish (order.bakeawish.bg) uses the same Firebase project.
+  // Keep these blocks here: deploying this file replaces ALL rules in the project.
+  match /bakeawish_settings/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_products/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_orders/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_slots/{id} {
+    allow read, write: if true;
+  }
+  match /bakeawish_mail/{id} {
+    allow read, write: if true;
   }
 }
 }

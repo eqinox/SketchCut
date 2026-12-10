@@ -18,11 +18,55 @@ import {
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import { STEEL, type SceneSolid } from '@/lib/cabinets/scene-solids'
-import { boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
+import { boardGeometry, boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
 import { doorKey, doorMatrix, type DoorSolid } from '@/lib/view3d/door-pose'
 import { addEuropeanHinge, type HingeRig } from '@/lib/view3d/hinge'
 import { addPull, fitPullLength } from '@/lib/view3d/pull'
-import { taraPull } from '@/lib/cabinets/pulls'
+import { pullLengthMm } from '@/lib/cabinets/pulls'
+import { EDGE_BAND_COLORS, type EdgeBand } from '@/lib/cabinets/edge-bands'
+import { shadeCabinetInside } from '@/lib/view3d/cavity'
+
+/** How thick the coloured edge stands off the board in 3D, so it shows from any side. */
+const BAND_MM = 1.6
+
+/**
+ * Coloured strips on the edged ends of a board. (cx, cy, cz) is the board's centre in three.js
+ * space, (w, h, d) its size along drawing x, y, z, and `dir` turns drawing directions into three.js
+ * ones (drawing y grows down, z into the cabinet).
+ */
+function addBands(
+  parent: Object3D,
+  bands: EdgeBand[] | undefined,
+  centre: { x: number; y: number; z: number },
+  size: { x: number; y: number; z: number },
+  dir: { x: number; y: number; z: number },
+  bin: Disposable[],
+) {
+  if (!bands || bands.length === 0) return
+  for (const band of bands) {
+    const axis = band.face[0] as 'x' | 'y' | 'z'
+    const end = band.face[1] === '0' ? -1 : 1
+    const dims = { x: size.x + 0.4, y: size.y + 0.4, z: size.z + 0.4 }
+    dims[axis] = BAND_MM
+    const geo = new BoxGeometry(dims.x, dims.y, dims.z)
+    const mat = new MeshStandardMaterial({
+      color: EDGE_BAND_COLORS[band.kind],
+      emissive: EDGE_BAND_COLORS[band.kind],
+      emissiveIntensity: 0.35,
+      roughness: 0.6,
+    })
+    const strip = new Mesh(geo, mat)
+    const shift = end * (size[axis] / 2 + BAND_MM / 2) * dir[axis]
+    strip.position.set(
+      centre.x + (axis === 'x' ? shift : 0),
+      centre.y + (axis === 'y' ? shift : 0),
+      centre.z + (axis === 'z' ? shift : 0),
+    )
+    strip.userData.edgeBand = band.kind
+    parent.add(strip)
+    bin.push({ dispose: () => geo.dispose() }, { dispose: () => mat.dispose() })
+  }
+}
 
 export type AnimatedDoor = {
   key: string
@@ -111,7 +155,7 @@ function addBox(
   anisotropy: number,
   bin: Disposable[],
 ) {
-  const geo = new BoxGeometry(solid.w, solid.h, solid.d)
+  const geo = solid.mirrorGlass || solid.metal ? new BoxGeometry(solid.w, solid.h, solid.d) : boardGeometry(solid.w, solid.h, solid.d)
   const mesh = new Mesh(
     geo,
     solid.mirrorGlass
@@ -126,6 +170,14 @@ function addBox(
   if (solid.piece) mesh.userData.piece = solid.piece
   parent.add(mesh)
   bin.push({ dispose: () => geo.dispose() })
+  addBands(
+    parent,
+    solid.bands,
+    { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z },
+    { x: solid.w, y: solid.h, z: solid.d },
+    { x: 1, y: -1, z: -1 },
+    bin,
+  )
   // The front face (larger three.js z) of a mirror board shows the room.
   if (solid.pull && !solid.slide) addFrontHandle(parent, solid, bin)
 }
@@ -140,7 +192,7 @@ function addFrontHandle(
   const stand = new Group()
   stand.rotation.z = Math.PI / 2
   const pull = addPull(stand, solid.pull.sku, bin)
-  const length = solid.pull.sku === 'normal' ? 128 : (taraPull(solid.pull.sku)?.l ?? 158)
+  const length = pullLengthMm(solid.pull.sku)
   if (pull) fitPullLength(pull, length, solid.h)
   const inset = Math.min(46, Math.max(22, Math.min(solid.w * 0.16, solid.w / 2 - 8)))
   const at = solid.pull.at ?? 'right'
@@ -162,7 +214,7 @@ function addDoor(
   group.matrixAutoUpdate = false
   parent.add(group)
 
-  const geo = new BoxGeometry(solid.width, solid.height, solid.thickness)
+  const geo = boardGeometry(solid.width, solid.height, solid.thickness)
   const board = new Mesh(
     geo,
     boardMaterials(solid.color, sheet, solid.width, solid.height, solid.thickness, anisotropy, bin),
@@ -171,6 +223,15 @@ function addDoor(
   board.receiveShadow = true
   group.add(board)
   bin.push({ dispose: () => geo.dispose() })
+  // The door's own frame: its left end is +x for a door hinged on the left, the outer face is -z.
+  addBands(
+    group,
+    solid.bands,
+    { x: 0, y: 0, z: 0 },
+    { x: solid.width, y: solid.height, z: solid.thickness },
+    { x: solid.side === 'left' ? 1 : -1, y: -1, z: 1 },
+    bin,
+  )
 
   if (solid.mirror && solid.mirror.width > 1 && solid.mirror.height > 1) {
     const glass = solid.mirror
@@ -200,7 +261,7 @@ function addDoor(
     stand.rotation.z = Math.PI / 2
     stand.add(arch)
     const pull = addPull(arch, solid.pull.sku, bin)
-    const length = solid.pull.sku === 'normal' ? 128 : (taraPull(solid.pull.sku)?.l ?? 158)
+    const length = pullLengthMm(solid.pull.sku)
     if (pull) fitPullLength(pull, length, solid.height)
     const inset = Math.min(46, Math.max(22, solid.width * 0.16))
     stand.position.set(solid.width / 2 - inset, 0, -solid.thickness / 2)
@@ -285,7 +346,7 @@ function addDrawer(
   const front = parts.find((part) => part.pull && part.d <= part.w && part.d <= part.h)
   if (front?.pull && front.pull.sku !== 'none') {
     const pull = addPull(group, front.pull.sku, bin)
-    const length = front.pull.sku === 'normal' ? 128 : (taraPull(front.pull.sku)?.l ?? 158)
+    const length = pullLengthMm(front.pull.sku)
     if (pull) {
       fitPullLength(pull, length, front.w)
       pull.position.set(front.x + front.w / 2, -(front.y + front.h / 2), -front.z)
@@ -486,6 +547,8 @@ export function buildCabinet(
   sheets: ReadonlyMap<string, DecorSheet>,
   anisotropy: number,
   bin: Disposable[],
+  /** Darker inside the carcass toward the back. Off for loose pieces (the assembly film). */
+  insideShade = true,
 ): { doors: AnimatedDoor[]; drawers: AnimatedDrawer[] } {
   const doors: AnimatedDoor[] = []
   const drawers: AnimatedDrawer[] = []
@@ -512,5 +575,6 @@ export function buildCabinet(
   for (const [id, bucket] of buckets) {
     drawers.push(addDrawer(parent, id, bucket.travel, bucket.parts, sheets, anisotropy, bin))
   }
+  if (insideShade) shadeCabinetInside(parent, solids)
   return { doors, drawers }
 }

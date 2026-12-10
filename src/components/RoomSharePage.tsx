@@ -14,19 +14,22 @@ import {
   Palette,
   Rotate3d,
   Send,
+  ShoppingCart,
   Sun,
   X,
 } from 'lucide-react'
 import { RoomPhoto } from '@/components/RoomPhoto'
 import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
-import { PULL_CHOICES, pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
+import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
 import {
   KRONOSPAN_BOARDS,
   KRONOSPAN_GROUP_ORDER,
   defaultKronospanBoard,
+  BOARD_BRANDS,
+  boardNeedsPrice,
   kronospanBoardId,
   kronospanBoardsFor,
   kronospanCodeFromFinish,
@@ -41,6 +44,14 @@ import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from 
 import type { RoomStudio } from '@/lib/view3d/room-photo'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { cn } from '@/lib/utils'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { PhotoShotButton } from '@/components/PhotoShot'
+import { ShoppingListView } from '@/components/ShoppingListView'
+import { PullBadge, PullCatalog } from '@/components/PullPicker'
+import { generateCabinet } from '@/lib/cabinets'
+import { pullName } from '@/lib/cabinets/pulls'
+import type { Motion } from '@/lib/client-room'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
 import type { CabinetInstance } from '@/types'
 
 /** The shared link: only the 3D room, on the whole screen. */
@@ -87,15 +98,28 @@ export function RoomPreviewPage() {
   )
 }
 
-type Panel = 'variants' | 'colors' | 'handles' | null
+type Panel = 'variants' | 'colors' | 'handles' | 'shopping' | null
 
-const PANEL_TITLE: Record<Exclude<Panel, null>, string> = { variants: 'Варианти', colors: 'Цветове', handles: 'Дръжки' }
+const PANEL_TITLE: Record<Exclude<Panel, null>, string> = {
+  variants: 'Варианти',
+  colors: 'Цветове',
+  handles: 'Дръжки, панти, водачи',
+  shopping: 'Списък за пазаруване',
+}
 
+/**
+ * The colours a client may pick: Kronospan decors with a photo, and Kastamonu ones (a plain colour
+ * for now). A board the shop gives no price for stays out, so the client never sees a price that
+ * leaves it out.
+ */
 const SWATCHES: KronospanBoard[] = (() => {
   const seen = new Set<string>()
   const out: KronospanBoard[] = []
   for (const board of KRONOSPAN_BOARDS) {
-    if (seen.has(board.code) || !board.image) continue
+    if (seen.has(board.code)) continue
+    if (board.brand === 'kronospan' && !board.image) continue
+    const usual = defaultKronospanBoard(board.code)
+    if (!usual || boardNeedsPrice(usual)) continue
     seen.add(board.code)
     out.push(board)
   }
@@ -104,7 +128,9 @@ const SWATCHES: KronospanBoard[] = (() => {
 
 /** A taste of the range for the welcome card: a couple from each family (plain, wood, stone…). */
 const INVITE_SWATCHES: KronospanBoard[] = KRONOSPAN_GROUP_ORDER.flatMap((kind) =>
-  SWATCHES.filter((swatch) => swatch.group === kind).filter((_, i, all) => i === 0 || i === Math.floor(all.length / 2)),
+  SWATCHES.filter((swatch) => swatch.group === kind && swatch.image).filter(
+    (_, i, all) => i === 0 || i === Math.floor(all.length / 2),
+  ),
 ).slice(0, 10)
 
 function cabinetsWord(n: number): string {
@@ -176,6 +202,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const [studio, setStudio] = useState<RoomStudio | null>(null)
   const [walk, setWalk] = useState(true)
   const [lampOn, setLampOn] = useState(true)
+  // A new quality builds the 3D room again from the start.
+  const graphics = useGraphicsQuality()
   const [night, setNight] = useState(false)
   const [blindsDown, setBlindsDown] = useState(true)
   const [panel, setPanel] = useState<Panel>(null)
@@ -296,12 +324,21 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     setSendOpen(true)
   }
   const pickHandle = (sku: PullSku | null) => setChoices((now) => ({ ...now, handle: sku }))
+  const pickHinges = (motion: Motion | null) => setChoices((now) => ({ ...now, hinges: motion }))
+  const pickSlides = (motion: Motion | null) => setChoices((now) => ({ ...now, slides: motion }))
   const usual = useMemo(() => usualHandle(base), [base])
-  const changed = Object.keys(choices.colors).length > 0 || choices.handle !== null || choices.variant !== null
+  // Which choices make sense here: hinges only with doors, slides only with drawers.
+  const fittings = useMemo(() => projectFittings(base), [base])
+  const changed =
+    Object.keys(choices.colors).length > 0 ||
+    choices.handle !== null ||
+    choices.variant !== null ||
+    !!choices.hinges ||
+    !!choices.slides
   // Another variant: its own colours from the start, the client's swaps begin again; the handle stays.
   const pickVariant = (id: string | null) => {
     setOpenGroup(null)
-    setChoices((now) => ({ variant: id, colors: {}, handle: now.handle }))
+    setChoices((now) => ({ ...now, variant: id, colors: {} }))
   }
   const diff = price != null && basePrice != null ? price - basePrice : null
 
@@ -329,6 +366,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       >
         <Blinds className="h-4 w-4" />
       </BarButton>
+      <PhotoShotButton
+        getStudio={() => studio}
+        className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm"
+      />
+      <GraphicsQualityButton className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 md:px-2.5 md:py-2 md:text-sm" />
       <BarButton
         on={anyOpen}
         label={anyOpen ? 'Затвори всички' : 'Отвори всички'}
@@ -368,6 +410,16 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       <BarButton on={panel === 'handles'} label="Дръжки" onClick={() => setPanel((now) => (now === 'handles' ? null : 'handles'))}>
         <GripHorizontal className="h-4 w-4" />
       </BarButton>
+      {share.shopping && (
+        <BarButton
+          on={panel === 'shopping'}
+          label="Материали"
+          title="Списък за пазаруване с цените: плочи, кант, фурнитура"
+          onClick={() => setPanel((now) => (now === 'shopping' ? null : 'shopping'))}
+        >
+          <ShoppingCart className="h-4 w-4" />
+        </BarButton>
+      )}
       {canFull && (
         <BarButton on={full} label={full ? 'Изход' : 'Цял екран'} title="Цял екран" onClick={toggleFull}>
           {full ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
@@ -403,7 +455,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         const name = current === PLAIN_BOARD ? 'Обикновена плоча' : (finish?.name ?? current)
         const isOpen = openGroup === group.finishId
         const code = kronospanCodeFromFinish({ id: current })
-        const surfaces = kronospanBoardsFor(code)
+        const surfaces = kronospanBoardsFor(code).filter((board) => !boardNeedsPrice(board))
         const original = group.finishId ? resolveBoardFinish(finishes, group.finishId) : undefined
         return (
           <div key={group.finishId || 'plain'} className="rounded-lg border border-neutral-300 p-2">
@@ -456,8 +508,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                   </div>
                 )}
                 <div className="max-h-[38vh] overflow-y-auto pr-1">
+                  {BOARD_BRANDS.map((brand) => (
+                  <div key={brand.id} className="mb-3">
+                  <p className="mb-1 text-sm font-semibold text-neutral-900">{brand.name}</p>
                   {KRONOSPAN_GROUP_ORDER.map((kind) => {
-                    const items = SWATCHES.filter((swatch) => swatch.group === kind)
+                    const items = SWATCHES.filter((swatch) => swatch.brand === brand.id && swatch.group === kind)
                     if (items.length === 0) return null
                     return (
                       <div key={kind} className="mb-2">
@@ -471,15 +526,19 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                               <button
                                 key={swatch.code}
                                 type="button"
-                                title={`${swatch.code} ${swatch.name}${showBoardPrice ? ` · ${kronospanPriceLabel(board.priceEur)}` : ''}`}
-                                aria-label={`${swatch.code} ${swatch.name}`}
+                                title={`${brand.name} ${swatch.code} ${swatch.name}${showBoardPrice ? ` · ${kronospanPriceLabel(board.priceEur)}` : ''}`}
+                                aria-label={`${brand.name} ${swatch.code} ${swatch.name}`}
                                 className={cn(
                                   'h-10 w-10 overflow-hidden rounded border border-neutral-300',
                                   chosen && 'ring-2 ring-neutral-900 ring-offset-1',
                                 )}
                                 onClick={() => pickColor(group.finishId, boardId)}
                               >
-                                <img src={swatch.image} alt="" className="h-full w-full object-cover" loading="lazy" />
+                                {swatch.image ? (
+                                  <img src={swatch.image} alt="" className="h-full w-full object-cover" loading="lazy" />
+                                ) : (
+                                  <span className="block h-full w-full" style={{ background: swatch.color }} />
+                                )}
                               </button>
                             )
                           })}
@@ -487,6 +546,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                       </div>
                     )
                   })}
+                  </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -538,18 +599,39 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     </div>
   )
 
-  const handlesPanel = (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
-      <ChoiceRow chosen={choices.handle === null} onClick={() => pickHandle(null)}>
-        Както е в проекта
+  const motionRow = (label: string, value: Motion | null, project: Motion | null, onPick: (m: Motion | null) => void) => (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">{label}</p>
+      <ChoiceRow chosen={value === null} onClick={() => onPick(null)}>
+        Както е в проекта{project ? ` (${project === 'soft' ? 'с плавно прибиране' : 'обикновени'})` : ''}
       </ChoiceRow>
-      {PULL_CHOICES.map((choice) => (
-        <ChoiceRow key={choice.sku} chosen={choices.handle === choice.sku} onClick={() => pickHandle(choice.sku)}>
-          {choice.name}
-          {usual === choice.sku && <span className="ml-1 text-xs text-neutral-500">(в проекта)</span>}
+      <ChoiceRow chosen={value === 'soft'} onClick={() => onPick('soft')}>
+        С плавно прибиране <span className="text-xs opacity-70">— затварят се тихо, без удар</span>
+      </ChoiceRow>
+      <ChoiceRow chosen={value === 'normal'} onClick={() => onPick('normal')}>
+        Обикновени <span className="text-xs opacity-70">— по-евтини</span>
+      </ChoiceRow>
+    </div>
+  )
+
+  const handlesPanel = (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex flex-col gap-1.5">
+        <p className="font-medium">Дръжка</p>
+        <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
+        <ChoiceRow chosen={choices.handle === null} onClick={() => pickHandle(null)}>
+          {usual ? (
+            <span className="flex items-center gap-1">
+              Както е в проекта: <PullBadge sku={usual} showPrice={false} />
+            </span>
+          ) : (
+            'Както е в проекта'
+          )}
         </ChoiceRow>
-      ))}
+        <PullCatalog value={choices.handle} showPrices={canPrice} onPick={(sku) => pickHandle(sku)} />
+      </div>
+      {fittings.doors && motionRow('Панти на вратите', choices.hinges ?? null, fittings.hinges, pickHinges)}
+      {fittings.drawers && motionRow('Водачи на чекмеджетата', choices.slides ?? null, fittings.slides, pickSlides)}
     </div>
   )
 
@@ -557,6 +639,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     <div className="fixed inset-0 flex flex-col bg-[#c9d3dc] text-neutral-900 md:flex-row" role="region" aria-label="Стая">
       <div className="relative min-h-0 min-w-0 flex-1">
         <RoomPhoto
+          key={graphics}
           room={share.room}
           cabinets={cabinets}
           finishes={finishes}
@@ -566,6 +649,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           walk={walk}
           onStudio={setStudio}
           sizes={false}
+          photoButton={false}
         />
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:flex-nowrap">
           {bar}
@@ -675,10 +759,9 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                         <span className="min-w-0 truncate">{to === PLAIN_BOARD ? 'Обикновена плоча' : (resolveBoardFinish(finishes, to)?.name ?? to)}</span>
                       </li>
                     ))}
-                    <li>
-                      Дръжки:{' '}
-                      {choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === choices.handle)?.name ?? choices.handle) : 'както са в проекта'}
-                    </li>
+                    <li>Дръжки: {choices.handle ? pullName(choices.handle) : 'както са в проекта'}</li>
+                    {choices.hinges && <li>Панти: {choices.hinges === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
+                    {choices.slides && <li>Водачи: {choices.slides === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
                     {canPrice && price != null && <li>Цена: {formatEur(price)}</li>}
                   </ul>
                   <label className="block text-sm">
@@ -730,7 +813,13 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
               <X className="h-5 w-5" />
             </button>
           </div>
-          {panel === 'variants' ? variantsPanel : panel === 'colors' ? colorsPanel : handlesPanel}
+          {panel === 'variants'
+            ? variantsPanel
+            : panel === 'colors'
+              ? colorsPanel
+              : panel === 'shopping' && share.shopping
+                ? <ShoppingListView list={share.shopping} />
+                : handlesPanel}
         </aside>
       )}
     </div>
@@ -797,4 +886,35 @@ function Swatch({ finish, small = false }: { finish: BoardFinish | undefined; sm
       {finish?.image ? <img src={finish.image} alt="" className="h-full w-full object-cover" /> : null}
     </span>
   )
+}
+
+/** Whether the project has doors and drawers, and which hinges and slides it has now. */
+function projectFittings(cabinets: CabinetInstance[]): { doors: boolean; drawers: boolean; hinges: Motion | null; slides: Motion | null } {
+  let hingeSoft = 0
+  let hingeNormal = 0
+  let slideSoft = 0
+  let slideNormal = 0
+  for (const cabinet of cabinets) {
+    try {
+      for (const item of generateCabinet(cabinet.typeId, cabinet.params, undefined, cabinets).hardware) {
+        const id = item.id ?? ''
+        if (/^hinge/.test(id)) {
+          if (/normal/.test(id)) hingeNormal += item.quantity
+          else hingeSoft += item.quantity
+        } else if (id.startsWith('slide-')) {
+          if (id.startsWith('slide-soft')) slideSoft += item.quantity
+          else slideNormal += item.quantity
+        }
+      }
+    } catch {
+      // A cabinet that cannot be built has nothing to choose.
+    }
+  }
+  const most = (soft: number, normal: number): Motion | null => (soft + normal === 0 ? null : soft >= normal ? 'soft' : 'normal')
+  return {
+    doors: hingeSoft + hingeNormal > 0,
+    drawers: slideSoft + slideNormal > 0,
+    hinges: most(hingeSoft, hingeNormal),
+    slides: most(slideSoft, slideNormal),
+  }
 }

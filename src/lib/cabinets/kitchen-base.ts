@@ -189,8 +189,8 @@ export function generateKitchenBase(
       height: m.bottomD,
       quantity: 1,
       canRotate: false,
-      edges: edges({ top: true, left: true, right: true }),
-      note: 'Кант: предна + двете страни. Задната не се кантира.',
+      edges: edges({ top: true, left: true, right: true }, 'mm05'),
+      note: 'Кант 0.5 мм: предна + двете страни. Задната не се кантира.',
       pieceKeys: ['bottom'],
     },
     {
@@ -200,9 +200,9 @@ export function generateKitchenBase(
       height: m.sideH,
       quantity: 2,
       canRotate: false,
-      edges: edges({ top: true, left: true }),
+      edges: edges({ top: true, left: true }, 'mm05'),
       pieceKeys: ['side-left', 'side-right'],
-      note: 'Кант: предна и горна. Долната сяда в дъното, задната не се вижда.',
+      note: 'Кант 0.5 мм: предна и горна. Долната сяда в дъното, задната не се вижда.',
     },
   ]
 
@@ -223,11 +223,11 @@ export function generateKitchenBase(
         quantity: keys.length,
         pieceKeys: keys,
         canRotate: false,
-        edges: edges({ top: true }),
+        edges: edges({ top: true }, 'mm05'),
         note:
           bayCount > 1
-            ? 'Кант: едната дълга страна. Предна и задна бленда във всяка колона.'
-            : 'Кант: едната дълга страна. Предна и задна бленда са еднакви.',
+            ? 'Кант 0.5 мм: едната дълга страна. Предна и задна бленда във всяка колона.'
+            : 'Кант 0.5 мм: едната дълга страна. Предна и задна бленда са еднакви.',
       })
     }
   } else if (p.topStyle === 'panel') {
@@ -247,8 +247,8 @@ export function generateKitchenBase(
         quantity: keys.length,
         pieceKeys: keys,
         canRotate: false,
-        edges: edges({ top: true }),
-        note: 'Влиза между страниците, по цялата им дълбочина. Кант: предната страна.',
+        edges: edges({ top: true }, 'mm05'),
+        note: 'Влиза между страниците, по цялата им дълбочина. Кант 0.5 мм: предната страна.',
       })
     }
   } else if (p.topStyle === 'fascia') {

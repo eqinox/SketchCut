@@ -14,6 +14,7 @@ import {
   type GroupSpot,
 } from '@/lib/cabinets/compose'
 import { Board, createDrawCam, DecorTextureProvider, DimLine, DimText, DoorNumbersContext, DRAW_DIM, DRAW_PAPER, HingedDoor, SketchGroupContext } from '@/lib/cabinets/draw-3d'
+import { SketchStageContext } from '@/lib/cabinets/sketch-stage'
 import { PullChoiceContext, pullChoiceFrom } from '@/lib/cabinets/pulls'
 import { parsePartColors } from '@/lib/cabinets/colors'
 import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
@@ -21,6 +22,9 @@ import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, typ
 import { formatMm } from '@/lib/utils'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { DrawPlaceContext } from '@/lib/cabinets/scene-solids'
+import { EdgeBandsContext } from '@/lib/cabinets/edge-bands'
+import { generateCabinet } from '@/lib/cabinets'
+import type { GeneratedPanel } from '@/lib/cabinets/types'
 
 interface PieceProps {
   typeId: string
@@ -82,7 +86,9 @@ function sameFrame(a: DrawFrame | null, b: DrawFrame): boolean {
     a.h === b.h &&
     a.feet === b.feet &&
     a.vbW === b.vbW &&
-    a.vbH === b.vbH
+    a.vbH === b.vbH &&
+    a.frontDx === b.frontDx &&
+    a.frontDy === b.frontDy
   )
 }
 
@@ -207,6 +213,16 @@ export function CabinetGroupView({
   finishes,
 }: CabinetGroupViewProps) {
   const doorNumbers = useContext(DoorNumbersContext)
+  const edgePanels = useContext(EdgeBandsContext)
+  // With the edge shown, each cabinet of the group marks its own pieces, not the main cabinet's.
+  const panelsOf = (member: Member): readonly GeneratedPanel[] | null => {
+    if (!edgePanels || member.key === 'host') return edgePanels
+    try {
+      return generateCabinet(member.piece.typeId, member.piece.params).panels
+    } catch {
+      return null
+    }
+  }
   const [hostFrame, setHostFrame] = useState<DrawFrame | null>(null)
   const [guestFrames, setGuestFrames] = useState<(DrawFrame | null)[]>([])
   const onHost = useCallback((frame: DrawFrame) => {
@@ -311,6 +327,7 @@ export function CabinetGroupView({
   // The numbers belong to this cabinet's doors; a cabinet beside it has doors with the same keys.
   const preview = (member: Member) => (
     <Piece at={member.at} onFrame={member.report}>
+      <EdgeBandsContext.Provider value={panelsOf(member)}>
       <DoorNumbersContext.Provider value={member.key === 'host' ? doorNumbers : null}>
       <CabinetPreview
         typeId={member.piece.typeId}
@@ -323,6 +340,7 @@ export function CabinetGroupView({
         coveredTop={coveredKeys.has(member.key)}
       />
       </DoorNumbersContext.Provider>
+      </EdgeBandsContext.Provider>
     </Piece>
   )
 
@@ -361,7 +379,10 @@ export function CabinetGroupView({
 
   const framesReady = members.every((member) => member.frame != null)
   const stage = framesReady
-    ? stageBoxes(members.map((member) => ({ x: member.at.x, y: member.at.y, frame: member.frame! })))
+    ? stageBoxes(
+        members.map((member) => ({ x: member.at.x, y: member.at.y, frame: member.frame! })),
+        members.find((member) => member.key === 'host')?.frame ?? undefined,
+      )
     : null
 
   return (
@@ -383,7 +404,6 @@ export function CabinetGroupView({
                 {members.map((member, order) => (
                   <PlacedBox
                     key={member.key}
-                    frame={member.frame!}
                     box={{ left: stage.boxes[order]!.left + padL, top: stage.boxes[order]!.top }}
                     width={stage.width + padL}
                     height={stage.height + padB}
@@ -606,25 +626,29 @@ function GroupDimChain({
 }
 
 function PlacedBox({
-  frame,
   box,
   width,
   height,
   children,
 }: {
-  frame: DrawFrame
   box: { left: number; top: number }
   width: number
   height: number
   children: ReactNode
 }) {
+  // Every drawing covers the whole picture and places itself inside it, so the phone rounds all of
+  // them to the same pixels and the edges of the joined cabinets meet.
   const style: CSSProperties = {
     position: 'absolute',
-    left: `${(box.left / width) * 100}%`,
-    top: `${(box.top / height) * 100}%`,
-    width: `${(frame.vbW / width) * 100}%`,
-    height: `${(frame.vbH / height) * 100}%`,
+    inset: 0,
     overflow: 'hidden',
+    pointerEvents: 'none',
   }
-  return <div style={style}>{children}</div>
+  return (
+    <div style={style}>
+      <SketchStageContext.Provider value={{ left: box.left, top: box.top, width, height }}>
+        {children}
+      </SketchStageContext.Provider>
+    </div>
+  )
 }
