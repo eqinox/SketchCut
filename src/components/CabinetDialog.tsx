@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_SHELF_PIN_COLOR, parseShelfPinColor, SHELF_PIN_COLORS, type ShelfPinColorId } from '@/lib/cabinets/shelf-pins'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
-import { PULL_CHOICES, parsePullSku, pullName, taraPull, type PullSku } from '@/lib/cabinets/pulls'
+import { PULL_CHOICES, parsePullSku, pullDetail, pullName, pullPriceEur, type PullSku } from '@/lib/cabinets/pulls'
 import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -21,6 +21,7 @@ import { ProjectRoomContext, type ProjectRoom } from '@/lib/project-room'
 import { PieceColorChoiceContext, type PieceColorChoice } from '@/lib/piece-color-choice'
 import type { RoomPlan } from '@/lib/room'
 import { CabinetGroupView } from '@/components/CabinetGroupView'
+import { PullSelect } from '@/components/PullPicker'
 import {
   attachmentTouchesHost,
   cabinetOuterSize,
@@ -3749,6 +3750,7 @@ function CabinetDialogForm({
                   {choice.name}
                 </option>
               ))}
+              {handleSku.startsWith('by-') && <option value={handleSku}>{pullName(handleSku)}</option>}
             </select>
           </label>
           <label className="flex items-center gap-2 text-sm">
@@ -6755,26 +6757,18 @@ function CabinetDialogForm({
             />
             Дръжки в цената
           </label>
-          <label className="mt-2 block text-sm" htmlFor="cab-handle">
-            Дръжка
-            <select
-              id="cab-handle"
-              className="mt-1 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-2 py-1.5"
+          <div className="mt-2 block text-sm">
+            <span>Дръжка</span>
+            <PullSelect
+              className="mt-1"
               value={!includeHandles || handleSku === 'none' ? 'none' : handleSku}
-              onChange={(event) => {
-                const sku = parsePullSku(event.target.value)
+              onChange={(sku) => {
                 setHandleSku(sku)
                 setIncludeHandles(sku !== 'none')
                 setHandleOverrides({})
               }}
-            >
-              {PULL_CHOICES.map((choice) => (
-                <option key={choice.sku} value={choice.sku}>
-                  {choice.name}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
           <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
             {(() => {
               // Doors with a mirror may go without a handle.
@@ -6783,15 +6777,13 @@ function CabinetDialogForm({
                   ? Math.min(counts.doorCount, doorMirror.on ? doorMirror.on.length : counts.doorCount)
                   : 0
               const n = counts.doorCount - bareDoors + counts.drawerCount
-              const tara = taraPull(handleSku)
               const name = pullName(handleSku)
+              const detail = handleSku === 'none' ? null : pullDetail(handleSku)
               if (n === 0) {
-                return tara
-                  ? `${name}: отвор ${tara.c} или ${tara.c1} мм, дължина ${tara.l} мм, ${tara.color}.`
-                  : 'По 1 обикновена дръжка на врата и на чекмедже.'
+                return detail ? `${name}: ${detail}.` : 'По 1 обикновена дръжка на врата и на чекмедже.'
               }
               if (!includeHandles && Object.keys(handleOverrides).length === 0) return 'Дръжките не влизат в цената.'
-              const unit = tara ? settings.hardware.handleTaraEur : settings.hardware.handleNormalEur
+              const unit = handleSku === 'none' ? 0 : pullPriceEur(handleSku, settings.hardware)
               const mixed = Object.keys(handleOverrides).length > 0
               return mixed
                 ? 'На някои врати и чекмеджета дръжката е сменена от 3D изгледа.'

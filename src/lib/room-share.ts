@@ -157,7 +157,11 @@ export function buildRoomShare(
       id: cabinet.id,
       typeId: cabinet.typeId,
       name: cabinet.name,
-      params: JSON.parse(JSON.stringify(cabinet.params)) as Record<string, unknown>,
+      params: {
+        ...(JSON.parse(JSON.stringify(cabinet.params)) as Record<string, unknown>),
+        // The workshop's kind of hinge goes with the link, so the client sees what the project has.
+        ...(owner && cabinet.params.hingeKind === undefined ? { hingeKind: owner.hardware.useNormalHinge ? 'normal' : 'soft' } : {}),
+      },
       quantity: Math.max(1, Math.round(cabinet.quantity || 1)),
     })),
     finishes: parseBoardFinishes(finishes.filter((finish) => finishIds.has(finish.id))),

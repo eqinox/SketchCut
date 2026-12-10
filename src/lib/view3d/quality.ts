@@ -14,7 +14,7 @@ export type GraphicsQuality = 'low' | 'medium' | 'high'
 export const GRAPHICS_QUALITIES: { id: GraphicsQuality; label: string; hint: string }[] = [
   { id: 'low', label: 'Лека', hint: 'Най-бърза, без сенки. За бавни телефони.' },
   { id: 'medium', label: 'Средна', hint: 'Сенки, декорът и по канта, мазилка по стените.' },
-  { id: 'high', label: 'Силна', hint: 'Най-хубава: меки сенки в ъглите, заоблени ръбове. За компютър и бързи телефони.' },
+  { id: 'high', label: 'Тежка', hint: 'Най-хубава: меки сенки в ъглите, заоблени ръбове. За компютър и бързи телефони.' },
 ]
 
 const KEY = 'sketchcut:graphics'

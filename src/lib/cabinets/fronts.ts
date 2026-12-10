@@ -44,8 +44,9 @@ import {
   parsePullOverrides,
   parsePullSku,
   pullHardwareId,
+  pullPriceEur,
+  pullDetail,
   pullName,
-  taraPull,
   type PullSku,
 } from './pulls'
 import {
@@ -1804,12 +1805,9 @@ function billCabinetHandles(
     counts.set(sku, (counts.get(sku) ?? 0) + 1)
   }
   for (const [sku, count] of counts) {
-    const tara = taraPull(sku)
-    const price = tara ? hardwareSettings.handleTaraEur : hardwareSettings.handleNormalEur
+    const price = pullPriceEur(sku, hardwareSettings)
     const name = pullName(sku)
-    const detail = tara
-      ? `отвор ${formatMm(tara.c)} или ${formatMm(tara.c1)} мм, дължина ${formatMm(tara.l)} мм, височина ${formatMm(tara.h)} мм, широчина ${formatMm(tara.w)} мм, ${tara.color}`
-      : 'по 1 на врата и на чекмедже'
+    const detail = pullDetail(sku) ?? 'по 1 на врата и на чекмедже'
     notes.push(`${name}: ${count} бр. · ${price.toFixed(2).replace('.', ',')} €/бр. · ${detail}`)
     hardware.push(pricedLine({ id: pullHardwareId(sku), name, unitPriceEur: price }, count, detail))
   }
@@ -1838,8 +1836,7 @@ export function billSpanDoorHandles(
     }
   }
   if (count === 0) return result
-  const tara = taraPull(sku)
-  const price = tara ? hardwareSettings.handleTaraEur : hardwareSettings.handleNormalEur
+  const price = pullPriceEur(sku, hardwareSettings)
   const name = pullName(sku)
   const detail = 'по 1 на обща врата (без тези с огледало през цялата широчина)'
   return {

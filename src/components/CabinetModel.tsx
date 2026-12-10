@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DecorSheetContext } from '@/lib/cabinets/draw-3d'
-import { PULL_CHOICES, PullChoiceContext, type PullSku } from '@/lib/cabinets/pulls'
+import { PULL_CHOICES, PullChoiceContext, pullName, type PullSku } from '@/lib/cabinets/pulls'
+import { PullCatalog } from '@/components/PullPicker'
 import { SceneCaptureContext, createCaptureStore, type CaptureStore } from '@/lib/cabinets/scene-solids'
 import { CabinetRoom } from '@/components/CabinetRoom'
 import { ProjectRoomContext } from '@/lib/project-room'
@@ -24,6 +25,8 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   const studioRef = useRef<CabinetStudio | null>(null)
   const [failed, setFailed] = useState(false)
   const [menu, setMenu] = useState<(StudioPick & { left: number; top: number }) | null>(null)
+  // The long list of Balkan Yug handles, opened from the menu.
+  const [shopOpen, setShopOpen] = useState(false)
   const [opened, setOpened] = useState(false)
   // A mirror lit from behind hides its frame, LED strip and driver; this shows them through the glass.
   const [seeThrough, setSeeThrough] = useState(false)
@@ -156,7 +159,27 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
                     {choice.name}
                   </option>
                 ))}
+                {current.startsWith('by-') && <option value={current}>{pullName(current)}</option>}
               </select>
+              <button
+                type="button"
+                className="mt-1 rounded border border-neutral-300 px-2 py-1 text-left text-xs text-neutral-800"
+                onClick={() => setShopOpen((on) => !on)}
+              >
+                {shopOpen ? 'Скрий дръжките от Балкан Юг' : 'Още дръжки от Балкан Юг…'}
+              </button>
+              {shopOpen && (
+                <div className="max-h-[50vh] w-[min(80vw,22rem)] overflow-y-auto rounded border border-neutral-200 bg-neutral-50 p-2">
+                  <PullCatalog
+                    value={current}
+                    onPick={(sku) => {
+                      pulls.choose?.(menu.pullKey, sku)
+                      setShopOpen(false)
+                      setMenu(null)
+                    }}
+                  />
+                </div>
+              )}
             </label>
           )}
           {/* The back is always white fibreboard for now, so it has no colour choice. */}

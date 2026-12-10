@@ -21,7 +21,7 @@ import {
 import { RoomPhoto } from '@/components/RoomPhoto'
 import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
-import { PULL_CHOICES, pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
+import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
 import {
@@ -47,6 +47,10 @@ import { cn } from '@/lib/utils'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import { ShoppingListView } from '@/components/ShoppingListView'
+import { PullBadge, PullCatalog } from '@/components/PullPicker'
+import { generateCabinet } from '@/lib/cabinets'
+import { pullName } from '@/lib/cabinets/pulls'
+import type { Motion } from '@/lib/client-room'
 import { useGraphicsQuality } from '@/lib/view3d/quality'
 import type { CabinetInstance } from '@/types'
 
@@ -99,7 +103,7 @@ type Panel = 'variants' | 'colors' | 'handles' | 'shopping' | null
 const PANEL_TITLE: Record<Exclude<Panel, null>, string> = {
   variants: 'Варианти',
   colors: 'Цветове',
-  handles: 'Дръжки',
+  handles: 'Дръжки, панти, водачи',
   shopping: 'Списък за пазаруване',
 }
 
@@ -320,12 +324,21 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     setSendOpen(true)
   }
   const pickHandle = (sku: PullSku | null) => setChoices((now) => ({ ...now, handle: sku }))
+  const pickHinges = (motion: Motion | null) => setChoices((now) => ({ ...now, hinges: motion }))
+  const pickSlides = (motion: Motion | null) => setChoices((now) => ({ ...now, slides: motion }))
   const usual = useMemo(() => usualHandle(base), [base])
-  const changed = Object.keys(choices.colors).length > 0 || choices.handle !== null || choices.variant !== null
+  // Which choices make sense here: hinges only with doors, slides only with drawers.
+  const fittings = useMemo(() => projectFittings(base), [base])
+  const changed =
+    Object.keys(choices.colors).length > 0 ||
+    choices.handle !== null ||
+    choices.variant !== null ||
+    !!choices.hinges ||
+    !!choices.slides
   // Another variant: its own colours from the start, the client's swaps begin again; the handle stays.
   const pickVariant = (id: string | null) => {
     setOpenGroup(null)
-    setChoices((now) => ({ variant: id, colors: {}, handle: now.handle }))
+    setChoices((now) => ({ ...now, variant: id, colors: {} }))
   }
   const diff = price != null && basePrice != null ? price - basePrice : null
 
@@ -586,18 +599,39 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     </div>
   )
 
-  const handlesPanel = (
-    <div className="flex flex-col gap-1.5 text-sm">
-      <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
-      <ChoiceRow chosen={choices.handle === null} onClick={() => pickHandle(null)}>
-        Както е в проекта
+  const motionRow = (label: string, value: Motion | null, project: Motion | null, onPick: (m: Motion | null) => void) => (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">{label}</p>
+      <ChoiceRow chosen={value === null} onClick={() => onPick(null)}>
+        Както е в проекта{project ? ` (${project === 'soft' ? 'с плавно прибиране' : 'обикновени'})` : ''}
       </ChoiceRow>
-      {PULL_CHOICES.map((choice) => (
-        <ChoiceRow key={choice.sku} chosen={choices.handle === choice.sku} onClick={() => pickHandle(choice.sku)}>
-          {choice.name}
-          {usual === choice.sku && <span className="ml-1 text-xs text-neutral-500">(в проекта)</span>}
+      <ChoiceRow chosen={value === 'soft'} onClick={() => onPick('soft')}>
+        С плавно прибиране <span className="text-xs opacity-70">— затварят се тихо, без удар</span>
+      </ChoiceRow>
+      <ChoiceRow chosen={value === 'normal'} onClick={() => onPick('normal')}>
+        Обикновени <span className="text-xs opacity-70">— по-евтини</span>
+      </ChoiceRow>
+    </div>
+  )
+
+  const handlesPanel = (
+    <div className="flex flex-col gap-4 text-sm">
+      <div className="flex flex-col gap-1.5">
+        <p className="font-medium">Дръжка</p>
+        <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
+        <ChoiceRow chosen={choices.handle === null} onClick={() => pickHandle(null)}>
+          {usual ? (
+            <span className="flex items-center gap-1">
+              Както е в проекта: <PullBadge sku={usual} showPrice={false} />
+            </span>
+          ) : (
+            'Както е в проекта'
+          )}
         </ChoiceRow>
-      ))}
+        <PullCatalog value={choices.handle} showPrices={canPrice} onPick={(sku) => pickHandle(sku)} />
+      </div>
+      {fittings.doors && motionRow('Панти на вратите', choices.hinges ?? null, fittings.hinges, pickHinges)}
+      {fittings.drawers && motionRow('Водачи на чекмеджетата', choices.slides ?? null, fittings.slides, pickSlides)}
     </div>
   )
 
@@ -725,10 +759,9 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                         <span className="min-w-0 truncate">{to === PLAIN_BOARD ? 'Обикновена плоча' : (resolveBoardFinish(finishes, to)?.name ?? to)}</span>
                       </li>
                     ))}
-                    <li>
-                      Дръжки:{' '}
-                      {choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === choices.handle)?.name ?? choices.handle) : 'както са в проекта'}
-                    </li>
+                    <li>Дръжки: {choices.handle ? pullName(choices.handle) : 'както са в проекта'}</li>
+                    {choices.hinges && <li>Панти: {choices.hinges === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
+                    {choices.slides && <li>Водачи: {choices.slides === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
                     {canPrice && price != null && <li>Цена: {formatEur(price)}</li>}
                   </ul>
                   <label className="block text-sm">
@@ -853,4 +886,35 @@ function Swatch({ finish, small = false }: { finish: BoardFinish | undefined; sm
       {finish?.image ? <img src={finish.image} alt="" className="h-full w-full object-cover" /> : null}
     </span>
   )
+}
+
+/** Whether the project has doors and drawers, and which hinges and slides it has now. */
+function projectFittings(cabinets: CabinetInstance[]): { doors: boolean; drawers: boolean; hinges: Motion | null; slides: Motion | null } {
+  let hingeSoft = 0
+  let hingeNormal = 0
+  let slideSoft = 0
+  let slideNormal = 0
+  for (const cabinet of cabinets) {
+    try {
+      for (const item of generateCabinet(cabinet.typeId, cabinet.params, undefined, cabinets).hardware) {
+        const id = item.id ?? ''
+        if (/^hinge/.test(id)) {
+          if (/normal/.test(id)) hingeNormal += item.quantity
+          else hingeSoft += item.quantity
+        } else if (id.startsWith('slide-')) {
+          if (id.startsWith('slide-soft')) slideSoft += item.quantity
+          else slideNormal += item.quantity
+        }
+      }
+    } catch {
+      // A cabinet that cannot be built has nothing to choose.
+    }
+  }
+  const most = (soft: number, normal: number): Motion | null => (soft + normal === 0 ? null : soft >= normal ? 'soft' : 'normal')
+  return {
+    doors: hingeSoft + hingeNormal > 0,
+    drawers: slideSoft + slideNormal > 0,
+    hinges: most(hingeSoft, hingeNormal),
+    slides: most(slideSoft, slideNormal),
+  }
 }

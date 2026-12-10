@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
-import { PULL_CHOICES } from '@/lib/cabinets/pulls'
+import { pullName } from '@/lib/cabinets/pulls'
 import { fetchClientReplies, type ClientChoices, type ClientReply } from '@/lib/client-room'
 import { captureVariant, variantFinishIds, variantMatches, type ColorVariant } from '@/lib/color-variants'
 import { generateId } from '@/lib/utils'
@@ -372,7 +372,7 @@ function ClientReplies({
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете и дръжките
+        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете, дръжките, пантите и водачите
         в този проект (може да се върне с «Назад»).
       </p>
       {error && <p className="mt-2 text-sm text-[var(--color-destructive)]">{error}</p>}
@@ -380,8 +380,9 @@ function ClientReplies({
       <ul className="mt-2 flex flex-col gap-2">
         {replies?.map((reply) => {
           const swaps = Object.entries(reply.choices.colors)
-          const handle = reply.choices.handle ? (PULL_CHOICES.find((choice) => choice.sku === reply.choices.handle)?.name ?? reply.choices.handle) : null
-          const nothing = swaps.length === 0 && !handle
+          const handle = reply.choices.handle ? pullName(reply.choices.handle) : null
+          const motion = (m: string | null | undefined) => (m === 'soft' ? 'с плавно прибиране' : 'обикновени')
+          const nothing = swaps.length === 0 && !handle && !reply.choices.hinges && !reply.choices.slides
           return (
             <li key={reply.id} className="rounded-md border border-[var(--color-border)] p-2 text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -402,6 +403,8 @@ function ClientReplies({
                 </p>
               ))}
               {handle && <p className="mt-1">Дръжки: {handle}</p>}
+              {reply.choices.hinges && <p className="mt-1">Панти: {motion(reply.choices.hinges)}</p>}
+              {reply.choices.slides && <p className="mt-1">Водачи: {motion(reply.choices.slides)}</p>}
               {reply.price != null && <p className="mt-1">Цена, която видя: {formatEur(reply.price)}</p>}
               {reply.note && <p className="mt-1 rounded bg-[var(--color-muted)] px-2 py-1 whitespace-pre-wrap">{reply.note}</p>}
               <div className="mt-2 flex flex-wrap gap-2">

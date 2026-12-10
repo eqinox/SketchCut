@@ -22,7 +22,7 @@ import { boardGeometry, boardMaterials, metalMaterial, type Disposable } from '@
 import { doorKey, doorMatrix, type DoorSolid } from '@/lib/view3d/door-pose'
 import { addEuropeanHinge, type HingeRig } from '@/lib/view3d/hinge'
 import { addPull, fitPullLength } from '@/lib/view3d/pull'
-import { taraPull } from '@/lib/cabinets/pulls'
+import { pullLengthMm } from '@/lib/cabinets/pulls'
 import { EDGE_BAND_COLORS, type EdgeBand } from '@/lib/cabinets/edge-bands'
 import { shadeCabinetInside } from '@/lib/view3d/cavity'
 
@@ -192,7 +192,7 @@ function addFrontHandle(
   const stand = new Group()
   stand.rotation.z = Math.PI / 2
   const pull = addPull(stand, solid.pull.sku, bin)
-  const length = solid.pull.sku === 'normal' ? 128 : (taraPull(solid.pull.sku)?.l ?? 158)
+  const length = pullLengthMm(solid.pull.sku)
   if (pull) fitPullLength(pull, length, solid.h)
   const inset = Math.min(46, Math.max(22, Math.min(solid.w * 0.16, solid.w / 2 - 8)))
   const at = solid.pull.at ?? 'right'
@@ -261,7 +261,7 @@ function addDoor(
     stand.rotation.z = Math.PI / 2
     stand.add(arch)
     const pull = addPull(arch, solid.pull.sku, bin)
-    const length = solid.pull.sku === 'normal' ? 128 : (taraPull(solid.pull.sku)?.l ?? 158)
+    const length = pullLengthMm(solid.pull.sku)
     if (pull) fitPullLength(pull, length, solid.height)
     const inset = Math.min(46, Math.max(22, solid.width * 0.16))
     stand.position.set(solid.width / 2 - inset, 0, -solid.thickness / 2)
@@ -346,7 +346,7 @@ function addDrawer(
   const front = parts.find((part) => part.pull && part.d <= part.w && part.d <= part.h)
   if (front?.pull && front.pull.sku !== 'none') {
     const pull = addPull(group, front.pull.sku, bin)
-    const length = front.pull.sku === 'normal' ? 128 : (taraPull(front.pull.sku)?.l ?? 158)
+    const length = pullLengthMm(front.pull.sku)
     if (pull) {
       fitPullLength(pull, length, front.w)
       pull.position.set(front.x + front.w / 2, -(front.y + front.h / 2), -front.z)

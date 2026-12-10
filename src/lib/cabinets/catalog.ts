@@ -1,3 +1,4 @@
+import { DEFAULT_HARDWARE_SETTINGS, type HardwareSettings } from '@/lib/settings'
 import { stampPanelFinishes } from '@/lib/board-finishes'
 import { shelfPinColor } from './shelf-pins'
 import { SHELF_PIN } from './hardware'
@@ -37,6 +38,13 @@ export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
  * `cabinets` are the project's cabinets. Only a combination needs them: it prices the doors over
  * two of its cabinets, and without them it adds nothing.
  */
+/** The settings with this cabinet's own hinge kind, when it has one. */
+function withHingeKind(settings: unknown, kind: unknown): unknown {
+  if (kind !== 'soft' && kind !== 'normal') return settings
+  const own = (settings ?? {}) as { hardware?: HardwareSettings }
+  return { ...own, hardware: { ...(own.hardware ?? DEFAULT_HARDWARE_SETTINGS), useNormalHinge: kind === 'normal' } }
+}
+
 export function generateCabinet(
   typeId: string,
   params: Record<string, unknown>,
@@ -48,6 +56,8 @@ export function generateCabinet(
   if (!type) {
     throw new Error(`Непознат тип шкаф: ${typeId}`)
   }
+  // A cabinet may have its own kind of hinge (the client chose it); else the workshop's setting.
+  settings = withHingeKind(settings, params.hingeKind)
   const result = type.generate({ ...type.defaultParams, ...params }, settings)
   // The shop needs the colour of the shelf pins.
   const pinColor = shelfPinColor(params.shelfPinColor).label.toLowerCase()

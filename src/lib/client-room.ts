@@ -1,6 +1,6 @@
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { applyVariant, type ColorVariant } from '@/lib/color-variants'
-import { PULL_CHOICES, type PullSku } from '@/lib/cabinets/pulls'
+import { parsePullSku, type PullSku } from '@/lib/cabinets/pulls'
 import { loadClientReplies, sendClientReply } from '@/lib/firebase'
 import { swapColor } from '@/lib/project-colors'
 import type { CabinetInstance } from '@/types'
@@ -13,9 +13,28 @@ export type ClientChoices = {
   colors: Record<string, string>
   /** One handle on every door and drawer; null keeps the handles of the project. */
   handle: PullSku | null
+  /** Hinges that close softly or the plain ones; null keeps the project's. */
+  hinges?: Motion | null
+  /** Drawer slides that close softly or plain roller ones; null keeps the project's. */
+  slides?: Motion | null
 }
 
-export const NO_CHOICES: ClientChoices = { variant: null, colors: {}, handle: null }
+/** Soft closing, or the plain kind. */
+export type Motion = 'soft' | 'normal'
+
+export const NO_CHOICES: ClientChoices = { variant: null, colors: {}, handle: null, hinges: null, slides: null }
+
+export function parseMotion(raw: unknown): Motion | null {
+  return raw === 'soft' || raw === 'normal' ? raw : null
+}
+
+/** A cabinet's drawers on soft or plain slides. The length is worked out again for the new kind. */
+function withSlides(params: Record<string, unknown>, motion: Motion): Record<string, unknown> {
+  const now = params.slideKind
+  const soft = now === 'soft-full' || now === 'soft-partial'
+  if (motion === 'soft' ? soft : now === 'roller' || now === undefined) return params
+  return { ...params, slideKind: motion === 'soft' ? 'soft-full' : 'roller' }
+}
 
 function withHandle(params: Record<string, unknown>, sku: PullSku): Record<string, unknown> {
   const next: Record<string, unknown> = { ...params }
@@ -49,6 +68,8 @@ export function applyClientChoices(
       params = swapColor(params, `__client_${index}`, to) ?? params
     })
     if (choices.handle) params = withHandle(params, choices.handle)
+    if (choices.hinges) params = { ...params, hingeKind: choices.hinges }
+    if (choices.slides) params = withSlides(params, choices.slides)
     return params === cabinet.params ? cabinet : { ...cabinet, params }
   })
 }
@@ -67,8 +88,6 @@ export type ClientReply = {
   variantName: string
 }
 
-const SKUS = new Set<string>(PULL_CHOICES.map((choice) => choice.sku))
-
 export async function sendClientChoices(input: {
   ownerId: string
   shareId: string
@@ -86,6 +105,8 @@ export async function sendClientChoices(input: {
     note: input.note.trim().slice(0, 1000),
     colors,
     handle: input.choices.handle,
+    hinges: input.choices.hinges ?? null,
+    slides: input.choices.slides ?? null,
     variant: input.choices.variant,
     variantName: (input.variantName ?? '').slice(0, 60),
     price: input.price != null && Number.isFinite(input.price) ? Math.round(input.price * 100) / 100 : null,
@@ -100,14 +121,20 @@ function parseReply(id: string, raw: Record<string, unknown>): ClientReply | nul
       if (typeof to === 'string') colors[from] = to
     }
   }
-  const handle = typeof raw.handle === 'string' && SKUS.has(raw.handle) ? (raw.handle as PullSku) : null
+  const handle = typeof raw.handle === 'string' && parsePullSku(raw.handle) === raw.handle ? (raw.handle as PullSku) : null
   return {
     id,
     shareId: raw.shareId,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : 0,
     name: typeof raw.name === 'string' ? raw.name : '',
     note: typeof raw.note === 'string' ? raw.note : '',
-    choices: { variant: typeof raw.variant === 'string' ? raw.variant : null, colors, handle },
+    choices: {
+      variant: typeof raw.variant === 'string' ? raw.variant : null,
+      colors,
+      handle,
+      hinges: parseMotion(raw.hinges),
+      slides: parseMotion(raw.slides),
+    },
     price: typeof raw.price === 'number' ? raw.price : null,
     variantName: typeof raw.variantName === 'string' ? raw.variantName : '',
   }

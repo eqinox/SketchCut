@@ -6,7 +6,7 @@ import { GRAPHICS_QUALITIES, setGraphicsQuality, useGraphicsQuality } from '@/li
 type MenuSpot = { host: HTMLElement; left: number; top?: number; bottom?: number }
 
 /**
- * „Графика: …“ opens a short menu: Лека, Средна, Силна, each with what it gives. The 3D picture is
+ * „Графика: …“ opens a short menu: Лека, Средна, Тежка, each with what it gives. The 3D picture is
  * drawn again with the chosen one. Saved on this device only: a slow phone keeps light graphics,
  * the computer strong ones.
  */
