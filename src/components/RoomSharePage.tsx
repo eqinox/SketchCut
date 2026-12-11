@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Blinds,
+  ChevronDown,
   DoorClosed,
   DoorOpen,
   FileText,
@@ -14,6 +15,7 @@ import {
   Moon,
   Palette,
   Rotate3d,
+  Settings2,
   Send,
   ShoppingCart,
   Sun,
@@ -208,6 +210,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   // A new quality builds the 3D room again from the start.
   const graphics = useGraphicsQuality()
   const [night, setNight] = useState(false)
+  const [menu, setMenu] = useState<'settings' | 'changes' | null>(null)
   const [blindsDown, setBlindsDown] = useState(true)
   const [panel, setPanel] = useState<Panel>(null)
   const [openGroup, setOpenGroup] = useState<string | null>(null)
@@ -345,6 +348,12 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   }
   const diff = price != null && basePrice != null ? price - basePrice : null
 
+  // Opening a side panel from the «Смени» menu also folds the menu away.
+  const openPanel = (next: Exclude<Panel, null>) => {
+    setMenu(null)
+    setPanel((now) => (now === next ? null : next))
+  }
+
   const bar = (
     <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-black/55 p-1 text-white shadow-lg backdrop-blur-sm">
       <BarButton
@@ -355,87 +364,106 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       >
         {walk ? <Footprints className="h-4 w-4" /> : <Rotate3d className="h-4 w-4" />}
       </BarButton>
-      <BarButton on={lampOn} label={lampOn ? 'Лампа' : 'Лампа'} title="Лампата на тавана (L)" onClick={() => setLampOn((on) => !on)}>
-        {lampOn ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
-      </BarButton>
-      <BarButton on={!night} label={night ? 'Нощ' : 'Ден'} title="Ден или нощ навън (N)" onClick={() => setNight((on) => !on)}>
-        {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-      </BarButton>
-      <BarButton
-        on={blindsDown}
-        label={blindsDown ? 'Щори: долу' : 'Щори: горе'}
-        title="Щорите на всички прозорци. Една по една: кликни прозореца."
-        onClick={() => setBlindsDown((down) => !down)}
+      <BarMenu
+        open={menu === 'settings'}
+        onOpenChange={(open) => setMenu(open ? 'settings' : null)}
+        label="Настройки"
+        title="Лампа, ден или нощ, щори, снимка, графика"
+        icon={<Settings2 className="h-4 w-4" />}
       >
-        <Blinds className="h-4 w-4" />
-      </BarButton>
-      <PhotoShotButton
-        getStudio={() => studio}
-        className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm"
-      />
-      <GraphicsQualityButton className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 md:px-2.5 md:py-2 md:text-sm" />
-      <BarButton
-        on={anyOpen}
-        label={anyOpen ? 'Затвори всички' : 'Отвори всички'}
-        title="Всички врати и чекмеджета (O). Всяка врата се отваря и с клик или докосване."
-        onClick={toggleAll}
+        <BarButton wide on={lampOn} label="Лампа" title="Лампата на тавана (L)" onClick={() => setLampOn((on) => !on)}>
+          {lampOn ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
+        </BarButton>
+        <BarButton wide on={!night} label={night ? 'Нощ' : 'Ден'} title="Ден или нощ навън (N)" onClick={() => setNight((on) => !on)}>
+          {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+        </BarButton>
+        <BarButton
+          wide
+          on={blindsDown}
+          label={blindsDown ? 'Щори: долу' : 'Щори: горе'}
+          title="Щорите на всички прозорци. Една по една: кликни прозореца."
+          onClick={() => setBlindsDown((down) => !down)}
+        >
+          <Blinds className="h-4 w-4" />
+        </BarButton>
+        <PhotoShotButton getStudio={() => studio} className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm" />
+        <GraphicsQualityButton className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm" />
+      </BarMenu>
+      <BarMenu
+        open={menu === 'changes'}
+        onOpenChange={(open) => setMenu(open ? 'changes' : null)}
+        label="Смени"
+        alignRight
+        title="Варианти, цветове, дръжки, врати и чекмеджета"
+        icon={<Palette className="h-4 w-4" />}
+        on={panel === 'variants' || panel === 'colors' || panel === 'handles' || panel === 'shopping'}
+        glow={!triedColors && (variants.length > 0 || groups.length > 0) && !panel}
       >
-        {anyOpen ? <DoorOpen className="h-4 w-4" /> : <DoorClosed className="h-4 w-4" />}
-      </BarButton>
-      {variants.length > 0 && (
-        <BarButton
-          on={panel === 'variants'}
-          label="Варианти"
-          title="Готовите варианти на цветовете"
-          glow={!triedColors && panel !== 'variants'}
-          onClick={() => {
-            setTriedColors(true)
-            setPanel((now) => (now === 'variants' ? null : 'variants'))
-          }}
-        >
-          <Layers className="h-4 w-4" />
+        {variants.length > 0 && (
+          <BarButton
+            wide
+            on={panel === 'variants'}
+            label="Варианти"
+            title="Готовите варианти на цветовете"
+            onClick={() => {
+              setTriedColors(true)
+              openPanel('variants')
+            }}
+          >
+            <Layers className="h-4 w-4" />
+          </BarButton>
+        )}
+        {groups.length > 0 && (
+          <BarButton
+            wide
+            on={panel === 'colors'}
+            label="Цветове"
+            title="Виж мебелите в други цветове"
+            onClick={() => {
+              setTriedColors(true)
+              openPanel('colors')
+            }}
+          >
+            <Palette className="h-4 w-4" />
+          </BarButton>
+        )}
+        <BarButton wide on={panel === 'handles'} label="Дръжки" onClick={() => openPanel('handles')}>
+          <GripHorizontal className="h-4 w-4" />
         </BarButton>
-      )}
-      {groups.length > 0 && (
         <BarButton
-          on={panel === 'colors'}
-          label="Цветове"
-          title="Виж мебелите в други цветове"
-          glow={!triedColors && variants.length === 0 && panel !== 'colors'}
-          onClick={() => {
-            setTriedColors(true)
-            setPanel((now) => (now === 'colors' ? null : 'colors'))
-          }}
+          wide
+          on={anyOpen}
+          label={anyOpen ? 'Затвори всички' : 'Отвори всички'}
+          title="Всички врати и чекмеджета (O). Всяка врата се отваря и с клик или докосване."
+          onClick={toggleAll}
         >
-          <Palette className="h-4 w-4" />
+          {anyOpen ? <DoorOpen className="h-4 w-4" /> : <DoorClosed className="h-4 w-4" />}
         </BarButton>
-      )}
-      <BarButton on={panel === 'handles'} label="Дръжки" onClick={() => setPanel((now) => (now === 'handles' ? null : 'handles'))}>
-        <GripHorizontal className="h-4 w-4" />
-      </BarButton>
+        {share.shopping && (
+          <BarButton
+            wide
+            on={panel === 'shopping'}
+            label="Материали"
+            title="Списък за пазаруване с цените: плочи, кант, фурнитура"
+            onClick={() => openPanel('shopping')}
+          >
+            <ShoppingCart className="h-4 w-4" />
+          </BarButton>
+        )}
+        {canFull && (
+          <BarButton wide on={full} label={full ? 'Изход от цял екран' : 'Цял екран'} title="Цял екран" onClick={toggleFull}>
+            {full ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+          </BarButton>
+        )}
+      </BarMenu>
       {share.offer && (
         <BarButton
           on={panel === 'offer'}
           label="Оферта"
           title="Офертата: материали, капаро, изработка, крайна цена и срок"
-          onClick={() => setPanel((now) => (now === 'offer' ? null : 'offer'))}
+          onClick={() => openPanel('offer')}
         >
           <FileText className="h-4 w-4" />
-        </BarButton>
-      )}
-      {share.shopping && (
-        <BarButton
-          on={panel === 'shopping'}
-          label="Материали"
-          title="Списък за пазаруване с цените: плочи, кант, фурнитура"
-          onClick={() => setPanel((now) => (now === 'shopping' ? null : 'shopping'))}
-        >
-          <ShoppingCart className="h-4 w-4" />
-        </BarButton>
-      )}
-      {canFull && (
-        <BarButton on={full} label={full ? 'Изход' : 'Цял екран'} title="Цял екран" onClick={toggleFull}>
-          {full ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
         </BarButton>
       )}
     </div>
@@ -846,11 +874,14 @@ function BarButton({
   label,
   title,
   glow = false,
+  wide = false,
   onClick,
   children,
 }: {
   on: boolean
   label: string
+  /** A row inside a «Настройки»/«Смени» menu: as wide as the menu. */
+  wide?: boolean
   title?: string
   /** Draws the eye: a soft pulsing ring, for something the client has not tried yet. */
   glow?: boolean
@@ -866,12 +897,92 @@ function BarButton({
         'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap md:px-2.5 md:py-2 md:text-sm',
         on ? 'bg-white text-neutral-900' : 'text-white hover:bg-white/15',
         glow && 'bg-amber-500/80 ring-2 ring-amber-300 motion-safe:animate-pulse',
+        wide && 'w-full',
       )}
       onClick={onClick}
     >
       {children}
       <span>{label}</span>
     </button>
+  )
+}
+
+/**
+ * A bar button that folds a few others away: «Настройки» and «Смени». Its rows stay mounted while
+ * it is closed (only hidden), so a photo being taken or the graphics menu are not cut off.
+ */
+function BarMenu({
+  open,
+  onOpenChange,
+  label,
+  title,
+  icon,
+  on = false,
+  glow = false,
+  alignRight = false,
+  children,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  label: string
+  title?: string
+  icon: ReactNode
+  /** Something inside it is showing (a side panel), so the button is lit too. */
+  on?: boolean
+  glow?: boolean
+  /** Opens to the left of the button's right edge, for a button near the screen's right side. */
+  alignRight?: boolean
+  children: ReactNode
+}) {
+  const boxRef = useRef<HTMLDivElement>(null)
+  // A tap anywhere else closes it; not a tap in a menu or window one of its rows opened.
+  useEffect(() => {
+    if (!open) return
+    const away = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (!target || boxRef.current?.contains(target)) return
+      if (target.closest?.('[role="menu"], [role="dialog"]')) return
+      onOpenChange(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onOpenChange(false)
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open, onOpenChange])
+
+  return (
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        title={title ?? label}
+        className={cn(
+          'flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap md:px-2.5 md:py-2 md:text-sm',
+          open || on ? 'bg-white text-neutral-900' : 'text-white hover:bg-white/15',
+          glow && !open && 'bg-amber-500/80 ring-2 ring-amber-300 motion-safe:animate-pulse',
+        )}
+        onClick={() => onOpenChange(!open)}
+      >
+        {icon}
+        <span>{label}</span>
+        <ChevronDown className={cn('h-3.5 w-3.5 opacity-70 transition-transform', open && 'rotate-180')} />
+      </button>
+      <div
+        className={cn(
+          'absolute top-full z-30 mt-1 flex min-w-44 flex-col gap-0.5 rounded-xl bg-neutral-900/90 p-1 text-white shadow-xl',
+          alignRight ? 'right-0' : 'left-0',
+          !open && 'hidden',
+        )}
+      >
+        {children}
+      </div>
+    </div>
   )
 }
 
