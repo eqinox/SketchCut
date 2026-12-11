@@ -1,3 +1,4 @@
+import { closingDuration, closingValue, type Closing } from '@/lib/view3d/front-motion'
 import { constantWheelZoom } from '@/lib/view3d/wheel-zoom'
 import {
   ACESFilmicToneMapping,
@@ -674,6 +675,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     glide: number
     /** Where it was last sent: open or shut. A front stopped by something on the way keeps this. */
     goal: boolean
+    /** While it shuts: soft (damper) or plain (knock), see front-motion. */
+    close?: Closing | null
   }
   const DRAWER_GLIDE_S = 0.7
   let allFrontsTicket = 0
@@ -682,6 +685,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     id: string
     kind: 'door' | 'drawer'
     openDeg: number
+    /** How it shuts; missing for a lamp or a bed's lift. */
+    shut?: Omit<Closing, 'from' | 't'>
     apply: (value: number) => void
     /** The cabinet it belongs to. */
     pieceId: string
@@ -929,6 +934,23 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         }
         return reached
       }
+      // Shutting: soft-closing fronts slow down at the end, plain ones knock shut.
+      if (angle.target === 0 && (angle.close || angle.now > 0.0001)) {
+        const how = movers.find((item) => item.id === id)?.shut
+        if (how) {
+          if (!angle.close) angle.close = { from: angle.now, t: 0, ...how }
+          angle.close.t += delta
+          const done = angle.close.t >= closingDuration(angle.close)
+          angle.now = step(done ? 0 : closingValue(angle.close))
+          if (done) {
+            angle.close = null
+            angle.glide = 1
+          }
+          moving = true
+          continue
+        }
+      }
+      if (angle.close) angle.close = null
       if (angle.kind === 'drawer') {
         if (angle.glide >= 1 && angle.now === angle.target) continue
         angle.glide = Math.min(1, angle.glide + delta / DRAWER_GLIDE_S)
@@ -1552,6 +1574,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         id,
         kind: 'door',
         openDeg: real ? Math.max(door.solid.openDeg, ROOM_DOOR_OPEN_DEG) : door.solid.openDeg,
+        ...(real ? { shut: { soft: door.solid.soft === true, door: true, travel: 0 } } : {}),
         apply: (value) => door.apply(value),
         pieceId: piece.id,
         meshes: real ? [...meshesIn(door.group), ...arms] : [],
@@ -1569,6 +1592,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         id,
         kind: 'drawer',
         openDeg: 0,
+        shut: { soft: drawer.soft, door: false, travel: drawer.travel },
         apply: (value) => drawer.apply(value),
         pieceId: piece.id,
         meshes: meshesIn(drawer.group),

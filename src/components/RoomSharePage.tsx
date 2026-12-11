@@ -3,6 +3,7 @@ import {
   Blinds,
   DoorClosed,
   DoorOpen,
+  FileText,
   Footprints,
   GripHorizontal,
   Layers,
@@ -48,6 +49,7 @@ import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import { ShoppingListView } from '@/components/ShoppingListView'
 import { PullBadge, PullCatalog } from '@/components/PullPicker'
+import { OfferView } from '@/components/OfferView'
 import { generateCabinet } from '@/lib/cabinets'
 import { pullName } from '@/lib/cabinets/pulls'
 import type { Motion } from '@/lib/client-room'
@@ -98,13 +100,14 @@ export function RoomPreviewPage() {
   )
 }
 
-type Panel = 'variants' | 'colors' | 'handles' | 'shopping' | null
+type Panel = 'variants' | 'colors' | 'handles' | 'shopping' | 'offer' | null
 
 const PANEL_TITLE: Record<Exclude<Panel, null>, string> = {
   variants: 'Варианти',
   colors: 'Цветове',
   handles: 'Дръжки, панти, водачи',
   shopping: 'Списък за пазаруване',
+  offer: 'Оферта',
 }
 
 /**
@@ -410,6 +413,16 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       <BarButton on={panel === 'handles'} label="Дръжки" onClick={() => setPanel((now) => (now === 'handles' ? null : 'handles'))}>
         <GripHorizontal className="h-4 w-4" />
       </BarButton>
+      {share.offer && (
+        <BarButton
+          on={panel === 'offer'}
+          label="Оферта"
+          title="Офертата: материали, капаро, изработка, крайна цена и срок"
+          onClick={() => setPanel((now) => (now === 'offer' ? null : 'offer'))}
+        >
+          <FileText className="h-4 w-4" />
+        </BarButton>
+      )}
       {share.shopping && (
         <BarButton
           on={panel === 'shopping'}
@@ -817,6 +830,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
             ? variantsPanel
             : panel === 'colors'
               ? colorsPanel
+              : panel === 'offer' && share.offer
+                ? <OfferView offer={share.offer} linkId={linkId} />
               : panel === 'shopping' && share.shopping
                 ? <ShoppingListView list={share.shopping} />
                 : handlesPanel}

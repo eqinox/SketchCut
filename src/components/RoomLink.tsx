@@ -10,6 +10,8 @@ import { finishLabel, resolveBoardFinish } from '@/lib/kronospan-color'
 import { PLAIN_BOARD } from '@/lib/project-colors'
 import { buildRoomShare, publishRoomShare, savePreview, type OwnerPricing } from '@/lib/room-share'
 import type { RoomPlan } from '@/lib/room'
+import { formatDate, WEEK_DAYS } from '@/lib/lead-time'
+import { offerLeadTime } from '@/lib/offer'
 import type { CabinetInstance } from '@/types'
 
 /**
@@ -22,6 +24,7 @@ export function RoomLink({
   finishes,
   userId,
   pricing,
+  onWorkDaysChange,
   onApplyChoices,
   onShowVariant,
   onVariantsChange,
@@ -32,6 +35,8 @@ export function RoomLink({
   userId: string | null
   /** The workshop's prices. Without them the link cannot show a price. */
   pricing?: OwnerPricing | null
+  /** Saves the days the workshop works on orders. */
+  onWorkDaysChange?: (workDays: number[]) => void
   /** Puts a client's choice on this project. */
   onApplyChoices?: (choices: ClientChoices) => void
   /** Puts a saved variant back on the project. */
@@ -45,6 +50,8 @@ export function RoomLink({
   const [showPrice, setShowPrice] = useState(false)
   const [showBoardPrice, setShowBoardPrice] = useState(false)
   const [showShoppingList, setShowShoppingList] = useState(false)
+  const [showOffer, setShowOffer] = useState(false)
+  const [daysOpen, setDaysOpen] = useState(false)
   const placed = room.pieces.length > 0
 
   const publish = async () => {
@@ -53,7 +60,7 @@ export function RoomLink({
     setNote('')
     setUrl('')
     try {
-      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing)
+      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer }, pricing)
       const result = await publishRoomShare(userId, share)
       setUrl(result.url)
       try {
@@ -73,7 +80,7 @@ export function RoomLink({
   const preview = () => {
     if (!placed) return
     try {
-      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList }, pricing))
+      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer }, pricing))
       window.open(address, '_blank', 'noopener')
     } catch {
       setNote('Прегледът не се отвори.')
@@ -127,6 +134,18 @@ export function RoomLink({
           />
           Клиентът вижда списъка за пазаруване с цените (плочи, кант, фурнитура)
         </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={showOffer}
+            disabled={!pricing?.offer}
+            onChange={(event) => setShowOffer(event.target.checked)}
+          />
+          Клиентът вижда оферта: материали, капаро, изработка, крайна цена и срок
+        </label>
+        {/* Worked out only while the offer is on: it builds the whole project. */}
+        {pricing?.offer && showOffer && <OfferLeadTime pricing={pricing} open={daysOpen} onOpen={setDaysOpen} onChange={onWorkDaysChange} />}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         {userId && (
@@ -441,6 +460,66 @@ function ClientReplies({
           )
         })}
       </ul>
+    </div>
+  )
+}
+
+/**
+ * How long the work takes, and on which days of the week it is done (asked once, kept in the
+ * settings). Saturdays and Sundays unless chosen otherwise.
+ */
+function OfferLeadTime({
+  pricing,
+  open,
+  onOpen,
+  onChange,
+}: {
+  pricing: OwnerPricing
+  open: boolean
+  onOpen: (open: boolean) => void
+  onChange?: (workDays: number[]) => void
+}) {
+  const workDays = pricing.hardware.workDays
+  const quote = pricing.offer?.()
+  const lead = quote ? offerLeadTime({ ...quote, workDays }) : null
+  return (
+    <div className="ml-6 flex flex-col gap-1.5 text-sm">
+      {lead && lead.days > 0 && (
+        <p className="text-[var(--color-muted-foreground)]">
+          Изработка: <span className="font-medium text-[var(--color-foreground)]">{lead.days} работни дни</span> ({lead.workDays}) + 1 ден резерв
+          {lead.finish ? ` · клиентът вижда срок до ${formatDate(lead.finish)} (при капаро днес)` : ''}
+        </p>
+      )}
+      <button
+        type="button"
+        className="w-fit rounded-md border border-[var(--color-border)] px-2.5 py-1 text-sm"
+        aria-expanded={open}
+        onClick={() => onOpen(!open)}
+      >
+        В кои дни работиш: {WEEK_DAYS.filter((_, day) => workDays.includes(day)).join(', ')}
+      </button>
+      {open && (
+        <div className="flex flex-wrap gap-1.5">
+          {WEEK_DAYS.map((label, day) => {
+            const on = workDays.includes(day)
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={on}
+                className={`h-9 w-11 rounded-md border text-sm ${on ? 'border-transparent bg-[var(--color-primary)] text-[var(--color-primary-foreground)]' : 'border-[var(--color-border)]'}`}
+                onClick={() => {
+                  const next = on ? workDays.filter((item) => item !== day) : [...workDays, day].sort()
+                  // At least one day: with none the work would never end.
+                  if (next.length > 0) onChange?.(next)
+                }}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

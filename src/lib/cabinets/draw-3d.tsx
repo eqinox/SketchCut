@@ -7,6 +7,7 @@ import { PullChoiceContext, type PullSku } from '@/lib/cabinets/pulls'
 import { doorKey } from '@/lib/view3d/door-pose'
 import { partFaces, shade } from './colors'
 import { hingeOffsetsFromTop } from './hardware'
+import { SoftHingesContext } from './soft-hinges'
 import type { RuleSection } from './rule-text'
 
 /** Outline of every board — same as the kitchen-base 3D view. */
@@ -591,6 +592,7 @@ export function HingedDoor({
   const line = paint.chosen ? 2.8 : 1.1
   const hingeFromTop = hingeOffsetsFromTop(height)
   const pulls = useContext(PullChoiceContext)
+  const soft = useContext(SoftHingesContext)
   const pullKey = doorKey({ hingeX, y, z, width, height, side })
   const sku = noPull ? 'none' : (pulls?.skuFor(pullKey) ?? 'none')
   useCaptureSolid({
@@ -611,6 +613,7 @@ export function HingedDoor({
     ...(pick ? { piece: pick } : {}),
     ...(number ? { number } : {}),
     ...(bands.length > 0 ? { bands } : {}),
+    ...(soft ? { soft: true } : {}),
   })
   const rad = (HINGE_OPEN_DEG * Math.PI) / 180
   const c = Math.cos(rad)

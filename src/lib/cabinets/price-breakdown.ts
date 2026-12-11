@@ -64,6 +64,8 @@ export interface PriceBreakdownSection {
   intro?: string
   lines: PriceBreakdownLine[]
   subtotalEur: number | null
+  /** The work section: its minutes (cutting, edging, marking and assembly). */
+  minutes?: number
 }
 
 export interface PriceBreakdown {
@@ -71,6 +73,8 @@ export interface PriceBreakdown {
   totalEur: number
   /** Deposit: everything that is bought (boards, edge, hardware), without the work. */
   depositEur: number
+  /** Minutes of work on the whole lot: cutting, edging, marking and assembly. */
+  laborMinutes: number
 }
 
 function panelAreaM2(panel: GeneratedPanel): number {
@@ -581,6 +585,7 @@ function laborSection(
       : 'Рязането и машинното кантиране са дял от една плоча. Начертаването и сглобяването са по операциите от настройките (Настройки → време).',
     lines,
     subtotalEur: cost,
+    minutes: minutes ?? 0,
   }
 }
 
@@ -659,7 +664,8 @@ export function explainCabinetPrice(input: {
   )
   const totalEur = sections.reduce((s, sec) => s + (sec.subtotalEur ?? 0), 0)
   const laborEur = sections.find((sec) => sec.id === 'labor')?.subtotalEur ?? 0
-  return { sections, totalEur, depositEur: totalEur - laborEur }
+  const laborMinutes = sections.find((sec) => sec.id === 'labor')?.minutes ?? 0
+  return { sections, totalEur, depositEur: totalEur - laborEur, laborMinutes }
 }
 
 export function explainCabinetsPrice(
@@ -716,5 +722,6 @@ export function explainCabinetsPrice(
     ],
     totalEur: merged.totalEur,
     depositEur: merged.depositEur,
+    laborMinutes: merged.laborMinutes,
   }
 }

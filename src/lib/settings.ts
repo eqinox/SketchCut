@@ -26,6 +26,8 @@ export interface HardwareSettings {
   hingeSoftCloseEur: number
   hingeNormalEur: number
   useNormalHinge: boolean
+  /** The days of the week the workshop works on the order, Monday 0 … Sunday 6. For the offer's lead time. */
+  workDays: number[]
 
   /** Small screws (4×16, 4×20, 3.5×16, 3.5×20), EUR per 1000. */
   smallScrew1000PackEur: number
@@ -151,6 +153,8 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   hingeSoftCloseEur: 0.7,
   hingeNormalEur: 0.2,
   useNormalHinge: false,
+  // Saturdays and Sundays: the work is done at weekends.
+  workDays: [5, 6],
   smallScrew1000PackEur: 5,
   screw5x60_500PackEur: 13,
   shelfPinEur: 0.05,
@@ -219,6 +223,13 @@ function newerPrice(saved: number, old: number[], current: number): number {
   return old.includes(saved) ? current : saved
 }
 
+/** Work days as saved; any day out of 0–6 is dropped, and none at all keeps the usual ones. */
+function parseWorkDays(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) return [...fallback]
+  const days = [...new Set(raw.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6))].sort()
+  return days.length > 0 ? days : [...fallback]
+}
+
 /** Normalize stored/DB JSON into a full settings object. */
 export function parseHardwareSettings(raw: unknown): HardwareSettings {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -232,6 +243,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
     hingeNormalEur: num(src, 'hingeNormalEur', d.hingeNormalEur),
     useNormalHinge: flag(src, 'useNormalHinge', d.useNormalHinge),
+    workDays: parseWorkDays(src.workDays, d.workDays),
     smallScrew1000PackEur: num(src, 'smallScrew1000PackEur', smallScrewFallback),
     screw5x60_500PackEur: num(src, 'screw5x60_500PackEur', d.screw5x60_500PackEur),
     shelfPinEur: num(src, 'shelfPinEur', d.shelfPinEur),

@@ -39,6 +39,8 @@ import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
 import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { buildShoppingList, printShoppingList } from '@/lib/shopping-list'
+import type { Offer } from '@/lib/offer'
+import { projectQuote } from '@/lib/project-price'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import {
   loadAssemblyTimeSettings,
@@ -800,6 +802,27 @@ function App() {
       hardboard: hardboardResult,
     })
 
+  // The offer for the client: total, deposit, the work's minutes, lead time and the materials.
+  const makeOffer = (): Offer | null => {
+    const quote = projectQuote(
+      cabinets,
+      sheets,
+      { hardware: settings, assemblyTime: assemblyTimeSettings },
+      dailyRateEur,
+      { chipboard: packingResult, hardboard: hardboardResult },
+    )
+    if (!quote) return null
+    return { createdAt: Date.now(), ...quote, workDays: settings.workDays, shopping: makeShoppingList() }
+  }
+
+  /** The days the workshop works on orders: kept with the other settings. */
+  const handleWorkDaysChange = (workDays: number[]) => {
+    const hardware = { ...settings, workDays }
+    setSettings(hardware)
+    saveSettings(hardware)
+    persistAccountSettings(hardware, assemblyTimeSettings)
+  }
+
   return (
     <div className="flex min-h-dvh flex-col">
       <DbErrorBanner error={dbError} onDismiss={() => setDbError(null)} />
@@ -950,7 +973,8 @@ function App() {
           onApplyClientChoices={handleClientChoices}
           onShowVariant={handleShowVariant}
           projectPriceEur={projectPrice}
-          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur, shoppingList: makeShoppingList }}
+          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur, shoppingList: makeShoppingList, offer: makeOffer }}
+          onWorkDaysChange={handleWorkDaysChange}
         />
 
         <div className="flex flex-wrap gap-3">

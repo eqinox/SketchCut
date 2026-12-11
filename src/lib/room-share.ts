@@ -7,6 +7,7 @@ import { parseAssemblyTimeSettings, type AssemblyTimeSettings } from '@/lib/asse
 import { normalizeSheet } from '@/lib/cabinets/materials'
 import { parseHardwareSettings, type HardwareSettings } from '@/lib/settings'
 import { parseShoppingList, type ShoppingList } from '@/lib/shopping-list'
+import { parseOffer, type Offer } from '@/lib/offer'
 import type { CabinetInstance, Sheet } from '@/types'
 
 export type SharedCabinet = {
@@ -26,9 +27,11 @@ export type ClientOptions = {
   showBoardPrice: boolean
   /** The shopping list with its prices, as the workshop sees it. */
   showShoppingList?: boolean
+  /** An offer: materials, deposit, work, total and lead time. */
+  showOffer?: boolean
 }
 
-export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false, showShoppingList: false }
+export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false, showShoppingList: false, showOffer: false }
 
 /** What the price is worked out from. Sent with the link only when a price is shown. */
 export type SharePricing = {
@@ -51,6 +54,8 @@ export type RoomShare = {
   pricing?: SharePricing
   /** The shopping list as it was when the link was made, with prices. Only when the client may see it. */
   shopping?: ShoppingList
+  /** The offer as it was when the link was made. Only when the client may see it. */
+  offer?: Offer
 }
 
 /** The workshop's prices, for a link that shows the client a price. */
@@ -61,6 +66,8 @@ export type OwnerPricing = {
   dailyRateEur: number
   /** Makes the whole project's shopping list with prices, the same as „Списък за пазаруване“. */
   shoppingList?: () => ShoppingList
+  /** Makes the offer for the whole project: total, deposit, work and lead time. */
+  offer?: () => Offer | null
 }
 
 const SHARE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -168,7 +175,14 @@ export function buildRoomShare(
     client: { ...client },
     pricing,
     ...(client.showShoppingList && owner?.shoppingList ? { shopping: forClient(owner.shoppingList()) } : {}),
+    ...offerFor(client, owner),
   }
+}
+
+function offerFor(client: ClientOptions, owner?: OwnerPricing | null): { offer?: Offer } {
+  if (!client.showOffer || !owner?.offer) return {}
+  const offer = owner.offer()
+  return offer ? { offer: { ...offer, shopping: forClient(offer.shopping) } } : {}
 }
 
 /** The workshop's own hints (run the cutting plan, set the price in Настройки) are not for the client. */
@@ -231,6 +245,7 @@ export async function publishRoomShare(
       client: body.client,
       ...(body.pricing ? { pricing: body.pricing } : {}),
       ...(body.shopping ? { shopping: body.shopping } : {}),
+      ...(body.offer ? { offer: body.offer } : {}),
     }),
   ) as Record<string, unknown>
   await savePublicShare(ownerId, id, { ownerId, ...plain, createdAt: Date.now() })
@@ -262,7 +277,12 @@ function parseCabinets(raw: unknown): SharedCabinet[] {
 function parseClientOptions(raw: unknown): ClientOptions {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...NO_CLIENT_PRICES }
   const row = raw as Record<string, unknown>
-  return { showPrice: row.showPrice === true, showBoardPrice: row.showBoardPrice === true, showShoppingList: row.showShoppingList === true }
+  return {
+    showPrice: row.showPrice === true,
+    showBoardPrice: row.showBoardPrice === true,
+    showShoppingList: row.showShoppingList === true,
+    showOffer: row.showOffer === true,
+  }
 }
 
 function parsePricing(raw: unknown): SharePricing | undefined {
@@ -299,6 +319,7 @@ export function parseRoomShare(raw: unknown): RoomShare | null {
     client,
     pricing: client.showPrice || client.showBoardPrice ? parsePricing(row.pricing) : undefined,
     shopping: client.showShoppingList ? parseShoppingList(row.shopping) : undefined,
+    offer: client.showOffer ? parseOffer(row.offer) : undefined,
   }
 }
 

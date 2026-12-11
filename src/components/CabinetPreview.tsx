@@ -101,6 +101,8 @@ import {
   type DrawFaces,
   CompartmentTagsContext,
 } from '@/lib/cabinets/draw-3d'
+import { SoftHingesContext, softHinges } from '@/lib/cabinets/soft-hinges'
+import { loadSettings } from '@/lib/settings'
 import { compartmentTags } from '@/lib/cabinets/compartment-tags'
 import type { DrawFrame } from '@/lib/cabinets/compose'
 import { cn } from '@/lib/utils'
@@ -836,6 +838,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
       }}
     >
     <PullChoiceContext.Provider value={pullChoiceFrom(props.params, props.onPullChange)}>
+    <SoftHingesContext.Provider value={softHinges(props.params, loadSettings().useNormalHinge)}>
     <ShelfPinColorContext.Provider value={shelfPinColor(props.params.shelfPinColor).hex}>
       <CaptureSolidsOnly.Provider value={props.captureSolids === true}>
         {pictured ? (
@@ -849,6 +852,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
         )}
       </CaptureSolidsOnly.Provider>
     </ShelfPinColorContext.Provider>
+    </SoftHingesContext.Provider>
     </PullChoiceContext.Provider>
     </DrawerFillerContext.Provider>
     </DoorHingeContext.Provider>
@@ -2569,7 +2573,8 @@ function DrawerFront({
     : null
   const reach = box ? Math.min(hardware?.slideLength ?? box.outer.width, box.outer.width) : hardware?.slideLength ?? 250
   // Stops with the box still on the runner. Closed (0) is the drawn front, not a generic plane.
-  const slide = { id: slideId, travel: Math.max(60, Math.round(reach * 0.86)) }
+  // Soft-closing slides pull the drawer in slowly at the end; roller ones let it run shut.
+  const slide = { id: slideId, travel: Math.max(60, Math.round(reach * 0.86)), soft: hardware?.soft ?? false }
   const parts: Extract<SceneSolid, { kind: 'box' }>[] = []
   if (box && hardware) {
     const topReveal = Math.min(16, Math.max(0, h - box.outer.height))

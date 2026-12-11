@@ -265,6 +265,7 @@ export function RoomPlanView({
   onRedo,
   undoCount = 0,
   pricing,
+  onWorkDaysChange,
 }: {
   room: RoomPlan
   cabinets: CabinetInstance[]
@@ -293,6 +294,8 @@ export function RoomPlanView({
   undoCount?: number
   /** The workshop's prices, for a client link that shows a price. */
   pricing?: OwnerPricing | null
+  /** Saves the days the workshop works on orders (for the offer's lead time). */
+  onWorkDaysChange?: (workDays: number[]) => void
 }) {
   const [pen, setPen] = useState<RoomOpeningKind | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
@@ -1692,6 +1695,7 @@ export function RoomPlanView({
           finishes={finishes}
           userId={userId}
           pricing={pricing}
+          onWorkDaysChange={onWorkDaysChange}
           onApplyChoices={onApplyClientChoices}
           onShowVariant={onShowVariant}
           onVariantsChange={(variants) => onChange({ ...room, variants })}

@@ -79,6 +79,8 @@ export type AnimatedDoor = {
 export type AnimatedDrawer = {
   key: string
   travel: number
+  /** Soft-closing slides: it slows down at the end as it shuts. */
+  soft: boolean
   group: Group
   /** 0 is closed, 1 is fully out toward the viewer. */
   apply(open: number): void
@@ -333,6 +335,7 @@ function addDrawer(
   parent: Group,
   id: string,
   travel: number,
+  soft: boolean,
   parts: Extract<SceneSolid, { kind: 'box' }>[],
   sheets: ReadonlyMap<string, DecorSheet>,
   anisotropy: number,
@@ -362,6 +365,7 @@ function addDrawer(
   return {
     key: id,
     travel,
+    soft,
     group,
     apply(open) {
       const pull = open <= 0 ? 0 : open >= 1 ? travel : travel * open
@@ -552,7 +556,7 @@ export function buildCabinet(
 ): { doors: AnimatedDoor[]; drawers: AnimatedDrawer[] } {
   const doors: AnimatedDoor[] = []
   const drawers: AnimatedDrawer[] = []
-  const buckets = new Map<string, { travel: number; parts: Extract<SceneSolid, { kind: 'box' }>[] }>()
+  const buckets = new Map<string, { travel: number; soft: boolean; parts: Extract<SceneSolid, { kind: 'box' }>[] }>()
   for (const solid of solids) {
     if (solid.kind === 'dim') continue
     if (solid.kind === 'lift') {
@@ -565,7 +569,7 @@ export function buildCabinet(
     }
     const sheet = solid.kind === 'rail' ? undefined : sheets.get(solid.color.toLowerCase())
     if (solid.kind === 'box' && solid.slide) {
-      const bucket = buckets.get(solid.slide.id) ?? { travel: solid.slide.travel, parts: [] }
+      const bucket = buckets.get(solid.slide.id) ?? { travel: solid.slide.travel, soft: solid.slide.soft === true, parts: [] }
       bucket.parts.push(solid)
       buckets.set(solid.slide.id, bucket)
     } else if (solid.kind === 'box') addBox(parent, solid, sheet, anisotropy, bin)
@@ -573,7 +577,7 @@ export function buildCabinet(
     else if (solid.kind === 'rail') addRail(parent, solid, bin)
   }
   for (const [id, bucket] of buckets) {
-    drawers.push(addDrawer(parent, id, bucket.travel, bucket.parts, sheets, anisotropy, bin))
+    drawers.push(addDrawer(parent, id, bucket.travel, bucket.soft, bucket.parts, sheets, anisotropy, bin))
   }
   if (insideShade) shadeCabinetInside(parent, solids)
   return { doors, drawers }

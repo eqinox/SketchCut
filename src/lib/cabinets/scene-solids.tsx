@@ -19,7 +19,7 @@ export type SceneSolid =
       /** The face away from the viewer, when it is a different colour from the front. */
       rearColor?: string
       /** Pieces that share an id slide out together. The runners stay put. */
-      slide?: { id: string; travel: number }
+      slide?: { id: string; travel: number; soft?: boolean }
       /** Bow or bar on this front. The key stays put when the cabinet is moved in a group. */
       pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center' }
       /** Bought mirror glass. Drawn shiny, not as a chipboard face. */
@@ -62,6 +62,8 @@ export type SceneSolid =
       number?: number
       /** Edged ends of the door: x0 its left, y0 its top, z0 its outer face, as it stands closed. */
       bands?: EdgeBand[]
+      /** Soft-closing hinges: the door slows down at the end. Missing is plain hinges. */
+      soft?: boolean
     }
   | {
       /**

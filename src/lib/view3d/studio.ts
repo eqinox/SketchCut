@@ -36,6 +36,7 @@ import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
 import { buildCabinet, refreshMirrors, type AnimatedDoor, type AnimatedDrawer } from '@/lib/view3d/assemble'
 import type { Disposable } from '@/lib/view3d/materials'
+import { closingDuration, closingValue, type Closing } from '@/lib/view3d/front-motion'
 
 type Angle = {
   now: number
@@ -45,6 +46,8 @@ type Angle = {
   from: number
   /** 0..1 progress of the drawer move. 1 means it is sitting on the stop. */
   glide: number
+  /** While it shuts: soft (damper) or plain (knock), see front-motion. */
+  close?: Closing | null
 }
 
 /** A drawer eases out onto the stop and then sits exactly there. */
@@ -435,6 +438,17 @@ export function mountCabinetStudio(
     fitNear()
   }
 
+  /** How this front shuts; null for what is not a door or drawer (a lamp, a bed's lift). */
+  const closingOf = (key: string, angle: Angle): Omit<Closing, 'from' | 't'> | null => {
+    if (angle.kind === 'door') {
+      const door = doors.find((item) => item.key === key)
+      if (!door || !(door.solid.width > 0)) return null
+      return { soft: door.solid.soft === true, door: true, travel: 0 }
+    }
+    const drawer = drawers.find((item) => item.key === key)
+    return drawer ? { soft: drawer.soft, door: false, travel: drawer.travel } : null
+  }
+
   const applyMotion = () => {
     for (const door of doors) {
       const angle = angles.get(door.key)
@@ -539,7 +553,24 @@ export function mountCabinetStudio(
     const delta = Math.min(0.05, (now - last) / 1000)
     last = now
     let moving = false
-    for (const angle of angles.values()) {
+    for (const [key, angle] of angles) {
+      // Shutting: soft-closing fronts slow down at the end, plain ones knock shut.
+      if (angle.target === 0 && (angle.close || angle.now > 0.0001)) {
+        const how = closingOf(key, angle)
+        if (how) {
+          if (!angle.close) angle.close = { from: angle.now, t: 0, ...how }
+          angle.close.t += delta
+          const done = angle.close.t >= closingDuration(angle.close)
+          angle.now = done ? 0 : closingValue(angle.close)
+          if (done) {
+            angle.close = null
+            angle.glide = 1
+          }
+          moving = true
+          continue
+        }
+      }
+      if (angle.close) angle.close = null
       if (angle.kind === 'drawer') {
         if (angle.glide >= 1 && angle.now === angle.target) continue
         angle.glide = Math.min(1, angle.glide + delta / DRAWER_GLIDE_S)

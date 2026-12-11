@@ -10,7 +10,7 @@ import {
 import { isCombinationType, paramsWithSpanHinges } from '@/lib/cabinets/compose'
 import type { AssemblyTimeSettings } from '@/lib/assembly-time'
 import type { HardwareSettings } from '@/lib/settings'
-import type { Sheet } from '@/types'
+import type { PackingResult, Sheet } from '@/types'
 
 /** The whole project's price, the same total the cabinet list shows under "Обща цена". */
 export function projectPriceEur(
@@ -19,6 +19,20 @@ export function projectPriceEur(
   settings: { hardware: HardwareSettings; assemblyTime: AssemblyTimeSettings },
   dailyRateEur: number,
 ): number | null {
+  return projectQuote(cabinets, sheets, settings, dailyRateEur)?.totalEur ?? null
+}
+
+/**
+ * The price, the deposit (everything bought) and the minutes of work for the whole project, as the
+ * cabinet list works them out. The cutting plans give the sheets to buy when they have been made.
+ */
+export function projectQuote(
+  cabinets: CabinetInstance[],
+  sheets: Sheet[],
+  settings: { hardware: HardwareSettings; assemblyTime: AssemblyTimeSettings },
+  dailyRateEur: number,
+  plans?: { chipboard: PackingResult | null; hardboard: PackingResult | null },
+): { totalEur: number; depositEur: number; laborMinutes: number } | null {
   // Shelf pins at a spot an earlier cabinet already marked go quicker.
   const known = new Set<string>()
   const rows = cabinets.flatMap((cabinet) => {
@@ -42,5 +56,6 @@ export function projectPriceEur(
     }
   })
   if (rows.length === 0) return null
-  return explainCabinetsPrice(rows, dailyRateEur, sheets, settings.hardware).totalEur
+  const quote = explainCabinetsPrice(rows, dailyRateEur, sheets, settings.hardware, plans)
+  return { totalEur: quote.totalEur, depositEur: quote.depositEur, laborMinutes: quote.laborMinutes }
 }
