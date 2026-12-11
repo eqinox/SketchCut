@@ -2,7 +2,7 @@ import type { CabinetInstance, Part, PartEdgeBanding } from '@/types'
 import { createDefaultEdgeBanding } from '@/lib/edge-banding'
 import { generateId } from '@/lib/utils'
 import { cabinetDisplayName, generateCabinet, scaleCabinetResult } from './catalog'
-import { COMBINATION_TYPE, combinationReferences, type AttachedCabinet } from './compose'
+import { COMBINATION_TYPE, combinationReferences, paramsWithSpanHinges, type AttachedCabinet } from './compose'
 import { edgeSideThickness, grainLengthFirst, type GeneratedPanel, type PanelEdgePlan } from './types'
 
 function bandingFromPlan(partId: string, plan: PanelEdgePlan): PartEdgeBanding {
@@ -62,7 +62,14 @@ function insertGenerated(
   settings?: unknown,
 ): CabinetState {
   const result = scaleCabinetResult(
-    generateCabinet(cabinet.typeId, cabinet.params, settings),
+    generateCabinet(
+      cabinet.typeId,
+      'id' in cabinet && typeof cabinet.id === 'string'
+        ? paramsWithSpanHinges({ id: cabinet.id, typeId: cabinet.typeId, params: cabinet.params }, state.cabinets)
+        : cabinet.params,
+      settings,
+      state.cabinets,
+    ),
     cabinet.quantity,
   )
   const name = cabinet.name ?? cabinetDisplayName(cabinet.typeId, cabinet.params)
@@ -240,7 +247,7 @@ export function relabelCabinetParts(state: CabinetState, settings?: unknown): Ca
     if (!cabinet) return p
     const idx = cabinet.partIds.indexOf(p.id)
     if (idx < 0) return p
-    const result = generateCabinet(cabinet.typeId, cabinet.params, settings)
+    const result = generateCabinet(cabinet.typeId, paramsWithSpanHinges(cabinet, state.cabinets), settings, state.cabinets)
     const panel = nestablePanels(result.panels)[idx]
     if (!panel) return p
     const prefix = state.cabinets.length > 1 ? `${cabinetShortIndex(state.cabinets, cabinet.id)} ` : ''

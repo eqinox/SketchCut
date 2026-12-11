@@ -18,6 +18,7 @@ import {
   getDoc,
   getDocs,
   deleteDoc,
+  addDoc,
   query,
   orderBy,
   type Firestore,
@@ -119,10 +120,16 @@ export function subscribeAuth(callback: (user: User | null) => void): () => void
 export async function saveProject(userId: string, project: SavedProject): Promise<void> {
   await ensureAuthReady(userId)
   const ref = doc(requireDb(), 'users', userId, 'projects', project.id)
-  await setDoc(ref, {
-    ...project,
-    updatedAt: Date.now(),
-  })
+  // Firestore refuses a field that is `undefined`, and newer cabinet and room data can carry such
+  // fields. The project is plain data, so a JSON round trip drops them.
+  const clean = JSON.parse(JSON.stringify({ ...project, updatedAt: Date.now() })) as SavedProject
+  // Without a connection setDoc waits for ever and the button would just keep spinning.
+  await Promise.race([
+    setDoc(ref, clean),
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('Няма връзка със сървъра. Провери интернета и опитай пак.')), 20000),
+    ),
+  ])
 }
 
 export async function loadProjects(userId: string): Promise<SavedProject[]> {
@@ -152,6 +159,31 @@ export async function saveUserSettings(
 export async function savePublicShare(ownerId: string, id: string, data: Record<string, unknown>): Promise<void> {
   await ensureAuthReady(ownerId)
   await setDoc(doc(requireDb(), 'shares', id), data)
+}
+
+/**
+ * The client's choice from a shared room, sent to the person who made the link. No account is
+ * needed: the database checks that the link exists and is theirs.
+ */
+export async function sendClientReply(ownerId: string, data: Record<string, unknown>): Promise<void> {
+  await Promise.race([
+    addDoc(collection(requireDb(), 'users', ownerId, 'replies'), data),
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('Няма връзка. Провери интернета и опитай пак.')), 20000),
+    ),
+  ])
+}
+
+/** The choices clients have sent, newest first. */
+export async function loadClientReplies(userId: string): Promise<{ id: string; data: Record<string, unknown> }[]> {
+  await ensureAuthReady(userId)
+  const snap = await getDocs(query(collection(requireDb(), 'users', userId, 'replies'), orderBy('createdAt', 'desc')))
+  return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+}
+
+export async function deleteClientReply(userId: string, id: string): Promise<void> {
+  await ensureAuthReady(userId)
+  await deleteDoc(doc(requireDb(), 'users', userId, 'replies', id))
 }
 
 export async function loadPublicShare(id: string): Promise<Record<string, unknown> | null> {

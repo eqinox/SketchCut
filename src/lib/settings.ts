@@ -26,6 +26,8 @@ export interface HardwareSettings {
   hingeSoftCloseEur: number
   hingeNormalEur: number
   useNormalHinge: boolean
+  /** The days of the week the workshop works on the order, Monday 0 … Sunday 6. For the offer's lead time. */
+  workDays: number[]
 
   /** Small screws (4×16, 4×20, 3.5×16, 3.5×20), EUR per 1000. */
   smallScrew1000PackEur: number
@@ -55,7 +57,7 @@ export interface HardwareSettings {
   slidingLinks: SlidingHardwareLinks
   /** Clothes hanging rail, EUR per metre. */
   clothesRailEurPerM: number
-  /** Bought slat base for a bed, EUR each. A 200×160 cm frame is 112.40. */
+  /** Bought slat base for a bed, EUR each. A 200×160 cm frame is 120. */
   bedSlatFrameEur: number
   /** 3 mm mirror glass, EUR per square metre. */
   mirrorEurPerM2: number
@@ -63,6 +65,12 @@ export interface HardwareSettings {
   mirrorEdgeEurPerM: number
   /** One bottle of silicone per fitted mirror. */
   mirrorSiliconeEur: number
+  /** LED strip behind a lit mirror, EUR per metre. */
+  ledStripEurPerM: number
+  /** Power supply for the LED strip, EUR each. */
+  ledDriverEur: number
+  /** Switch for the mirror light, EUR each. */
+  ledSwitchEur: number
   /** Mattress lift mechanism for a bed, EUR each. */
   bedLiftMechanismEur: number
 
@@ -145,6 +153,8 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   hingeSoftCloseEur: 0.7,
   hingeNormalEur: 0.2,
   useNormalHinge: false,
+  // Saturdays and Sundays: the work is done at weekends.
+  workDays: [5, 6],
   smallScrew1000PackEur: 5,
   screw5x60_500PackEur: 13,
   shelfPinEur: 0.05,
@@ -160,11 +170,14 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   slidingCapSkus: DEFAULT_SLIDING_CAP_SKUS.map((sku) => ({ ...sku })),
   slidingLinks: { ...DEFAULT_SLIDING_LINKS },
   clothesRailEurPerM: 1,
-  bedSlatFrameEur: 112.4,
+  bedSlatFrameEur: 120,
   mirrorEurPerM2: 38.4,
   mirrorEdgeEurPerM: 1.79,
   mirrorSiliconeEur: 5,
-  bedLiftMechanismEur: 0,
+  ledStripEurPerM: 6,
+  ledDriverEur: 12,
+  ledSwitchEur: 8,
+  bedLiftMechanismEur: 25,
   edgeMm2Eur: 0.7,
   edgeMm05Eur: 0.35,
   billWholeSheets: true,
@@ -205,6 +218,18 @@ function mergePriceMap(defaults: PriceByLength, raw: unknown): PriceByLength {
   return out
 }
 
+/** A saved price that is one of the old built-in ones gives way to the current one. */
+function newerPrice(saved: number, old: number[], current: number): number {
+  return old.includes(saved) ? current : saved
+}
+
+/** Work days as saved; any day out of 0–6 is dropped, and none at all keeps the usual ones. */
+function parseWorkDays(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) return [...fallback]
+  const days = [...new Set(raw.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6))].sort()
+  return days.length > 0 ? days : [...fallback]
+}
+
 /** Normalize stored/DB JSON into a full settings object. */
 export function parseHardwareSettings(raw: unknown): HardwareSettings {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -218,6 +243,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
     hingeNormalEur: num(src, 'hingeNormalEur', d.hingeNormalEur),
     useNormalHinge: flag(src, 'useNormalHinge', d.useNormalHinge),
+    workDays: parseWorkDays(src.workDays, d.workDays),
     smallScrew1000PackEur: num(src, 'smallScrew1000PackEur', smallScrewFallback),
     screw5x60_500PackEur: num(src, 'screw5x60_500PackEur', d.screw5x60_500PackEur),
     shelfPinEur: num(src, 'shelfPinEur', d.shelfPinEur),
@@ -233,11 +259,16 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     slidingCapSkus: parseSlidingSkuList(src.slidingCapSkus, d.slidingCapSkus),
     slidingLinks: parseSlidingLinks(src.slidingLinks),
     clothesRailEurPerM: num(src, 'clothesRailEurPerM', d.clothesRailEurPerM),
-    bedSlatFrameEur: num(src, 'bedSlatFrameEur', d.bedSlatFrameEur) || d.bedSlatFrameEur,
+    // 112.4 was the old price that came with the program. It went up to 120, so the old one is replaced.
+    bedSlatFrameEur: newerPrice(num(src, 'bedSlatFrameEur', d.bedSlatFrameEur), [0, 112.4], d.bedSlatFrameEur),
     mirrorEurPerM2: num(src, 'mirrorEurPerM2', d.mirrorEurPerM2),
     mirrorEdgeEurPerM: num(src, 'mirrorEdgeEurPerM', d.mirrorEdgeEurPerM),
     mirrorSiliconeEur: num(src, 'mirrorSiliconeEur', d.mirrorSiliconeEur),
-    bedLiftMechanismEur: num(src, 'bedLiftMechanismEur', d.bedLiftMechanismEur),
+    ledStripEurPerM: num(src, 'ledStripEurPerM', d.ledStripEurPerM),
+    ledDriverEur: num(src, 'ledDriverEur', d.ledDriverEur),
+    ledSwitchEur: num(src, 'ledSwitchEur', d.ledSwitchEur),
+    // 0 meant the price was never set. The mechanism with dampers costs 25 €.
+    bedLiftMechanismEur: newerPrice(num(src, 'bedLiftMechanismEur', d.bedLiftMechanismEur), [0], d.bedLiftMechanismEur),
     edgeMm2Eur: num(src, 'edgeMm2Eur', d.edgeMm2Eur),
     edgeMm05Eur: num(src, 'edgeMm05Eur', d.edgeMm05Eur),
     billWholeSheets: flag(src, 'billWholeSheets', d.billWholeSheets),

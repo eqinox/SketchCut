@@ -19,14 +19,14 @@ export const DEFAULT_SECTION_PARAMS: SectionParams = {
 }
 
 export function parseSectionParams(raw: Record<string, unknown>): SectionParams {
-  return { ...parseNightstandParams({ ...DEFAULT_SECTION_PARAMS, ...raw }), useLegs: false }
+  return { ...parseNightstandParams({ ...DEFAULT_SECTION_PARAMS, ...raw }), useLegs: false, noBase: false }
 }
 
 export function generateSection(
   raw: Record<string, unknown>,
   settings?: unknown,
 ): CabinetGeneratorResult {
-  return generatePlinthCabinet({ ...DEFAULT_SECTION_PARAMS, ...raw, useLegs: false }, settings, {
+  return generatePlinthCabinet({ ...DEFAULT_SECTION_PARAMS, ...raw, useLegs: false, noBase: false }, settings, {
     topInner: true,
     label: 'Секция',
     forcePlinth: true,

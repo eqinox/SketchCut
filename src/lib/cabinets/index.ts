@@ -1,4 +1,4 @@
-export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, panelHoleNote, panelHoleFits } from './types'
+export { WORK_HOURS_PER_DAY, DEFAULT_PANEL_THICKNESS, DEFAULT_RAIL_WIDTH, DEFAULT_LEG_HEIGHT, DEFAULT_SHELF_FRONT_INSET, KITCHEN_WALL_SHELF_FRONT_INSET, TOP_EDGE_BAND_MM, FASCIA_SETBACK_MM, frontDoorOverhang, parseDepthMode, flushCarcassDepth, parseKitchenTopStyle, parseBoxTopStyle, kitchenClearInnerH, kitchenTopBetweenSides, panelHoleNote, panelHoleFits } from './types'
 export type {
   CabinetCategory,
   CabinetDimensions,
@@ -17,9 +17,9 @@ export type {
 } from './types'
 export type { CabinetInstance } from '@/types'
 
-export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backNailGeometry } from './fronts'
+export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, defaultShelfFrontInset, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backNailGeometry } from './fronts'
 export type { InteriorFittings } from './fronts'
-export { CABINET_TYPES, getCabinetType, generateCabinet, scaleCabinetResult, cabinetDisplayName } from './catalog'
+export { CABINET_TYPES, getCabinetType, generateCabinet, scaleCabinetResult, cabinetDisplayName, repriceShelfPins, shelfPinSpots, walkShelfPinSpots } from './catalog'
 export { measureCarcass, evenShelfBottoms, evenShelfGap, KITCHEN_BASE_JOINERY, KITCHEN_WALL_JOINERY } from './joinery'
 export {
   MAX_FIXED_SHELVES,
@@ -214,6 +214,9 @@ export {
   HARDBOARD_CUTTING_MINUTES_PER_SHEET,
   EDGING_MINUTES_PER_SHEET,
   DOOR_CLEARANCE_TOP,
+  KITCHEN_BASE_DOOR_TOP_GAP,
+  kitchenBaseDoorTopGap,
+  kitchenBaseFrontTopExtra,
   DOOR_CLEARANCE_BOTTOM,
   DOOR_GAP_X,
   DOOR_SIDE_GAP_EACH,
@@ -259,6 +262,7 @@ export {
   remainingFrontHeight,
   equalDrawerFrontHeights,
   drawerFrontsAreEven,
+  fillDrawerFrontHeights,
   canCombineFronts,
   combinedFrontCutHeight,
   boardKindLabel,
@@ -324,6 +328,8 @@ export {
   sectionType,
 } from './section'
 export type { SectionParams } from './section'
+export { BOX_TYPE_ID, DEFAULT_BOX_PARAMS, parseBoxParams, generateBox, boxType, boxTopInner } from './box'
+export type { BoxParams } from './box'
 export {
   WARDROBE_TYPE_ID,
   DEFAULT_WARDROBE_PARAMS,
@@ -373,6 +379,7 @@ export {
   DEFAULT_WOOD_COLOR,
   DEFAULT_LEG_COLOR,
   DEFAULT_HARDBOARD_COLOR,
+  HARDBOARD_RAW_COLOR,
   PART_COLOR_FIELDS,
   parsePartColors,
   partFaces,

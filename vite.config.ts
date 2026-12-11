@@ -7,6 +7,10 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { firebaseApiPlugin } from './server/firebase-api-plugin.ts'
 
 export default defineConfig({
+  define: {
+    // When this copy was built, shown next to the Update button.
+    __APP_BUILD__: JSON.stringify(new Date().toISOString()),
+  },
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),

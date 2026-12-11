@@ -1,4 +1,4 @@
-import type { Sheet } from '@/types'
+import type { PackingResult, Sheet } from '@/types'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS, omitsCuttingEdgingLabor } from '@/lib/settings'
 import {
@@ -9,6 +9,8 @@ import {
   EDGE_PRICE_MM05_EUR,
   edgeBandingCostEur,
   billedSheetCount,
+  plannedSheetCount,
+  sheetsToBuy,
   referenceSheet,
   sheetAreaM2,
   sheetFraction,
@@ -46,6 +48,7 @@ import {
   panelsAreaM2,
   panelEdgeMeters,
   groupBuyoutDoors,
+  edgePurchases,
 } from './estimate'
 import { formatMm } from '../utils'
 
@@ -61,11 +64,17 @@ export interface PriceBreakdownSection {
   intro?: string
   lines: PriceBreakdownLine[]
   subtotalEur: number | null
+  /** The work section: its minutes (cutting, edging, marking and assembly). */
+  minutes?: number
 }
 
 export interface PriceBreakdown {
   sections: PriceBreakdownSection[]
   totalEur: number
+  /** Deposit: everything that is bought (boards, edge, hardware), without the work. */
+  depositEur: number
+  /** Minutes of work on the whole lot: cutting, edging, marking and assembly. */
+  laborMinutes: number
 }
 
 function panelAreaM2(panel: GeneratedPanel): number {
@@ -152,12 +161,26 @@ function boardSection(
   sheet: { width: number; height: number; priceEur: number },
   billWholeSheets: boolean,
   skipCost: boolean,
+  /** The whole project: whole sheets as they are bought (the cutting plan, or +15% for the cut). */
+  toBuy?: { planned: number | null } | null,
 ): PriceBreakdownSection {
   const used = panelsAreaM2(panels, id === 'hardboard' ? 'hardboard' : 'chipboard')
   const full = sheetAreaM2(sheet.width, sheet.height)
   const frac = sheetFraction(used, sheet.width, sheet.height)
-  const billed = billedSheetCount(used, sheet.width, sheet.height, billWholeSheets)
-  const cost = skipCost ? 0 : usedBoardCostEur(used, sheet.width, sheet.height, sheet.priceEur, billWholeSheets)
+  const buying = billWholeSheets && !!toBuy
+  const billed = buying
+    ? sheetsToBuy(used, sheet.width, sheet.height, toBuy.planned)
+    : billedSheetCount(used, sheet.width, sheet.height, billWholeSheets)
+  const cost = skipCost
+    ? 0
+    : buying
+      ? (sheet.priceEur > 0 ? billed * sheet.priceEur : 0)
+      : usedBoardCostEur(used, sheet.width, sheet.height, sheet.priceEur, billWholeSheets)
+  const howBought = !buying
+    ? 'закръглено'
+    : toBuy.planned != null && toBuy.planned > 0
+      ? 'по разкроя'
+      : '+15% за рязането, закръглено (пусни разкроя за точния брой)'
   const lines: PriceBreakdownLine[] = billablePanels(panels)
     .filter((p) => panelKind(p) === (id === 'hardboard' ? 'hardboard' : 'chipboard'))
     .map((p) => {
@@ -184,7 +207,7 @@ function boardSection(
     hint: skipCost
       ? 'цената на плочите е изключена от сметката'
       : billWholeSheets
-        ? `${usedHint} → закръглено до ${formatSheetQty(billed)} цели плочи`
+        ? `${usedHint} → ${howBought}: ${formatSheetQty(billed)} цели плочи`
         : usedHint,
     amountEur: cost,
   })
@@ -201,7 +224,7 @@ function boardSection(
   }
 }
 
-function edgeSection(panels: GeneratedPanel[], settings: HardwareSettings): PriceBreakdownSection {
+function edgeSection(panels: GeneratedPanel[], settings: HardwareSettings, asBought = false): PriceBreakdownSection {
   const skipCost = settings.skipBoardAndEdgeCost
   const mm2Price = settings.edgeMm2Eur ?? EDGE_PRICE_MM2_EUR
   const mm05Price = settings.edgeMm05Eur ?? EDGE_PRICE_MM05_EUR
@@ -223,6 +246,30 @@ function edgeSection(panels: GeneratedPanel[], settings: HardwareSettings): Pric
     }
     pushBand('mm2', meters.mm2)
     pushBand('mm05', meters.mm05)
+  }
+  if (asBought && !skipCost) {
+    // The whole project: the edge as it is bought, the same as the shopping list. Each colour and
+    // thickness is its own roll: 10% more for the ends, then up to whole tens.
+    const bought = edgePurchases(panels)
+    const buy = { mm2: 0, mm05: 0 }
+    for (const row of bought) buy[row.kind] += row.buyMeters
+    const unit = { mm2: mm2Price, mm05: mm05Price }
+    for (const kind of ['mm2', 'mm05'] as const) {
+      const onPieces = kind === 'mm2' ? mm2 : mm05
+      if (!(onPieces > 0)) continue
+      lines.push({
+        label: `Кант ${kind === 'mm2' ? '2 мм' : '0.5 мм'} за купуване: ${formatM(buy[kind])} × ${formatEur(unit[kind], 2)}/м`,
+        hint: `по детайлите ${formatM(onPieces)} · +10% за краищата и до цели 10 м за всеки цвят`,
+        amountEur: buy[kind] * unit[kind],
+      })
+    }
+    return {
+      id: 'edge',
+      title: 'Кант',
+      intro: `Дебел кант (2 мм) ${formatEur(mm2Price, 2)}/м · обикновен (0.5 мм) ${formatEur(mm05Price, 2)}/м. Сметнат е колкото се купува, както в списъка за пазаруване.`,
+      lines,
+      subtotalEur: buy.mm2 * mm2Price + buy.mm05 * mm05Price,
+    }
   }
   const cost = skipCost ? 0 : edgeBandingCostEur(mm2, mm05, { mm2: mm2Price, mm05: mm05Price })
   if (mm2 > 0) {
@@ -277,7 +324,7 @@ function isHingeItem(item: HardwareItem): boolean {
 }
 
 function isHandleItem(item: HardwareItem): boolean {
-  return item.id === HANDLE_NORMAL.id || item.id === 'handle-tara-96' || item.id === 'handle-tara-160'
+  return item.id === HANDLE_NORMAL.id || (item.id?.startsWith('handle-') ?? false)
 }
 
 function isShelfPinItem(item: HardwareItem): boolean {
@@ -401,7 +448,7 @@ function mergeAssemblySteps(groups: AssemblyStep[][]): AssemblyStep[] {
       if (prev.kind === 'mark' || step.kind === 'mark') {
         merged.hint = prev.hint ?? step.hint
       } else {
-        merged.hint = 'първи рафт по-дълго, всеки следващ по-кратко — на всеки шкаф отделно'
+        merged.hint = '4 рафтоносача на рафт'
       }
     }
     map.set(step.id, merged)
@@ -538,6 +585,7 @@ function laborSection(
       : 'Рязането и машинното кантиране са дял от една плоча. Начертаването и сглобяването са по операциите от настройките (Настройки → време).',
     lines,
     subtotalEur: cost,
+    minutes: minutes ?? 0,
   }
 }
 
@@ -549,6 +597,13 @@ export function explainCabinetPrice(input: {
   dailyRateEur: number
   sheets: Sheet[]
   settings?: HardwareSettings
+  /** The edge as it is bought (the whole project), not just what goes on the pieces. */
+  edgeAsBought?: boolean
+  /**
+   * The whole project: whole sheets as they are bought, the same as the shopping list. The cutting
+   * plans give the count when they have been made.
+   */
+  asBought?: { chipboard: PackingResult | null; hardboard: PackingResult | null }
 }): PriceBreakdown {
   const settings = input.settings ?? DEFAULT_HARDWARE_SETTINGS
   const chipboard = referenceSheet(input.sheets, 'chipboard')
@@ -561,7 +616,10 @@ export function explainCabinetPrice(input: {
   if (billed.some((p) => panelKind(p) === 'chipboard')) {
     const finishIds = chipboardFinishIds(input.panels)
     if (finishIds.length === 0) {
-      sections.push(boardSection('chipboard', 'ПДЧ', input.panels, chipboard, billWholeSheets, skipMats))
+      sections.push(
+        boardSection('chipboard', 'ПДЧ', input.panels, chipboard, billWholeSheets, skipMats,
+          input.asBought ? { planned: plannedSheetCount(input.asBought.chipboard, undefined) } : null),
+      )
     } else {
       for (const id of finishIds) {
         const finish = finishById(settings.boardFinishes, id)
@@ -573,15 +631,19 @@ export function explainCabinetPrice(input: {
             sheetForFinish(input.sheets, id, settings.boardFinishes),
             billWholeSheets,
             skipMats,
+            input.asBought ? { planned: plannedSheetCount(input.asBought.chipboard, id) } : null,
           ),
         )
       }
     }
   }
   if (billed.some((p) => panelKind(p) === 'hardboard')) {
-    sections.push(boardSection('hardboard', 'Фазер', input.panels, hardboard, billWholeHardboardSheets, skipMats))
+    sections.push(
+      boardSection('hardboard', 'Фазер', input.panels, hardboard, billWholeHardboardSheets, skipMats,
+        input.asBought ? { planned: plannedSheetCount(input.asBought.hardboard, null) } : null),
+    )
   }
-  const edge = edgeSection(input.panels, settings)
+  const edge = edgeSection(input.panels, settings, input.edgeAsBought)
   if (edge.lines.length > 1 || (edge.subtotalEur ?? 0) > 0) {
     sections.push(edge)
   }
@@ -601,7 +663,9 @@ export function explainCabinetPrice(input: {
     ),
   )
   const totalEur = sections.reduce((s, sec) => s + (sec.subtotalEur ?? 0), 0)
-  return { sections, totalEur }
+  const laborEur = sections.find((sec) => sec.id === 'labor')?.subtotalEur ?? 0
+  const laborMinutes = sections.find((sec) => sec.id === 'labor')?.minutes ?? 0
+  return { sections, totalEur, depositEur: totalEur - laborEur, laborMinutes }
 }
 
 export function explainCabinetsPrice(
@@ -615,6 +679,8 @@ export function explainCabinetsPrice(
   dailyRateEur: number,
   sheets: Sheet[],
   settings?: HardwareSettings,
+  /** The cutting plans, when made: the sheets to buy come from them. */
+  plans: { chipboard: PackingResult | null; hardboard: PackingResult | null } = { chipboard: null, hardboard: null },
 ): PriceBreakdown {
   const hw = settings ?? DEFAULT_HARDWARE_SETTINGS
   const each = rows.map((row) => ({
@@ -635,6 +701,8 @@ export function explainCabinetsPrice(
     dailyRateEur,
     sheets,
     settings: hw,
+    edgeAsBought: true,
+    asBought: plans,
   })
   return {
     sections: [
@@ -653,5 +721,7 @@ export function explainCabinetsPrice(
       ...merged.sections,
     ],
     totalEur: merged.totalEur,
+    depositEur: merged.depositEur,
+    laborMinutes: merged.laborMinutes,
   }
 }

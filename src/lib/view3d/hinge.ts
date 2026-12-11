@@ -34,6 +34,10 @@ export type HingeRig = {
   knuckle: Vector3
   /** Door matrix in the cabinet, the same space as the mounting plate. */
   update(doorLocal: Matrix4): void
+  /** The mounting plate on the side: stays put, a drawer can run into it. */
+  plates: Mesh[]
+  /** The arm between the plate and the door: moves with the door. */
+  arms: Mesh[]
 }
 
 function placeLink(mesh: Mesh, a: Vector3, b: Vector3) {
@@ -203,6 +207,8 @@ export function addEuropeanHinge(
   const knuckleLocal = new Vector3(-door.width / 2 + 6, cupY, innerZ + 5)
 
   return {
+    plates: [base, boss],
+    arms: [linkA, linkB, damper],
     knuckle: knuckleLocal.clone(),
     update(doorLocal) {
       const joint = localKnuckle.copy(knuckleLocal).applyMatrix4(doorLocal)

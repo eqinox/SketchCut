@@ -40,6 +40,8 @@ export function flushCarcassDepth(depth: number, thickness: number, mode: unknow
 }
 /** Lower kitchen shelves start this far back from the front edge. */
 export const DEFAULT_SHELF_FRONT_INSET = 50
+/** Upper kitchen cabinets are shallow: their movable shelves are only 20 mm shallower than the sides. */
+export const KITCHEN_WALL_SHELF_FRONT_INSET = 20
 
 export type CabinetCategory = 'kitchen-base' | 'kitchen-wall' | 'wardrobe' | 'other'
 
@@ -53,17 +55,26 @@ export type CabinetTopStyle = 'rails' | 'panel' | 'none' | 'fascia'
 /** Бленда надолу се слага 2–3 мм навътре от предния край, не наравно с него. */
 export const FASCIA_SETBACK_MM = 3
 
+/** Kitchen base: `panel` is one board between the sides, in place of the two rails. */
 export function parseKitchenTopStyle(raw: unknown): CabinetTopStyle {
-  return raw === 'none' || raw === 'fascia' ? raw : 'rails'
+  return raw === 'none' || raw === 'fascia' || raw === 'panel' ? raw : 'rails'
 }
 
 export function parseBoxTopStyle(raw: unknown): CabinetTopStyle {
   return raw === 'none' || raw === 'fascia' ? raw : 'panel'
 }
 
-/** Светъл отвор над дъното: при две бленди горе те заемат още една дебелина. */
+/**
+ * Светъл отвор над дъното на долен кухненски шкаф: двете бленди или плоскостта между
+ * страниците заемат още една дебелина.
+ */
 export function kitchenClearInnerH(outerH: number, thickness: number, topStyle: CabinetTopStyle): number {
-  return topStyle === 'rails' ? outerH - 2 * thickness : outerH - thickness
+  return kitchenTopBetweenSides(topStyle) ? outerH - 2 * thickness : outerH - thickness
+}
+
+/** Two rails or one board, both between the sides at the top: the fronts cover their edge. */
+export function kitchenTopBetweenSides(topStyle: CabinetTopStyle): boolean {
+  return topStyle === 'rails' || topStyle === 'panel'
 }
 
 export type PanelRole =
@@ -185,6 +196,8 @@ export interface GeneratedPanel {
    * A board chosen on that piece replaces the carcass or front decor for that copy only.
    */
   pieceKeys?: string[]
+  /** Movable shelves: where each shelf sits in the cabinet, one entry per shelf (for repeat pricing). */
+  pinRows?: string[]
   /** Group ID for visually related panels (e.g., combined cutting) */
   groupId?: string
   /** If true, this panel is for reference only and should not be included in cutting layout */
@@ -269,6 +282,8 @@ export interface KitchenBaseParams {
   railWidth: number
   /** Default `rails`. `none` = open top. `fascia` = one rail hanging down (sink cabinet). */
   topStyle: CabinetTopStyle
+  /** Фуга from the underside of the worktop to the top of the door / top drawer front, mm. Default 5. */
+  doorTopGap?: number
   /** Evenly spaced shelves, or pin-shelf count when `movableShelves` is set. */
   shelfCount: number
   /** Pin shelves at given offsets; empty + shelfCount → even gaps. */

@@ -1,15 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { FoldTitle } from '@/components/PhoneFold'
+import { usePhoneFold } from '@/lib/phone-fold'
+import { Blinds, ClipboardCopy, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
+import { PhotoShotButton } from '@/components/PhotoShot'
+import type { RoomStudio } from '@/lib/view3d/room-photo'
+import { useGraphicsQuality } from '@/lib/view3d/quality'
+import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { Button } from '@/components/ui/button'
+import { ProjectColors } from '@/components/ProjectColors'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DraftNumber } from '@/components/DraftNumber'
 import { groupOuterSize, groupSolidBlocks } from '@/lib/cabinets/compose'
 import { CABINET_TYPES, getCabinetType } from '@/lib/cabinets'
 import {
+  DEFAULT_CEILING,
+  LAMINATE_OAK,
   ROOM_WALL_MM,
+  SKIRTING_OAK,
+  skirtingOf,
   boxesOverlap,
   chainStations,
+  bumpsAt,
+  pieceLimits,
   clampPiece,
+  pullToWallsAndBumps,
   defaultLift,
   pieceSpan,
   type RoomPiece,
@@ -19,17 +35,27 @@ import { formatMm, generateId } from '@/lib/utils'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { RoomPhoto } from '@/components/RoomPhoto'
 import { RoomLink } from '@/components/RoomLink'
+import { DecorPicker, RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
+import type { OwnerPricing } from '@/lib/room-share'
+import type { ClientChoices } from '@/lib/client-room'
+import type { ColorVariant } from '@/lib/color-variants'
 import {
   OPENING_NAME,
-  OPENING_SWATCHES,
   WALL_NAME,
   clampOpening,
+  isFixture,
+  placeAt,
+  placedByClick,
+  swatchesFor,
   openingColor,
   openingsIn,
-  alongForFar,
-  openingFar,
-  wallAlongLabel,
-  wallFarLabel,
+  wallLimits,
+  WENGE_COLOR,
+  WENGE_TEXTURE,
+  sashCount,
+  windowFrame,
+  limitStartLabel,
+  limitEndLabel,
   type RoomOpening,
   type RoomOpeningKind,
   type RoomWall,
@@ -37,10 +63,25 @@ import {
 import type { CabinetInstance } from '@/types'
 
 const FLOORS = [
+  { name: 'Ламинат (от снимката: сив дъб)', color: '#8a7764', image: LAMINATE_OAK },
   { name: 'Дъб', color: '#c4a574' },
   { name: 'Бук', color: '#e6c39a' },
   { name: 'Сив', color: '#b9b3a8' },
   { name: 'Бял', color: '#f5f5f4' },
+]
+/** The skirting board: white, the oak from the room's photo, venge, or a colour. */
+const SKIRTINGS = [
+  { name: 'Бял', value: '#f7f4ef', color: '#f7f4ef' },
+  { name: 'Дъб (от снимката)', value: 'oak', color: '#b58d5c', image: SKIRTING_OAK },
+  { name: 'Венге', value: 'wenge', color: WENGE_COLOR, image: WENGE_TEXTURE },
+  { name: 'Сив', value: '#9a958d', color: '#9a958d' },
+  { name: 'Черен', value: '#262626', color: '#262626' },
+] as const
+const CEILINGS = [
+  { name: 'Бяло', color: '#f6f4f0' },
+  { name: 'Чисто бяло', color: '#ffffff' },
+  { name: 'Крем', color: '#f1ead9' },
+  { name: 'Сиво', color: '#d9d6d0' },
 ]
 const WALLS = [
   { name: 'Бяло', color: '#f7f5f2' },
@@ -58,6 +99,16 @@ const INNER_X = PAD_L + ROOM_WALL_MM
 const INNER_Y = PAD_T + ROOM_WALL_MM
 
 function openingRect(room: { width: number; depth: number }, opening: RoomOpening) {
+  if (isFixture(opening.kind) || opening.kind === 'bump' || opening.kind === 'radiator') {
+    // A socket or switch is a small mark on the inside of its wall; a bump or a radiator stands into the room.
+    const t = opening.kind === 'bump' ? Math.max(20, opening.depth) : opening.kind === 'radiator' ? 135 : 70
+    const a = opening.along
+    const w = opening.span
+    if (opening.wall === 'front') return { x: INNER_X + a, y: INNER_Y + room.depth - t, w, h: t }
+    if (opening.wall === 'back') return { x: INNER_X + a, y: INNER_Y, w, h: t }
+    if (opening.wall === 'left') return { x: INNER_X, y: INNER_Y + room.depth - a - w, w: t, h: w }
+    return { x: INNER_X + room.width - t, y: INNER_Y + room.depth - a - w, w: t, h: w }
+  }
   const along = opening.along
   const span = opening.span
   const pocket = opening.kind === 'niche' ? Math.max(ROOM_WALL_MM, opening.depth) : ROOM_WALL_MM
@@ -89,6 +140,7 @@ function nearestWall(localX: number, localY: number, width: number, depth: numbe
 function strokeOf(kind: RoomOpeningKind, roomHeight: number) {
   if (kind === 'door') return { height: Math.min(2100, Math.max(120, roomHeight - 40)), sill: 0, depth: 0 }
   if (kind === 'niche') return { height: 600, sill: 1100, depth: 220 }
+  if (kind === 'bump') return { height: roomHeight, sill: 0, depth: 300 }
   return { height: 1400, sill: 900, depth: 0 }
 }
 
@@ -205,6 +257,15 @@ export function RoomPlanView({
   onEditCabinet,
   onCreateCabinet,
   onRemoveCabinet,
+  onSwapColor,
+  onApplyClientChoices,
+  onShowVariant,
+  projectPriceEur,
+  onUndo,
+  onRedo,
+  undoCount = 0,
+  pricing,
+  onWorkDaysChange,
 }: {
   room: RoomPlan
   cabinets: CabinetInstance[]
@@ -217,24 +278,138 @@ export function RoomPlanView({
   onCreateCabinet?: (input: { typeId: string; params: Record<string, unknown> }, piece: Omit<RoomPiece, 'cabinetId'>) => void
   /** Removes a cabinet from the project list (and so from cutting and price). */
   onRemoveCabinet?: (cabinetId: string) => void
+  /** Puts one board colour in place of another across the whole project. */
+  onSwapColor?: (from: string, to: string) => void
+  /** Puts a client's choice from the shared room (colours and handle) on the whole project. */
+  onApplyClientChoices?: (choices: ClientChoices) => void
+  /** Puts a saved colour variant back on the project. */
+  onShowVariant?: (variant: ColorVariant) => void
+  /** The whole project's price, so a colour change shows what it costs. */
+  projectPriceEur?: number | null
+  /** Steps back one change. Missing when there is nothing to undo. */
+  onUndo?: () => void
+  /** Puts back a change that was undone. Missing when there is nothing to redo. */
+  onRedo?: () => void
+  /** How many steps can be undone, shown on the button. */
+  undoCount?: number
+  /** The workshop's prices, for a client link that shows a price. */
+  pricing?: OwnerPricing | null
+  /** Saves the days the workshop works on orders (for the offer's lead time). */
+  onWorkDaysChange?: (workDays: number[]) => void
 }) {
   const [pen, setPen] = useState<RoomOpeningKind | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [selectedOpening, setSelectedOpening] = useState<string | null>(null)
   const [pick, setPick] = useState('')
   const [note, setNote] = useState('')
-  // Plan and 3D side by side, like PRO100. The picture starts on as soon as something stands in the room.
-  const [showPhoto, setShowPhoto] = useState(() => room.pieces.length > 0)
+  // Plan and 3D side by side, like PRO100. The 3D starts hidden: it keeps the computer busy while it is on.
+  const [showPhoto, setShowPhoto] = useState(false)
   // Full-screen design mode: the same room and cabinets, laid out like a drawing program.
   const [studio, setStudio] = useState(false)
   // Arrow keys, Page Up/Down and Delete act on the selected cabinet. Filled in after each render.
   const studioKey = useRef<(event: KeyboardEvent) => void>(() => {})
   /** Room piece waiting for the «only the room, or the list too» answer. */
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
-  const [view, setView] = useState<'2d' | 'both' | '3d'>('both')
+  // A phone has no room for plan and 3D side by side, so it starts with the 3D alone.
+  const [view, setView] = useState<'2d' | 'both' | '3d'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? '3d' : 'both',
+  )
+  // On a phone the side panel sits under the picture, folded to one line until opened.
+  const [panelOpen, setPanelOpen] = useState(false)
+  // The side panel shows the project's colours instead of the selected cabinet.
+  const [showColors, setShowColors] = useState(false)
   // «Начертай шкаф»: a rectangle dragged on the plan, in room mm. `live` while the button is held.
   const [drawCabinet, setDrawCabinet] = useState(false)
   const [sketch, setSketch] = useState<(Sketch & { live: boolean }) | null>(null)
+  // «Мести»: in the design view a drag moves a cabinet only while this is on, so looking round
+  // a selected cabinet never shifts it by accident. Off when the view opens.
+  const [moveOn, setMoveOn] = useState(false)
+  // The 3D room's light: the ceiling lamp and day or night outside the window.
+  const [lampOn, setLampOn] = useState(true)
+  // A new quality builds the 3D room again from the start.
+  const graphics = useGraphicsQuality()
+  // The 3D room on screen, for its „Снимка“ button.
+  const [roomStudio, setRoomStudio] = useState<RoomStudio | null>(null)
+  const [copiedRoom, setCopiedRoom] = useState(false)
+  /**
+   * The whole design as text for Claude: the room, its cabinets, where the camera looks from, the
+   * light and the graphics. Pasted into a chat, the same picture can be set up and looked at.
+   */
+  const copyRoomForClaude = async () => {
+    // Uploaded photos are long; only that there is one matters.
+    const photo = (value: string | undefined) => (value ? (value.startsWith('data:') ? '(снимка)' : value) : undefined)
+    const data = {
+      sketchcutRoom: 1,
+      room: {
+        ...room,
+        wallImage: photo(room.wallImage),
+        floorImage: photo(room.floorImage),
+        ceilingImage: photo(room.ceilingImage),
+        openings: room.openings?.map((opening) =>
+          'image' in opening && typeof opening.image === 'string' ? { ...opening, image: photo(opening.image) } : opening,
+        ),
+        // The client's colour variants do not change the picture on screen.
+        variants: undefined,
+      },
+      cabinets: cabinets.map((cabinet) => ({
+        id: cabinet.id,
+        name: cabinet.name,
+        typeId: cabinet.typeId,
+        quantity: cabinet.quantity,
+        params: cabinet.params,
+      })),
+      finishes: finishes.map((finish) => ({ id: finish.id, name: finish.name, color: finish.color, image: photo(finish.image) })),
+      view: roomStudio?.view() ?? null,
+      lighting: { lamp: lampOn, night, blinds: blindsDown },
+      walk,
+      graphics,
+      screen: { width: window.innerWidth, height: window.innerHeight, pixelRatio: window.devicePixelRatio },
+    }
+    const text = `3D проектиране от SketchCut:\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\``
+    let ok = false
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.style.position = 'fixed'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      try {
+        ok = document.execCommand('copy')
+      } catch {
+        // left as not copied
+      }
+      area.remove()
+    }
+    if (ok) {
+      setCopiedRoom(true)
+      window.setTimeout(() => setCopiedRoom(false), 2000)
+    }
+  }
+  const [night, setNight] = useState(false)
+  // The windows' venetian blinds: down (as in the photo of the room) or pulled up.
+  const [blindsDown, setBlindsDown] = useState(true)
+  // «Разходка»: walk round the 3D room as in a game (W A S D and the mouse, a thumb stick on a phone).
+  const [walk, setWalk] = useState(false)
+  const walkRef = useRef(walk)
+  useEffect(() => {
+    walkRef.current = walk
+  }, [walk])
+  // On a phone the room and the drawing fold to their titles.
+  const roomFold = usePhoneFold('room')
+  const drawingFold = usePhoneFold('drawing')
+  // The plan's pointer handler is bound once; it reads these through refs.
+  const moveOnRef = useRef(moveOn)
+  const studioRef = useRef(studio)
+  useEffect(() => {
+    moveOnRef.current = moveOn
+    studioRef.current = studio
+  }, [moveOn, studio])
+  // Escape drops the selection first; with nothing selected it closes the design view.
+  const hasPick = Boolean(selected || selectedOpening)
   useEffect(() => {
     if (!studio) return
     const before = document.body.style.overflow
@@ -242,8 +417,28 @@ export function RoomPlanView({
     const onKey = (event: KeyboardEvent) => {
       // A cabinet form opened from here closes itself first.
       if (document.querySelector('[role="dialog"]')) return
+      // Esc that only let the mouse go from walking does not also close the view.
+      if (event.key === 'Escape' && (document.pointerLockElement || walkJustUnlocked())) return
+      // While walking, the arrows walk; they do not move the selected cabinet.
+      if (walkRef.current && event.key !== 'Escape' && !event.ctrlKey && !event.metaKey) return
       if (event.key === 'Escape') {
+        // A tool for windows, doors, sockets… stops first.
+        if (pen) {
+          setPen(null)
+          return
+        }
+        if (walkRef.current) {
+          setWalk(false)
+          return
+        }
+        if (hasPick) {
+          setSelected(null)
+          setSelectedOpening(null)
+          return
+        }
         setStudio(false)
+        setMoveOn(false)
+        setWalk(false)
         return
       }
       studioKey.current(event)
@@ -254,7 +449,7 @@ export function RoomPlanView({
       document.body.style.overflow = before
       window.removeEventListener('keydown', onKey, true)
     }
-  }, [studio])
+  }, [studio, hasPick, pen])
   const svgRef = useRef<SVGSVGElement | null>(null)
   const planRef = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ id: string; ox: number; oy: number } | null>(null)
@@ -334,7 +529,10 @@ export function RoomPlanView({
     const cabinet = byId.get(next.cabinetId)
     const outer = cabinet ? groupOuterSize(cabinet, cabinets) : null
     if (!cabinet || !outer) return
-    const seated = clampPiece(room, next, { w: outer.w, d: outer.d, h: outer.h + outer.feet }, groupSolidBlocks(cabinet, cabinets) ?? undefined)
+    const seated = clampPiece(room, next, { w: outer.w, d: outer.d, h: outer.h + outer.feet }, groupSolidBlocks(cabinet, cabinets) ?? undefined, {
+      x: current.piece.x,
+      y: current.piece.y,
+    })
     const box = pieceSpan(seated.turn, outer.w, outer.d)
     const wantedOut =
       next.x < -1 ||
@@ -598,7 +796,18 @@ export function RoomPlanView({
     const kind = !opening && !row ? penRef.current : null
     const spot = kind ? wallAt(local.x, local.y, roomRef.current.width, depth) : null
     const drawing = Boolean(kind && spot && spot.dist <= ROOM_WALL_MM + 160)
-    if (!opening && !row && !drawing) return
+    if (!opening && !row && !drawing) {
+      // A click on empty floor drops the selection.
+      setSelected(null)
+      setSelectedOpening(null)
+      return
+    }
+    if (row && studioRef.current && !moveOnRef.current && !event.shiftKey) {
+      // «Мести» is off: the click only selects the cabinet. Shift + drag moves it anyway.
+      setSelected(row.piece.id)
+      setSelectedOpening(null)
+      return
+    }
     event.preventDefault()
     stopDrag.current?.()
     const pointerId = event.pointerId
@@ -627,6 +836,15 @@ export function RoomPlanView({
       openingDrag.current = null
       setSelected(row.piece.id)
       setSelectedOpening(null)
+    } else if (kind && spot && placedByClick(kind)) {
+      // A socket, a switch or a radiator goes where the click is; holding on, it can be pulled along the wall.
+      const along = pointerAlong(spot.wall, local.x, local.y, depth)
+      const made = placeAt(roomRef.current, kind, spot.wall, along, null, generateId())
+      commitRef.current([...openingsIn(roomRef.current).filter((item) => item.id !== '__draft__'), made])
+      openingDrag.current = { mode: 'move', id: made.id, grab: along - made.along, span: made.span, height: made.height }
+      drag.current = null
+      setSelected(null)
+      setSelectedOpening(made.id)
     } else if (kind && spot) {
       const along = pointerAlong(spot.wall, local.x, local.y, depth)
       const size = strokeOf(kind, roomRef.current.height)
@@ -677,8 +895,16 @@ export function RoomPlanView({
       const current = placedRef.current.find((item) => item.piece.id === held.id)
       if (!current) return
       const point = svgPoint(ev)
-      const x = point.x - held.ox - INNER_X
-      const y = roomRef.current.depth - (point.y - held.oy - INNER_Y) - current.d
+      const loose = {
+        x: point.x - held.ox - INNER_X,
+        y: roomRef.current.depth - (point.y - held.oy - INNER_Y) - current.d,
+      }
+      // Close to a bump's face, the cabinet is pulled onto it, as onto a wall. The walls and niches
+      // are left to the usual fit, so a cabinet can still go into a niche.
+      const { x, y } = pullToWallsAndBumps(roomRef.current, loose, { w: current.w, d: current.d }, current.piece.lift, current.h, 80, false, {
+        x: current.piece.x,
+        y: current.piece.y,
+      })
       patchRef.current(held.id, { x, y })
     }
     const up = (ev: globalThis.PointerEvent) => {
@@ -742,16 +968,39 @@ export function RoomPlanView({
       <SizeField label="Дълбочина" value={room.depth} onChange={(depth) => setRoom({ ...room, depth })} />
       <SizeField label="Височина" value={room.height} onChange={(height) => setRoom({ ...room, height })} />
       <ColorField
-        label="Ламинат"
+        label="Под"
         value={room.floorColor}
+        image={room.floorImage}
         swatches={FLOORS}
-        onChange={(floorColor) => onChange({ ...room, floorColor })}
+        allowPhoto
+        onChange={(floorColor, floorImage) => onChange(withImage({ ...room, floorColor }, 'floorImage', floorImage))}
       />
       <ColorField
         label="Стени"
         value={room.wallColor}
+        image={room.wallImage}
         swatches={WALLS}
-        onChange={(wallColor) => onChange({ ...room, wallColor })}
+        allowPhoto
+        onChange={(wallColor, wallImage) => onChange(withImage({ ...room, wallColor }, 'wallImage', wallImage))}
+      />
+      <div>
+        <Label>Перваз (на пода)</Label>
+        <div className="mt-1">
+          <DecorPicker
+            label="Перваз"
+            value={skirtingOf(room.skirting)}
+            options={SKIRTINGS}
+            onPick={(skirting) => onChange({ ...room, skirting })}
+          />
+        </div>
+      </div>
+      <ColorField
+        label="Таван"
+        value={room.ceilingColor ?? DEFAULT_CEILING}
+        image={room.ceilingImage}
+        swatches={CEILINGS}
+        allowPhoto
+        onChange={(ceilingColor, ceilingImage) => onChange(withImage({ ...room, ceilingColor }, 'ceilingImage', ceilingImage))}
       />
     </>
   )
@@ -779,6 +1028,12 @@ export function RoomPlanView({
         ['window', 'Прозорец'],
         ['door', 'Врата'],
         ['niche', 'Ниша'],
+        ['bump', 'Издатина'],
+        ['socket', 'Контакт'],
+        ['socket2', 'Двоен контакт'],
+        ['socket3', 'Троен контакт'],
+        ['switch', 'Ключ'],
+        ['radiator', 'Радиатор'],
       ] as const
     ).map(([kind, label]) => (
       <Button
@@ -786,7 +1041,16 @@ export function RoomPlanView({
         type="button"
         size={size}
         variant={pen === kind ? 'default' : 'outline'}
-        onClick={() => setPen((current) => (current === kind ? null : kind))}
+        title={
+          placedByClick(kind)
+            ? 'Кликни на стената (на плана или в 3D), където да е. После го мести с Shift + дърпане.'
+            : 'Дръпни по стената (на плана или в 3D) от къде до къде да е.'
+        }
+        onClick={() => {
+          setPen((current) => (current === kind ? null : kind))
+          setDrawCabinet(false)
+          setSketch(null)
+        }}
       >
         {label}
       </Button>
@@ -874,6 +1138,7 @@ export function RoomPlanView({
 
   const photo = (heightClass: string, bare: boolean) => (
     <RoomPhoto
+      key={graphics}
       room={room}
       cabinets={cabinets}
       finishes={finishes}
@@ -899,6 +1164,24 @@ export function RoomPlanView({
         setSketch({ ...rect, live: false })
       }}
       onMovePiece={studio ? (id, x, y) => patchPiece(id, { x, y }) : undefined}
+      moveOn={moveOn}
+      lighting={{ lamp: lampOn, night, blinds: blindsDown }}
+      walk={studio && walk ? 'free' : false}
+      openingTool={studio ? pen : undefined}
+      selectedOpeningId={studio ? selectedOpening : undefined}
+      onSelectOpening={
+        studio
+          ? (id) => {
+              setSelectedOpening(id)
+              if (id) setSelected(null)
+            }
+          : undefined
+      }
+      editOpenings={studio}
+      keyFly={studio}
+      onStudio={setRoomStudio}
+      // In the design mode the button is in the top bar.
+      photoButton={!studio}
     />
   )
 
@@ -959,7 +1242,26 @@ export function RoomPlanView({
     studioKey.current = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target && (target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName))) return
-      if (!selectedRow) return
+      // Ctrl+Z steps back, Ctrl+Y or Ctrl+Shift+Z steps forward again.
+      if (event.ctrlKey || event.metaKey) {
+        // By the key's place, not its letter, so it also works with the Bulgarian keyboard on.
+        const isZ = event.code === 'KeyZ'
+        const isY = event.code === 'KeyY'
+        if (isZ || isY) {
+          event.preventDefault()
+          if (isY || event.shiftKey) onRedo?.()
+          else onUndo?.()
+          return
+        }
+      }
+      if (!selectedRow) {
+        // Delete takes away the picked window, door, socket or switch.
+        if (selectedOpening && (event.key === 'Delete' || event.key === 'Backspace')) {
+          event.preventDefault()
+          removeOpening(selectedOpening)
+        }
+        return
+      }
       const step = event.shiftKey ? 100 : 10
       const { x, y, lift } = selectedRow.piece
       const moves: Record<string, Partial<RoomPiece>> = {
@@ -987,6 +1289,8 @@ export function RoomPlanView({
     <PieceEditor
       row={selectedRow}
       roomWidth={room.width}
+      roomDepth={room.depth}
+      room={room}
       onPatch={(patch) => patchPiece(selected, patch)}
       onEdit={onEditCabinet}
       onRemove={removeSelected}
@@ -1025,17 +1329,59 @@ export function RoomPlanView({
     />
   )
 
+  // The 3D room's light: the ceiling lamp, and day or night outside the window.
+  const lightButtons = (
+    <>
+    <div className="flex overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Светлина">
+      <button
+        type="button"
+        aria-pressed={lampOn}
+        className={`flex items-center gap-1 px-2.5 py-1.5 text-sm ${
+          lampOn ? 'bg-[var(--color-primary)] text-[var(--color-primary-foreground)]' : 'hover:bg-[var(--color-muted)]'
+        }`}
+        title="Лампата на тавана в средата на стаята"
+        onClick={() => setLampOn((on) => !on)}
+      >
+        {lampOn ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
+        {lampOn ? 'Лампа: вкл.' : 'Лампа: изкл.'}
+      </button>
+      <button
+        type="button"
+        aria-pressed={night}
+        className="flex items-center gap-1 border-l border-[var(--color-border)] px-2.5 py-1.5 text-sm hover:bg-[var(--color-muted)]"
+        title="Ден или нощ навън: светлината през прозореца"
+        onClick={() => setNight((on) => !on)}
+      >
+        {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+        {night ? 'Нощ' : 'Ден'}
+      </button>
+      <button
+        type="button"
+        aria-pressed={blindsDown}
+        className="flex items-center gap-1 border-l border-[var(--color-border)] px-2.5 py-1.5 text-sm hover:bg-[var(--color-muted)]"
+        title="Щорите на всички прозорци: спуснати или вдигнати"
+        onClick={() => setBlindsDown((down) => !down)}
+      >
+        <Blinds className="h-4 w-4" />
+        {blindsDown ? 'Щори: долу' : 'Щори: горе'}
+      </button>
+    </div>
+    {/* How hard the 3D works: a slow phone picks light graphics. */}
+    <GraphicsQualityButton className="flex w-fit items-center gap-1 rounded-md border border-[var(--color-border)] px-2.5 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--color-muted)]" />
+    </>
+  )
+
   if (studio) {
     const showPlan = view !== '3d'
     const show3d = view !== '2d'
     return (
       <div
-        className="fixed inset-0 z-40 flex flex-col bg-[var(--color-background)] text-[var(--color-foreground)]"
+        className="fixed inset-0 z-40 flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] bg-[var(--color-background)] text-[var(--color-foreground)]"
         role="region"
         aria-label="Проектиране"
       >
-        <header className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2">
-          <span className="mr-2 text-base font-semibold">Проектиране</span>
+        <header className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-card)] px-3 py-2 md:flex-wrap md:overflow-visible [&>*]:shrink-0">
+          <span className="order-[-2] mr-2 text-base font-semibold md:order-none">Проектиране</span>
           {onCreateCabinet && (
             <Button
               type="button"
@@ -1063,6 +1409,16 @@ export function RoomPlanView({
           <Button
             type="button"
             size="sm"
+            variant={moveOn ? 'default' : 'outline'}
+            aria-pressed={moveOn}
+            title="Докато е пуснато, шкафовете се местят с дърпане. Иначе дърпането само върти изгледа. Shift + дърпане мести шкафа винаги, без да пускаш това."
+            onClick={() => setMoveOn((on) => !on)}
+          >
+            {moveOn ? 'Мести: вкл.' : 'Мести: изкл.'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
             variant="outline"
             disabled={!selectedRow}
             onClick={() => selectedRow && patchPiece(selectedRow.piece.id, turnedPlacement(selectedRow))}
@@ -1082,6 +1438,71 @@ export function RoomPlanView({
             Редактирай шкафа
           </Button>
           <span className="mx-1 h-6 w-px bg-[var(--color-border)]" aria-hidden />
+          {/* On a phone the bar scrolls sideways; undo and redo sit up front as icons so they are always in reach. */}
+          <div
+            className="order-[-1] flex overflow-hidden rounded-md border border-[var(--color-border)] md:order-none"
+            role="group"
+            aria-label="История"
+          >
+            <button
+              type="button"
+              className="flex items-center gap-1 px-2.5 py-1.5 text-sm hover:bg-[var(--color-muted)] disabled:opacity-40 disabled:hover:bg-transparent"
+              disabled={!onUndo}
+              onClick={() => onUndo?.()}
+              title="Върни последната промяна (Ctrl+Z)"
+              aria-label={`Отмени${undoCount > 0 ? `, ${undoCount} стъпки` : ''}`}
+            >
+              <Undo2 className="h-4 w-4" />
+              <span className="hidden md:inline">Отмени</span>
+              {undoCount > 0 ? <span className="text-xs opacity-70">({undoCount})</span> : null}
+            </button>
+            <button
+              type="button"
+              className="flex items-center gap-1 border-l border-[var(--color-border)] px-2.5 py-1.5 text-sm hover:bg-[var(--color-muted)] disabled:opacity-40 disabled:hover:bg-transparent"
+              disabled={!onRedo}
+              onClick={() => onRedo?.()}
+              title="Пусни пак върнатата промяна (Ctrl+Y)"
+              aria-label="Повтори"
+            >
+              <Redo2 className="h-4 w-4" />
+              <span className="hidden md:inline">Повтори</span>
+            </button>
+          </div>
+          {onSwapColor && (
+            <Button
+              type="button"
+              size="sm"
+              variant={showColors ? 'default' : 'outline'}
+              aria-pressed={showColors}
+              // On a phone it comes right after the title, so it is seen without scrolling the bar.
+              className="order-[-1] md:order-none"
+              onClick={() => {
+                const next = !showColors
+                setShowColors(next)
+                // On a phone the panel is folded; open it, or the colours would stay out of sight.
+                if (next) setPanelOpen(true)
+              }}
+            >
+              <Palette className="h-4 w-4" />
+              Цветове
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title="Копира стаята, шкафовете и откъде гледаш, за да го пратиш на Claude"
+            onClick={() => void copyRoomForClaude()}
+          >
+            <ClipboardCopy className="h-4 w-4" />
+            {copiedRoom ? 'Копирано' : 'Копирай за Claude'}
+          </Button>
+          {show3d && (
+            <PhotoShotButton
+              getStudio={() => roomStudio}
+              className="order-[-1] inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-sm font-medium whitespace-nowrap hover:bg-[var(--color-muted)] disabled:opacity-60 md:order-none"
+            />
+          )}
           <div className="flex overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label="Изглед">
             {(
               [
@@ -1103,23 +1524,81 @@ export function RoomPlanView({
               </button>
             ))}
           </div>
-          <Button type="button" size="sm" className="ml-auto" onClick={() => setStudio(false)}>
+          {show3d && lightButtons}
+          {show3d && (
+            <Button
+              type="button"
+              size="sm"
+              variant={walk ? 'default' : 'outline'}
+              aria-pressed={walk}
+              title="Движи камерата като в игра: W A S D натам, накъдето гледаш, E / Q нагоре и надолу, мишката гледа. Стените не я спират. На телефон — палецът отляво движи, пръстът отдясно гледа."
+              onClick={() => {
+                setWalk((on) => !on)
+                setMoveOn(false)
+                setDrawCabinet(false)
+              }}
+            >
+              <Footprints className="h-4 w-4" />
+              {walk ? 'Разходка: вкл.' : 'Разходка'}
+            </Button>
+          )}
+          {/* On a phone the bar scrolls sideways; the close button stays pinned at its right end. */}
+          <Button
+            type="button"
+            size="sm"
+            className="sticky right-0 z-10 ml-auto shadow-[-8px_0_8px_var(--color-card)] md:static md:shadow-none"
+            onClick={() => {
+              setStudio(false)
+              setMoveOn(false)
+              setWalk(false)
+            }}
+          >
             Затвори
           </Button>
         </header>
         {note && (
           <p className="border-b border-[var(--color-border)] px-3 py-1 text-sm text-[var(--color-destructive)]">{note}</p>
         )}
-        <div className="flex min-h-0 flex-1">
-          <main className={`grid min-h-0 min-w-0 flex-1 gap-2 p-2 ${showPlan && show3d ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <main
+            className={`grid min-h-0 min-w-0 flex-1 gap-2 p-1 md:p-2 ${
+              showPlan && show3d ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'
+            }`}
+          >
             {showPlan && planBox(true)}
             {show3d && <div className="min-h-0">{photo('h-full', true)}</div>}
           </main>
           <aside
-            className="w-80 shrink-0 overflow-y-auto border-l border-[var(--color-border)] bg-[var(--color-card)] p-3"
+            className={`w-full shrink-0 overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-card)] px-3 pb-3 md:max-h-none md:overflow-y-auto md:w-80 md:border-t-0 md:border-l md:pt-3 ${
+              panelOpen ? 'max-h-[45vh]' : 'max-h-11 overflow-hidden'
+            }`}
             aria-label="Свойства"
           >
-            {sketch && !sketch.live ? (
+            <button
+              type="button"
+              className="sticky top-0 z-10 -mx-3 mb-2 flex w-[calc(100%+1.5rem)] items-center justify-between bg-[var(--color-card)] px-3 py-2.5 text-sm font-semibold md:hidden"
+              aria-expanded={panelOpen}
+              onClick={() => setPanelOpen((open) => !open)}
+            >
+              <span>
+                {showColors
+                  ? 'Цветове на проекта'
+                  : selectedRow
+                    ? `Шкаф: ${selectedRow.name}`
+                    : selectedOpening
+                      ? 'Отвор'
+                      : sketch && !sketch.live
+                        ? 'Нов шкаф'
+                        : 'Стая'}
+              </span>
+              <span aria-hidden>{panelOpen ? '▼ Скрий' : '▲ Покажи'}</span>
+            </button>
+            {showColors && onSwapColor ? (
+              <>
+                <h3 className="mb-2 text-sm font-semibold">Цветове на проекта</h3>
+                <ProjectColors cabinets={cabinets} finishes={finishes} priceEur={projectPriceEur ?? null} onSwap={onSwapColor} />
+              </>
+            ) : sketch && !sketch.live ? (
               <>
                 <h3 className="text-sm font-semibold">Нов шкаф</h3>
                 <NewCabinetPanel
@@ -1167,11 +1646,12 @@ export function RoomPlanView({
   return (
     <section className="rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-lg font-semibold">Стая</h2>
+        <FoldTitle fold={roomFold}>Стая</FoldTitle>
         <Button type="button" onClick={() => setStudio(true)}>
           Проектиране на цял екран
         </Button>
       </div>
+      <div className={roomFold.body}>
       <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">
         Светлият размер. Натисни Прозорец, Врата или Ниша и дръпни по стената от къде до къде да е. Готовия отвор се хваща и се носи на друга стена. Изтрий го с бутона до името. Хвани мебела и го плъзни с мишката или с пръст. Ако частта, която опира в стената, се събира в нишата, бутни го. По-плитък шкаф отпред не пречи на по-дълбокия зад него. Оранжевата стрелка сочи челото — там са вратите. Избери мебела и натисни «Завърти», за да я обърнеш. 3D стаята гледа както този план: дясното е вдясно. Отдолу е чертежът: изглед отгоре и отпред, с вериги, които събират размера.
       </p>
@@ -1194,6 +1674,7 @@ export function RoomPlanView({
         <Button type="button" variant="outline" size="sm" onClick={() => setShowPhoto((on) => !on)}>
           {showPhoto ? 'Скрий 3D' : 'Покажи 3D'}
         </Button>
+        {showPhoto && lightButtons}
         <p className="text-xs text-[var(--color-muted-foreground)]">
           Планът и 3D са едно и също: избереш ли шкаф на едното, светва и на другото.
         </p>
@@ -1208,10 +1689,25 @@ export function RoomPlanView({
       {openingEditor}
       {removeDialog}
       <div className="mt-6">
-        <RoomLink room={room} cabinets={cabinets} finishes={finishes} userId={userId} />
+        <RoomLink
+          room={room}
+          cabinets={cabinets}
+          finishes={finishes}
+          userId={userId}
+          pricing={pricing}
+          onWorkDaysChange={onWorkDaysChange}
+          onApplyChoices={onApplyClientChoices}
+          onShowVariant={onShowVariant}
+          onVariantsChange={(variants) => onChange({ ...room, variants })}
+        />
       </div>
 
-      <h3 className="mt-6 text-base font-semibold">Чертеж</h3>
+      </div>
+
+      <FoldTitle fold={drawingFold} as="h3" className="mt-6 text-base font-semibold">
+        Чертеж
+      </FoldTitle>
+      <div className={drawingFold.body}>
       <p className="mt-1 text-sm text-[var(--color-muted-foreground)]">
         Размери в мм. Веригата по всяка страна събира светлия размер. Отпред е долната страна на изгледа отгоре.
       </p>
@@ -1356,6 +1852,7 @@ export function RoomPlanView({
           </svg>
         </Drawing>
       </div>
+      </div>
     </section>
   )
 }
@@ -1378,38 +1875,41 @@ function SizeField({ label, value, onChange }: { label: string; value: number; o
   )
 }
 
+/** The room with a surface photo set, or taken off when the pick is a plain colour. */
+function withImage(room: RoomPlan, key: 'wallImage' | 'floorImage' | 'ceilingImage', image: string | undefined): RoomPlan {
+  const next = { ...room }
+  if (image) next[key] = image
+  else delete next[key]
+  return next
+}
+
 function ColorField({
   label,
   value,
+  image,
   swatches,
+  allowPhoto = false,
   onChange,
 }: {
   label: string
   value: string
-  swatches: { name: string; color: string }[]
-  onChange: (color: string) => void
+  image?: string
+  swatches: readonly { name: string; color: string }[]
+  /** A photo (wallpaper, tiles, parquet) can be laid over the surface. */
+  allowPhoto?: boolean
+  onChange: (color: string, image?: string) => void
 }) {
   return (
     <div>
       <Label>{label}</Label>
-      <div className="mt-1 flex items-center gap-1">
-        {swatches.map((swatch) => (
-          <button
-            key={swatch.color}
-            type="button"
-            title={swatch.name}
-            aria-label={swatch.name}
-            className="h-8 w-8 rounded border border-neutral-400"
-            style={{ background: swatch.color, outline: value.toLowerCase() === swatch.color ? '2px solid #c2410c' : undefined }}
-            onClick={() => onChange(swatch.color)}
-          />
-        ))}
-        <input
-          type="color"
-          aria-label={`${label} — друг цвят`}
+      <div className="mt-1">
+        <RoomSwatchPicker
+          label={label}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="h-8 w-10 cursor-pointer bg-transparent"
+          image={image}
+          swatches={swatches}
+          allowPhoto={allowPhoto}
+          onPick={(look) => onChange(look.color, look.image)}
         />
       </div>
     </div>
@@ -1595,12 +2095,17 @@ function FrontMark({ turn, x, y, w, h }: { turn: 0 | 1 | 2 | 3; x: number; y: nu
 function PieceEditor({
   row,
   roomWidth,
+  roomDepth,
+  room,
   onPatch,
   onEdit,
   onRemove,
 }: {
   row: Placed | null
   roomWidth: number
+  roomDepth: number
+  /** For the bumps: a bump behind the cabinet counts as the wall. */
+  room: RoomPlan
   onPatch: (patch: Partial<RoomPiece>) => void
   onEdit?: (cabinetId: string) => void
   onRemove: () => void
@@ -1609,6 +2114,39 @@ function PieceEditor({
   if (!row) return null
   const nudge = (patch: Partial<RoomPiece>) => onPatch(patch)
   const { x, y, lift } = row.piece
+  // The back of the cabinet: turn 0 has it toward the back wall, then right, front, left.
+  const wallGap = [roomDepth - (y + row.d), roomWidth - (x + row.w), y, x][row.piece.turn] ?? 0
+  // A bump behind the back is wall too, when it is nearer than the wall.
+  let bumpGap: number | null = null
+  let behindWhat = 'издатината'
+  for (const b of bumpsAt(room, lift, row.h)) {
+    const besideX = x < b.x1 - 1 && x + row.w > b.x0 + 1
+    const besideY = y < b.y1 - 1 && y + row.d > b.y0 + 1
+    const turn = row.piece.turn
+    const g =
+      turn === 0 && besideX && b.y0 >= y + row.d - 1
+        ? b.y0 - (y + row.d)
+        : turn === 1 && besideY && b.x0 >= x + row.w - 1
+          ? b.x0 - (x + row.w)
+          : turn === 2 && besideX && b.y1 <= y + 1
+            ? y - b.y1
+            : turn === 3 && besideY && b.x1 <= x + 1
+              ? x - b.x1
+              : null
+    if (g != null && (bumpGap == null || g < bumpGap)) {
+      bumpGap = g
+      behindWhat = b.radiator ? 'радиатора' : 'издатината'
+    }
+  }
+  const toBump = bumpGap != null && bumpGap < wallGap
+  const backGap = Math.round(toBump && bumpGap != null ? bumpGap : wallGap)
+  const lim = pieceLimits(room, { x, y }, { w: row.w, d: row.d }, lift, row.h)
+  const gapField = (label: string, value: number, commit: (n: number) => void) => (
+    <div className="w-28">
+      <Label>{label}</Label>
+      <DraftNumber className="mt-1" inputMode="numeric" value={Math.round(value)} onCommit={commit} />
+    </div>
+  )
   const field = (label: string, value: number, key: 'x' | 'y' | 'lift') => (
     <div className="w-28">
       <Label>{label}</Label>
@@ -1621,23 +2159,31 @@ function PieceEditor({
         <p className="text-sm font-medium">
           {row.name} · {formatMm(row.w)} × {formatMm(row.d)} × {formatMm(row.h)} мм. Челото сочи {FACING[row.piece.turn]}
         </p>
+        <p
+          className={`w-full rounded px-2 py-1 text-sm font-medium ${
+            backGap === 0 ? 'bg-emerald-600/15 text-emerald-700' : 'bg-[var(--color-muted)] text-[var(--color-muted-foreground)]'
+          }`}
+        >
+          {backGap === 0
+            ? toBump
+              ? `✓ Гърбът е до ${behindWhat}`
+              : '✓ Гърбът е до стената'
+            : backGap > 0
+              ? `Гърбът е на ${formatMm(backGap)} мм от ${toBump ? behindWhat : 'стената'}`
+              : `Гърбът е влязъл ${formatMm(-backGap)} мм в нишата`}
+        </p>
         {onEdit && (
           <Button type="button" size="sm" onClick={() => onEdit(row.piece.cabinetId)}>
             Редактирай шкафа
           </Button>
         )}
       </div>
-      {field('От лявата стена', row.piece.x, 'x')}
-      <div className="w-28">
-        <Label>От дясната стена</Label>
-        <DraftNumber
-          className="mt-1"
-          inputMode="numeric"
-          value={roomWidth - row.piece.x - row.w}
-          onCommit={(n) => onPatch({ x: roomWidth - row.w - n })}
-        />
-      </div>
-      {field('От предната стена', row.piece.y, 'y')}
+      {/* Each side from the wall, or from a bump that stands between (a bump is wall too). Type 18
+          for a gap the drawers need to open beside it. */}
+      {gapField(lim.leftBump ? `От ${lim.leftWhat} вляво` : 'От лявата стена', x - lim.left, (n) => onPatch({ x: lim.left + n }))}
+      {gapField(lim.rightBump ? `От ${lim.rightWhat} вдясно` : 'От дясната стена', lim.right - x - row.w, (n) => onPatch({ x: lim.right - row.w - n }))}
+      {gapField(lim.frontBump ? `От ${lim.frontWhat} отпред` : 'От предната стена', y - lim.front, (n) => onPatch({ y: lim.front + n }))}
+      {gapField(lim.backBump ? `От ${lim.backWhat} отзад` : 'От задната стена', lim.back - y - row.d, (n) => onPatch({ y: lim.back - row.d - n }))}
       {field('От пода', row.piece.lift, 'lift')}
       <div className="w-full">
         <div className="flex flex-wrap items-center gap-2">
@@ -1676,7 +2222,7 @@ function PieceEditor({
           </Button>
         </div>
         <p className="mt-1 text-[11px] text-[var(--color-muted-foreground)]">
-          В «Проектиране»: стрелките местят с 10 мм (със Shift — 100), Page Up/Down вдигат и свалят, Delete трие. В 3D хвани избрания шкаф и го влачи по пода.
+          В «Проектиране»: стрелките местят с 10 мм (със Shift — 100), Page Up/Down вдигат и свалят, Delete трие. С пуснато «Мести» хващаш шкаф и го влачиш по плана или по пода в 3D; иначе дърпането само върти изгледа. Esc или клик на празно маха избора.
         </p>
       </div>
       <Button type="button" variant="outline" onClick={() => onPatch(turnedPlacement(row))}>
@@ -1731,11 +2277,13 @@ function OpeningEditor({
   onRemove,
 }: {
   opening: RoomOpening | null
-  room: { width: number; depth: number }
+  room: RoomPlan
   onPatch: (part: Partial<RoomOpening>) => void
   onRemove: () => void
 }) {
   if (!opening) return null
+  // Measured from a bump when one stands between it and the wall end.
+  const lim = wallLimits(room, opening, openingsIn(room))
   const field = (label: string, value: number, key: 'span' | 'height' | 'sill' | 'along' | 'depth') => (
     <div className="w-28">
       <Label>{label}</Label>
@@ -1763,23 +2311,97 @@ function OpeningEditor({
       <ColorField
         label="Цвят"
         value={openingColor(opening)}
-        swatches={OPENING_SWATCHES}
-        onChange={(color) => onPatch({ color })}
+        image={opening.image}
+        swatches={swatchesFor(opening.kind)}
+        allowPhoto={opening.kind === 'bump'}
+        onChange={(color, image) => onPatch({ color, image })}
       />
-      {field('Широчина', opening.span, 'span')}
-      {field('Височина', opening.height, 'height')}
+      {(opening.kind === 'window' || opening.kind === 'door') && (
+        <div>
+          <Label>{opening.kind === 'window' ? 'Рамка и перваз' : 'Рамка'}</Label>
+          <div className="mt-1">
+            <WindowFramePicker value={windowFrame(opening)} onPick={(frame) => onPatch({ frame })} />
+          </div>
+          {opening.kind === 'door' && (
+            <>
+              <label className="mt-2 flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={opening.terrace === true} onChange={(event) => onPatch({ terrace: event.target.checked })} />
+                Към тераса (стъклена)
+              </label>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Дръжка:</span>
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    type="button"
+                    size="sm"
+                    variant={(opening.handle ?? 'right') === side ? 'default' : 'outline'}
+                    onClick={() => onPatch({ handle: side })}
+                  >
+                    {side === 'left' ? 'отляво' : 'отдясно'}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+          {opening.kind === 'window' && (
+            <>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Крила:</span>
+                {([1, 2] as const).map((n) => (
+                  <Button key={n} type="button" size="sm" variant={sashCount(opening) === n ? 'default' : 'outline'} onClick={() => onPatch({ sashes: n })}>
+                    {n === 1 ? 'единичен' : 'двоен'}
+                  </Button>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-1 text-sm">
+                <span className="mr-1">Дръжка:</span>
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    type="button"
+                    size="sm"
+                    variant={(opening.handle ?? 'right') === side ? 'default' : 'outline'}
+                    onClick={() => onPatch({ handle: side })}
+                  >
+                    {side === 'left' ? 'отляво' : 'отдясно'}
+                  </Button>
+                ))}
+              </div>
+            </>
+          )}
+          {(opening.kind === 'window' || opening.terrace === true) && (
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={opening.blinds !== false} onChange={(event) => onPatch({ blinds: event.target.checked })} />
+              Щори
+            </label>
+          )}
+        </div>
+      )}
+      {opening.image && (
+        <div className="w-28">
+          <Label>Шарката през (мм)</Label>
+          <DraftNumber className="mt-1" inputMode="numeric" value={opening.imageSize ?? 1000} onCommit={(n) => onPatch({ imageSize: n })} />
+        </div>
+      )}
+      {!isFixture(opening.kind) && field('Широчина', opening.span, 'span')}
+      {!isFixture(opening.kind) && field('Височина', opening.height, 'height')}
       {opening.kind !== 'door' && field('От пода', opening.sill, 'sill')}
-      {field(wallAlongLabel(opening.wall), opening.along, 'along')}
       <div className="w-28">
-        <Label>{wallFarLabel(opening.wall)}</Label>
+        <Label>{limitStartLabel(opening.wall, lim.startBump)}</Label>
+        <DraftNumber className="mt-1" inputMode="numeric" value={opening.along - lim.start} onCommit={(n) => onPatch({ along: lim.start + n })} />
+      </div>
+      <div className="w-28">
+        <Label>{limitEndLabel(opening.wall, lim.endBump)}</Label>
         <DraftNumber
           className="mt-1"
           inputMode="numeric"
-          value={openingFar(room, opening)}
-          onCommit={(n) => onPatch({ along: alongForFar(room, opening, n) })}
+          value={lim.end - opening.along - opening.span}
+          onCommit={(n) => onPatch({ along: lim.end - opening.span - n })}
         />
       </div>
       {opening.kind === 'niche' && field('Дълбочина', opening.depth, 'depth')}
+      {opening.kind === 'bump' && field('Колко излиза', opening.depth, 'depth')}
       <Button type="button" variant="ghost" onClick={onRemove}>
         Изтрий
       </Button>

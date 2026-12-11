@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Box, ChevronDown, ChevronUp, Copy, Link2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { FoldTitle } from '@/components/PhoneFold'
+import { usePhoneFold } from '@/lib/phone-fold'
+import { Box, ChevronDown, ChevronUp, ClipboardCopy, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,16 +23,18 @@ import {
   parseKitchenWallParams,
   fittingsCountsFromParams,
   scaleCabinetResult,
+  repriceShelfPins,
+  shelfPinSpots,
   type CabinetInstance,
 } from '@/lib/cabinets'
-import { isCombinationType, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
+import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
 import type { AssemblyTimeSettings } from '@/lib/assembly-time'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
 import type { RoomPlan } from '@/lib/room'
-import type { Sheet } from '@/types'
+import type { PackingResult, Sheet } from '@/types'
 
 interface CabinetsPanelProps {
   cabinets: CabinetInstance[]
@@ -50,7 +54,16 @@ interface CabinetsPanelProps {
   room: RoomPlan
   /** Opens the form for this cabinet. A new nonce opens it again. */
   editRequest?: { cabinetId: string; nonce: number } | null
+  /** Prints the list of everything to buy for the project on one A4 page. */
+  onPrintShoppingList?: (withPrices: boolean) => void
+  /** The shopping list and how its sheet counts came about, for „Копирай за Claude“. */
+  getShoppingCheck?: () => unknown
+  /** The cutting plans, when made: the deposit buys as many sheets as they use. */
+  cuttingPlans?: { chipboard: PackingResult | null; hardboard: PackingResult | null }
 }
+
+/** Whether the printed shopping list shows the prices; kept on this device. */
+const LIST_PRICES_KEY = 'sketchcut:shopping-list-prices'
 
 export function CabinetsPanel({
   cabinets,
@@ -66,8 +79,19 @@ export function CabinetsPanel({
   onClear,
   room,
   editRequest = null,
+  onPrintShoppingList,
+  getShoppingCheck,
+  cuttingPlans,
 }: CabinetsPanelProps) {
   const [open, setOpen] = useState(false)
+  const [copiedPrice, setCopiedPrice] = useState(false)
+  const [listPrices, setListPrices] = useState(() => {
+    try {
+      return localStorage.getItem(LIST_PRICES_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   const [editing, setEditing] = useState<CabinetInstance | null>(null)
   const [formKey, setFormKey] = useState(0)
   const [startAttached, setStartAttached] = useState<AttachedCabinet[]>([])
@@ -76,10 +100,29 @@ export function CabinetsPanel({
   const [joinGuest, setJoinGuest] = useState('')
   const [openCabinetId, setOpenCabinetId] = useState<string | null>(null)
   const hourly = hourlyRateEur(dailyRateEur)
-  const priced = cabinets.flatMap((c) => {
-    if (isCombinationType(c.typeId)) return []
+  // Shelf pins at a spot an earlier cabinet already marked go quicker.
+  const pinSpots = new Set<string>()
+  const built = cabinets.flatMap((c) => {
     try {
-      const result = scaleCabinetResult(generateCabinet(c.typeId, c.params, settings), c.quantity)
+      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, paramsWithSpanHinges(c, cabinets), settings, cabinets), c.quantity), pinSpots)
+      for (const key of shelfPinSpots(result)) pinSpots.add(key)
+      return [{ cabinet: c, result }]
+    } catch {
+      return []
+    }
+  })
+  // The boards of the doors over two cabinets are counted with the main cabinet's boards. The
+  // combination keeps only what is nowhere else: the mirrors, hinges, handles and screws.
+  for (const item of built) {
+    if (!isCombinationType(item.cabinet.typeId) || item.result.panels.length === 0) continue
+    const hostId = parseCombination(item.cabinet.params)?.hostId
+    const host = built.find((other) => other.cabinet.id === hostId)
+    if (!host) continue
+    host.result = { ...host.result, panels: [...host.result.panels, ...item.result.panels] }
+    item.result = { ...item.result, panels: [] }
+  }
+  const priced = built.flatMap(({ cabinet: c, result }) => {
+    try {
       const perCabinetHardware = { ...settings.hardware, billWholeSheets: false, billWholeHardboardSheets: false }
       return [
         {
@@ -108,6 +151,28 @@ export function CabinetsPanel({
       return []
     }
   })
+  /** The "Повече информация" button and what it opens: where each euro of the price comes from. */
+  const cabinetDetails = (id: string, index: number, details: (typeof priced)[number]['breakdown']) => (
+    <div className="mt-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-expanded={openCabinetId === id}
+        aria-label={openCabinetId === id ? `Скрий информацията за Ш${index + 1}` : `Повече информация за Ш${index + 1}`}
+        onClick={() => setOpenCabinetId((open) => (open === id ? null : id))}
+      >
+        {openCabinetId === id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        {openCabinetId === id ? 'Скрий информацията' : 'Повече информация'}
+      </Button>
+      {openCabinetId === id && (
+        <div className="mt-2">
+          <PriceBreakdownView breakdown={details} showSummary={false} />
+        </div>
+      )}
+    </div>
+  )
+
   const breakdown =
     priced.length > 0
       ? explainCabinetsPrice(
@@ -116,7 +181,7 @@ export function CabinetsPanel({
             const qty = row.cabinet.quantity > 1 ? ` ×${row.cabinet.quantity}` : ''
             const index = cabinets.findIndex((c) => c.id === row.cabinet.id) + 1
             return {
-              label: `Ш${index} · ${type?.name ?? row.cabinet.name}${qty}`,
+              label: `Ш${index} · ${isCombinationType(row.cabinet.typeId) ? 'Комбинация (общи врати)' : type?.name ?? row.cabinet.name}${qty}`,
               panels: row.result.panels,
               hardware: row.result.hardware,
               assemblyMinutes: row.result.labor.assemblyMinutes,
@@ -126,8 +191,56 @@ export function CabinetsPanel({
           dailyRateEur,
           sheets,
           settings.hardware,
+          cuttingPlans,
         )
       : null
+
+  // Everything behind the deposit and the shopping list, to compare them line by line.
+  const copyPriceForClaude = async () => {
+    if (!breakdown) return
+    const h = settings.hardware
+    const data = {
+      sketchcutPrice: 1,
+      deposit: breakdown.depositEur,
+      total: breakdown.totalEur,
+      sections: breakdown.sections.map((section) => ({
+        title: section.title,
+        subtotal: section.subtotalEur,
+        intro: section.intro,
+        lines: section.lines.map((line) => [line.label, line.hint ?? '', line.amountEur]),
+      })),
+      shopping: getShoppingCheck?.() ?? null,
+      settings: {
+        billWholeSheets: h.billWholeSheets,
+        billWholeHardboardSheets: h.billWholeHardboardSheets,
+        skipBoardAndEdgeCost: h.skipBoardAndEdgeCost,
+        edgeMm2Eur: h.edgeMm2Eur,
+        edgeMm05Eur: h.edgeMm05Eur,
+        externalDoors: h.externalDoors,
+      },
+      sheets,
+      cabinets: cabinets.map((cabinet) => ({
+        name: cabinet.name,
+        typeId: cabinet.typeId,
+        quantity: cabinet.quantity,
+        params: cabinet.params,
+      })),
+    }
+    const text = `Капаро и списък за пазаруване от SketchCut:\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\``
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // Older phones: through a hidden text box.
+      const area = document.createElement('textarea')
+      area.value = text
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      area.remove()
+    }
+    setCopiedPrice(true)
+    window.setTimeout(() => setCopiedPrice(false), 2000)
+  }
 
   const buyoutOrder = collectBuyoutDoorOrderList(
     priced.map((row) => ({
@@ -203,16 +316,17 @@ export function CabinetsPanel({
     })
   }
 
+  const fold = usePhoneFold('cabinets')
   return (
     <div className="flex flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Шкафове</h2>
+          <FoldTitle fold={fold}>Шкафове</FoldTitle>
           <p className="text-xs text-[var(--color-muted-foreground)]">
             Генерират детайли и кант за разкроя · лесно се добавят нови типове
           </p>
         </div>
-        <div className="flex flex-wrap items-end gap-3">
+        <div className={`flex-wrap items-end gap-3 ${fold.open ? 'flex' : 'hidden'}`}>
           <div>
             <Label htmlFor="daily-rate" className="text-xs">
               Ставка за тази кухня
@@ -327,6 +441,7 @@ export function CabinetsPanel({
           </div>
         </div>
       </div>
+      <div className={fold.body}>
 
       <div className="flex flex-wrap gap-2">
         <Button onClick={openAdd} variant="secondary" className="w-full sm:w-auto">
@@ -430,8 +545,23 @@ export function CabinetsPanel({
                         <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
                           {hostName}
                           {guestNames.length > 0 ? ` + ${guestNames.join(' + ')}` : ''}
-                          {' · без отделна цена'}
                         </p>
+                        {(() => {
+                          // The doors over both cabinets, their hinges, glass and handles. The
+                          // cabinets themselves are priced on their own rows.
+                          const row = priced.find((r) => r.cabinet.id === c.id)
+                          if (!row || row.result.panels.length + row.result.hardware.length === 0) {
+                            return <p className="text-xs text-[var(--color-muted-foreground)]">Без общи врати · шкафовете са с отделна цена</p>
+                          }
+                          return (
+                            <p className="mt-0.5 text-xs tabular-nums">
+                              <strong>{formatEur(row.price.totalEur)}</strong>
+                              <span className="text-[var(--color-muted-foreground)]">
+                                {` (материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'}) · огледала, панти и дръжки на общите врати`}
+                              </span>
+                            </p>
+                          )
+                        })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
@@ -448,6 +578,11 @@ export function CabinetsPanel({
                         </Button>
                       </div>
                     </div>
+                    {(() => {
+                      const row = priced.find((r) => r.cabinet.id === c.id)
+                      if (!row || row.result.panels.length + row.result.hardware.length === 0) return null
+                      return cabinetDetails(c.id, i, row.breakdown)
+                    })()}
                   </li>
                 )
               }
@@ -550,30 +685,7 @@ export function CabinetsPanel({
                     </Button>
                   </div>
                   </div>
-                  {row && (
-                    <div className="mt-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-expanded={openCabinetId === c.id}
-                        aria-label={
-                          openCabinetId === c.id
-                            ? `Скрий информацията за Ш${i + 1}`
-                            : `Повече информация за Ш${i + 1}`
-                        }
-                        onClick={() => setOpenCabinetId((id) => (id === c.id ? null : c.id))}
-                      >
-                        {openCabinetId === c.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        {openCabinetId === c.id ? 'Скрий информацията' : 'Повече информация'}
-                      </Button>
-                      {openCabinetId === c.id && (
-                        <div className="mt-2">
-                          <PriceBreakdownView breakdown={row.breakdown} showSummary={false} />
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {row && cabinetDetails(c.id, i, row.breakdown)}
                 </li>
               )
             })}
@@ -615,6 +727,47 @@ export function CabinetsPanel({
             </div>
           )}
           {breakdown && <PriceBreakdownView breakdown={breakdown} />}
+          {onPrintShoppingList && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1"
+                onClick={() => onPrintShoppingList(listPrices)}
+              >
+                <Printer className="h-4 w-4" />
+                Списък за пазаруване (A4)
+              </Button>
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox
+                  checked={listPrices}
+                  onCheckedChange={(c) => {
+                    const next = c === true
+                    setListPrices(next)
+                    try {
+                      localStorage.setItem(LIST_PRICES_KEY, next ? '1' : '0')
+                    } catch {
+                      // The choice is only kept for the next time.
+                    }
+                  }}
+                />
+                С цени
+              </label>
+            </div>
+          )}
+          {breakdown && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              title="Копира капарото, цената по части и списъка за пазаруване, за да ги видя и сравня."
+              onClick={() => void copyPriceForClaude()}
+            >
+              <ClipboardCopy className="h-4 w-4" />
+              {copiedPrice ? 'Копирано' : 'Копирай за Claude'}
+            </Button>
+          )}
         </div>
       )}
 
@@ -643,6 +796,7 @@ export function CabinetsPanel({
           setEditing(null)
         }}
       />
+      </div>
     </div>
   )
 }

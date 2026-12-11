@@ -2248,6 +2248,11 @@ export function canCombineAdjacentZoneFronts(zones: LaidOutZone[]): boolean {
 export interface OverlayFrontCovers {
   top?: boolean
   bottom?: boolean
+  /**
+   * Extra mm the top opening starts lower than usual, on top of the normal top фуга.
+   * A kitchen base under a worktop leaves 5 mm instead of 3: extra 2.
+   */
+  topExtra?: number
 }
 
 /** Inner-floor span of the overlay front for the whole carcass. */
@@ -2259,7 +2264,7 @@ export function overlayFrontExtent(
   const coverTop = covers?.top !== false
   const coverBottom = covers?.bottom !== false
   const frontY0 = coverBottom ? -thickness : 0
-  const frontY1 = coverTop ? innerH + thickness : innerH
+  const frontY1 = (coverTop ? innerH + thickness : innerH) - (covers?.topExtra ?? 0)
   return { frontY0, frontY1, frontHeight: Math.max(0, frontY1 - frontY0) }
 }
 

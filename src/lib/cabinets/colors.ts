@@ -13,6 +13,10 @@ export const DEFAULT_WOOD_COLOR = '#c4a574'
 export const DEFAULT_LEG_COLOR = '#334155'
 /** Yellow-brown raw hardboard, the usual back. */
 export const DEFAULT_HARDBOARD_COLOR = '#c4a15a'
+/** The bare face of hardboard in 3D (the back's outside, a drawer bottom's underside): warm tan-brown fibre. */
+export const HARDBOARD_RAW_COLOR = '#b48f68'
+/** Hardboard's cut edge: lighter than its faces, a pale beige line all round. */
+export const HARDBOARD_EDGE_COLOR = '#d6bb93'
 
 export const DEFAULT_PART_COLORS: CabinetPartColors = {
   bottom: DEFAULT_WOOD_COLOR,

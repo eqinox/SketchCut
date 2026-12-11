@@ -1,4 +1,10 @@
-import { confirmatCount, fastenerLine, SCREW_5X60 } from './hardware'
+import {
+  collectCabinetAssembly,
+  DEFAULT_ASSEMBLY_TIME_SETTINGS,
+  type AssemblyStep,
+  type AssemblyTimeSettings,
+} from '@/lib/assembly-time'
+import { confirmatCount, fastenerLine, KITCHEN_BASE_SCREWS_RAILS, SCREW_5X60 } from './hardware'
 import { DEFAULT_HARDBOARD_THICKNESS, hardboardCutSize } from './materials'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
 import {
@@ -22,6 +28,8 @@ export type VanityLegSide = 'none' | 'left' | 'right'
 
 /** Rear fascia in the knee opening, instead of a hardboard back. Usually 250–300 mm. */
 export const VANITY_BACK_RAIL_MM = 280
+/** Putting in the rear fascia across the knee opening. */
+export const VANITY_KNEE_FASCIA_MINUTES = 15
 
 /**
  * How far the mirror board rises above the top of the knee fascia
@@ -31,6 +39,20 @@ export const VANITY_BACK_RAIL_MM = 280
  * from the floor: about 80 mm above a seated head.
  */
 export const VANITY_MIRROR_BOARD_MM = 700
+
+/**
+ * The part of the mirror board above the top, where glass can go: below it the board is behind
+ * the top and the pedestals. The glass's gaps are measured inside it, so "bottom" is from the top.
+ */
+export function vanityMirrorArea(boardWidth: number, thickness: number): { width: number; height: number } {
+  return { width: boardWidth, height: Math.max(0, VANITY_MIRROR_BOARD_MM - thickness) }
+}
+
+/**
+ * A new vanity mirror: 120 mm above the top, so things on it do not touch the glass and a light
+ * behind shows below it too; 60 mm under the board's edge and 80 mm in from each side.
+ */
+export const VANITY_MIRROR_GAPS = { left: 80, right: 80, top: 60, bottom: 120 } as const
 
 /** Clear width of a pedestal, so a drawer can still be made. */
 export const VANITY_MIN_PEDESTAL_MM = 200
@@ -53,6 +75,8 @@ export const DEFAULT_VANITY_PARAMS: VanityParams = {
   height: 750,
   depth: 450,
   hasBack: true,
+  // The hardboard of each pedestal is nailed on.
+  nailBack: true,
   knee: 'middle',
   kneeWidth: 500,
   legSide: 'none',
@@ -268,10 +292,20 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     return { ...built, notes: [opening.error, ...built.notes] }
   }
   const partitions = mergeKneePartitions(parsed.partitions, opening.dividers)
+  // A pedestal on both sides: each is its own box (bottom, plinths, two sides, two rails on top),
+  // put together on its own; the top goes over both at the end.
+  const boxes = opening.pedestals.length === 2
+  const T = parsed.thickness
   const built = generatePlinthCabinet(
     { ...parsed, useLegs: false, partitions, knee: parsed.knee, kneeWidth: opening.knee } as Record<string, unknown>,
     settings,
-    { topInner: false, label: 'Тоалетка' },
+    {
+      topInner: false,
+      label: 'Тоалетка',
+      ...(boxes
+        ? { benchBoxes: opening.pedestals.map((pedestal) => ({ x0: pedestal.x - T, x1: pedestal.x - T + pedestal.w })) }
+        : {}),
+    },
   )
   const measured = measureNightstand({ ...parsed, useLegs: false }, false)
   const oldBottom = built.panels.find((panel) => panel.role === 'bottom')
@@ -307,8 +341,8 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     height: parsed.plinthHeight,
     quantity,
     canRotate: false,
-    edges: oldPlinth?.edges ?? edges({ bottom: true }, 'mm2'),
-    note: `Кант 2 мм: само долната дълга страна. ${formatMm(width)} мм, само под ${names}.`,
+    edges: oldPlinth?.edges ?? edges({ bottom: true }, 'mm05'),
+    note: `Кант 0.5 мм: само долната дълга страна. ${formatMm(width)} мм, само под ${names}.`,
   }))
   const railH = Math.min(parsed.backRailHeight, Math.max(40, measured.innerH - 40))
   const fasciaScrews = confirmatCount(railH) * 2
@@ -343,6 +377,24 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     note: `Кант 0.5 мм: долна. Отзад на отвора, от лявата част до дясната, ${formatMm(opening.knee)} × ${formatMm(railH)} мм. Вместо гръб.`,
     pieceKeys: ['fascia-knee'],
   }
+  const boxRails = boxes
+    ? groupedPanels(
+        opening.pedestals.flatMap((pedestal) => [
+          { w: pedestal.w, name: pedestal.name, key: `rail-front-${Math.round(pedestal.x)}` },
+          { w: pedestal.w, name: pedestal.name, key: `rail-back-${Math.round(pedestal.x)}` },
+        ]),
+        (width, quantity, names) => ({
+          role: 'rail' as const,
+          name: 'Бленда горе',
+          width,
+          height: parsed.railWidth,
+          quantity,
+          canRotate: false,
+          edges: edges({ top: true }, 'mm05'),
+          note: `Кант 0.5 мм: едната дълга страна. Предна и задна бленда горе между страниците на шкафчето, ${formatMm(width)} мм. Плотът ляга върху тях. ${names}.`,
+        }),
+      )
+    : []
   const mirrorScrews = confirmatCount(parsed.width)
   const mirrorH = VANITY_MIRROR_BOARD_MM + railH
   const mirror: GeneratedPanel = {
@@ -352,15 +404,8 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     height: mirrorH,
     quantity: 1,
     canRotate: false,
-    edges: {
-      top: true,
-      bottom: true,
-      left: true,
-      right: true,
-      thickness: 'mm2',
-      sideThickness: { bottom: 'mm05' },
-    },
-    note: `Кант 2 мм: горна и двете страни. Кант 0.5 мм: долна. Зад тоалетката, от долния край на блендата нагоре, ${formatMm(parsed.width)} × ${formatMm(mirrorH)} мм. Огледалото се хваща на нея и не се реже от плочата.`,
+    edges: edges({ top: true, left: true, right: true }, 'mm05'),
+    note: `Кант 0.5 мм: горна и двете страни. Отдолу без кант. Зад тоалетката, от долния край на блендата нагоре, ${formatMm(parsed.width)} × ${formatMm(mirrorH)} мм. Огледалото се хваща на нея и не се реже от плочата.`,
     pieceKeys: ['mirror-board'],
   }
   const panels = built.panels
@@ -370,7 +415,7 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
       if (panel.role === 'plinth') return plinths
       return [panel]
     })
-    .concat(backs, fascia, mirror)
+    .concat(boxRails, backs, fascia, mirror)
     .map((panel) => {
     if (panel.name !== 'Разделителна страница') return panel
     if (!panel.note?.includes('Сяда на дъното като вътрешна страница')) return panel
@@ -378,7 +423,9 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
       ...panel,
       height: measured.sideH,
       edges: edges({ left: true, bottom: true }, 'mm05'),
-      note: 'Кант 0.5 мм: предна и долна. Стига до пода. Дъното на шкафчето влиза в нея.',
+      note: boxes
+        ? 'Кант 0.5 мм: предна и долна. Вътрешната страница на шкафчето, стига до пода. Дъното и блендите горе влизат между нея и крайната страница.'
+        : 'Кант 0.5 мм: предна и долна. Стига до пода. Дъното на шкафчето влиза в нея.',
     }
   })
   const bottomScrews = opening.pedestals.length * 2 * confirmatCount(measured.bottomD)
@@ -405,6 +452,27 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
       'Плоскост за огледалото — винтове в задния кант на плота',
     ),
   )
+  if (boxes) {
+    // The knee dividers are the boxes' inner sides: held by the bottom's screws, not as dividers.
+    // Their share of the divider screws goes; any other dividers keep theirs.
+    const dividerPanels = built.panels
+      .filter((panel) => panel.name === 'Разделителна страница')
+      .reduce((sum, panel) => sum + panel.quantity, 0)
+    const dividerAt = hardware.findIndex((item) => item.note?.startsWith('Разделителна страница'))
+    if (dividerAt >= 0 && dividerPanels > 0) {
+      const item = hardware[dividerAt]
+      const left = Math.round((item.quantity * Math.max(0, dividerPanels - opening.dividers.length)) / dividerPanels)
+      if (left > 0) hardware[dividerAt] = { ...item, quantity: left }
+      else hardware.splice(dividerAt, 1)
+    }
+    hardware.push(
+      fastenerLine(
+        { ...SCREW_5X60, packPriceEur: hardwareSettings.screw5x60_500PackEur ?? SCREW_5X60.packPriceEur },
+        KITCHEN_BASE_SCREWS_RAILS * opening.pedestals.length,
+        'Бленди горе на шкафчетата — винтове през страниците',
+      ),
+    )
+  }
   const kept = built.notes.filter((note) => {
     if (/сяда на дъното|сядат на дъното/.test(note)) return false
     if (/външни на дъното/.test(note)) return false
@@ -430,10 +498,13 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     `Разделителите са ${formatMm(measured.sideH)} мм и стигат до пода. Дъното на шкафчето влиза между страницата и разделителя.`,
     'Плотът минава над целия отвор. Чекмедже в отвора почва отгоре, 3 мм под плота, и празното остава отдолу.',
     `Зад тоалетката има плоскост ${formatMm(parsed.width)} × ${formatMm(mirrorH)} мм. Почва от долния край на блендата и се качва ${formatMm(VANITY_MIRROR_BOARD_MM)} мм над нея. Огледалото се хваща на нея и не се реже от плочата. Хваща се с ${mirrorScrews} винта 5×60 в задния кант на плота.`,
-    `Сглобяване: цокъл към дъното на всяко шкафче, после дъното между страницата и разделителя. Плотът се хваща с ${brackets} ъгълчета.`,
+    boxes
+      ? `Сглобяване: всяко шкафче е отделна кутия — цоклите към дъното, дъното между двете му страници, две бленди горе (предна и задна). После блендата отзад на отвора и плотът върху двете шкафчета, с ${brackets} ъгълчета.`
+      : `Сглобяване: цокъл към дъното на всяко шкафче, после дъното между страницата и разделителя. Плотът се хваща с ${brackets} ъгълчета.`,
     ...kept.slice(1),
   ]
-  const steps = (built.labor.assemblySteps ?? []).map((step) => {
+  const before = built.labor.assemblySteps ?? []
+  let steps = before.map((step) => {
     if (step.id !== 'plinth' || opening.pedestals.length <= 1) return step
     const was = step.quantity ?? 1
     const quantity = was * opening.pedestals.length
@@ -444,9 +515,17 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
       label: 'Слагане на цокли към дъната на шкафчетата',
     }
   })
-  const plinthBefore = (built.labor.assemblySteps ?? []).find((step) => step.id === 'plinth')
-  const plinthAfter = steps.find((step) => step.id === 'plinth')
-  const extra = (plinthAfter?.minutes ?? 0) - (plinthBefore?.minutes ?? 0)
+  if (boxes) {
+    const assemblyTime =
+      (settings as { assemblyTime?: AssemblyTimeSettings } | undefined)?.assemblyTime ?? DEFAULT_ASSEMBLY_TIME_SETTINGS
+    steps = vanityBoxSteps(steps, opening, parsed, measured.sideH, assemblyTime)
+  }
+  steps = [
+    ...steps,
+    { id: 'knee-fascia', label: 'Бленда отзад на отвора', minutes: VANITY_KNEE_FASCIA_MINUTES, hint: 'между двете части отзад, винтове 5×60 през страниците' },
+    { id: 'mirror-board', label: 'Плоскост за огледалото', minutes: 15 },
+  ]
+  const total = (list: AssemblyStep[]) => list.reduce((sum, step) => sum + step.minutes, 0)
   return {
     ...built,
     panels,
@@ -454,10 +533,149 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
     notes,
     labor: {
       ...built.labor,
-      assemblyMinutes: (built.labor.assemblyMinutes ?? 0) + extra + 15,
-      assemblySteps: [...steps, { id: 'mirror-board', label: 'Плоскост за огледалото', minutes: 15 }],
+      assemblyMinutes: Math.round(((built.labor.assemblyMinutes ?? 0) + total(steps) - total(before)) * 100) / 100,
+      assemblySteps: steps,
     },
   }
+}
+
+/** `step` with `count` of its `of` units left (by its per-unit time); null when none are left. */
+function fewer(step: AssemblyStep, count: number, of: number): AssemblyStep | null {
+  if (count <= 0 || of <= 0) return null
+  if (count >= of) return step
+  const ratio = count / of
+  return {
+    ...step,
+    minutes: Math.round(step.minutes * ratio * 10000) / 10000,
+    ...(step.quantity != null ? { quantity: Math.round(step.quantity * ratio * 1000) / 1000 } : {}),
+  }
+}
+
+/**
+ * The two pedestals as separate boxes: each is put together like a nightstand of its own size —
+ * the bottom drawn on its two sides, the sides to the bottom, two rails on top. The knee dividers
+ * are those boxes' inner sides, so they are not marked on a bottom or a top and not fitted as
+ * dividers; the outer sides are no longer drawn as one pair.
+ */
+function vanityBoxSteps(
+  steps: AssemblyStep[],
+  opening: VanityOpening,
+  p: VanityParams,
+  sideH: number,
+  settings: AssemblyTimeSettings,
+): AssemblyStep[] {
+  const T = p.thickness
+  const perBox = opening.pedestals.map(
+    (pedestal) =>
+      collectCabinetAssembly({
+        settings,
+        panels: [],
+        width: pedestal.w + 2 * T,
+        height: sideH,
+        depth: p.depth,
+        hasLegs: false,
+        hasTopRails: true,
+        topRailPairCount: 1,
+        hasTop: false,
+        plinthCount: p.plinthCount,
+        hasBack: false,
+        shelfCount: 0,
+        doorCount: 0,
+        drawerCount: 0,
+        hasClothesRail: false,
+        bottomBetweenSides: true,
+        skipEdgeFinishing: true,
+      }).steps.concat(
+        // Each box has its own hardboard, as tall as the vanity, nailed on its own.
+        p.hasBack
+          ? collectCabinetAssembly({
+              settings,
+              panels: [],
+              width: pedestal.w + 2 * T,
+              height: p.height,
+              depth: p.depth,
+              hasLegs: false,
+              hasTopRails: false,
+              hasTop: false,
+              plinthCount: 0,
+              hasBack: true,
+              nailBack: p.nailBack === true,
+              backPlinthMm: p.plinthHeight,
+              shelfCount: 0,
+              doorCount: 0,
+              drawerCount: 0,
+              hasClothesRail: false,
+              skipEdgeFinishing: true,
+            }).steps.filter((step) => step.id === 'back' || step.id === 'back-nails')
+          : [],
+      ),
+  )
+  const boxCount = opening.pedestals.length
+  const merged = (id: string, label: string, unitOne: string, unitMany: string, per: number): AssemblyStep | null => {
+    const found = perBox.flatMap((list) => list.filter((step) => step.id === id))
+    if (found.length === 0) return null
+    const minutes = found.reduce((sum, step) => sum + step.minutes, 0)
+    const first = found[0]
+    return {
+      ...first,
+      label,
+      minutes,
+      quantity: per > 0 ? found.length * per : found.reduce((sum, step) => sum + (step.quantity ?? 1), 0),
+      unitOne,
+      unitMany,
+      calc: found.length > 1 ? `${boxCount} шкафчета × ${first.calc ?? `${Math.round(first.minutes * 100) / 100} мин`}` : first.calc,
+    }
+  }
+  const kneeDividers = opening.dividers.length
+  const partitionsBefore = steps.find((step) => step.id === 'partition')?.quantity ?? 0
+  const partitionsLeft = Math.max(0, partitionsBefore - kneeDividers)
+  const boxSteps = () =>
+    [
+      merged(
+        'plinth',
+        p.plinthCount === 1 ? 'Слагане на цокъл към дъното на всяко шкафче' : 'Слагане на цокли към дъното на всяко шкафче',
+        'цокъл',
+        'цокъла',
+        p.plinthCount,
+      ),
+      merged('mark-bottom', 'Начертаване на дъното на страниците на шкафчетата', 'шкафче', 'шкафчета', 1),
+      merged('mark-sides-swap', 'Смяна на страницата на масата (всяко шкафче)', 'шкафче', 'шкафчета', 1),
+      merged('sides-bottom', 'Сглобяване на страниците към дъното на шкафчетата', 'шкафче', 'шкафчета', 1),
+      merged('top-rails', 'Сглобяване на 2 бленди горе на всяко шкафче', 'бленда', 'бленди', 2),
+    ].filter((step): step is AssemblyStep => step != null)
+  const out: AssemblyStep[] = []
+  let placed = false
+  for (const step of steps) {
+    if (step.id === 'mark-bottom' || step.id === 'mark-sides-swap' || step.id === 'plinth') continue
+    if (step.id === 'back' || step.id === 'back-nails') {
+      if (step.id === 'back') {
+        out.push(
+          ...[
+            merged('back', 'Слагане на гърба на всяко шкафче', 'шкафче', 'шкафчета', 1),
+            merged('back-nails', 'Коване на гърба на всяко шкафче с такер', 'телче', 'телчета', 0),
+          ].filter((item): item is AssemblyStep => item != null),
+        )
+      }
+      continue
+    }
+    if (step.id === 'sides-bottom') {
+      out.push(...boxSteps())
+      placed = true
+      continue
+    }
+    if (step.id === 'partition' || step.id === 'mark-partition-bottom' || step.id === 'mark-partition-top') {
+      const kept = fewer(step, partitionsLeft, partitionsBefore)
+      if (kept) out.push(kept)
+      continue
+    }
+    if (step.id === 'mark-partition-top-swap') {
+      if (partitionsLeft > 0) out.push(step)
+      continue
+    }
+    out.push(step)
+  }
+  if (!placed) out.push(...boxSteps())
+  return out
 }
 
 export function vanityRuleBlock(): RuleBlock {

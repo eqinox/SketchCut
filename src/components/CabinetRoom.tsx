@@ -8,9 +8,13 @@ import {
   groupOuterSize,
   isCombinationType,
   parseCombination,
+  paramsWithSpanHinges,
   spanDoorCountOf,
+  spanDoorKey,
   spanFrontBox,
 } from '@/lib/cabinets/compose'
+import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
+import { mirrorLeavesNoPull, parseDoorHinges } from '@/lib/cabinets/door-hinges'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import {
   DrawPlaceContext,
@@ -19,15 +23,18 @@ import {
   type CaptureStore,
   type SceneSolid,
 } from '@/lib/cabinets/scene-solids'
-import type { BoardFinish } from '@/lib/board-finishes'
+import { finishById, type BoardFinish } from '@/lib/board-finishes'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import type { ProjectRoom } from '@/lib/project-room'
 import { defaultLift, pieceSpan, type RoomPiece } from '@/lib/room'
 import { mountRoomStudio, type RoomPlacement, type RoomStudio } from '@/lib/view3d/room-photo'
 import type { CabinetInstance } from '@/types'
+import { Loading3D } from '@/components/Loading3D'
+import { useTexturesLoading } from '@/lib/view3d/loading'
 
 function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
-  return typeof id === 'string' ? finishes.find((finish) => finish.id === id) : undefined
+  // Also boards that are only in the Kronospan catalogue, not in this device's saved list.
+  return typeof id === 'string' ? finishById(finishes, id) : undefined
 }
 
 function MemberPreview({
@@ -65,8 +72,10 @@ function MemberPreview({
 function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[], finishes: BoardFinish[]) {
   const parsed = parseCombination(cabinet.params)
   if (!parsed) return null
-  const host = cabinets.find((item) => item.id === parsed.hostId)
-  if (!host || isCombinationType(host.typeId)) return null
+  const found = cabinets.find((item) => item.id === parsed.hostId)
+  if (!found || isCombinationType(found.typeId)) return null
+  // The doors over both boxes: the inner drawers behind them step back so the handle misses them.
+  const host = { ...found, params: paramsWithSpanHinges(found, cabinets) }
   const guests = parsed.members.flatMap((member, index) => {
     if (member.place === 'host') return []
     const item = cabinets.find((row) => row.id === member.cabinetId)
@@ -81,16 +90,22 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
   )
   const rows = guests.map((guest) => ({ place: guest.place }))
   const handles = pullChoiceFrom(host.params)
-  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku }[] = []
+  const mirror = parseMirrorSpec(host.params.doorMirror)
+  const hinges = parseDoorHinges(host.params.doorHinges)
+  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku; glass: MirrorGlass | null }[] = []
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest.span)
     if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
     const box = spanFrontBox(hostSize, guestSizes[index]!, guest.place, laid.host, laid.guests[index]!)
     const leafW = box.w / leaves
     for (let leaf = 0; leaf < leaves; leaf++) {
-      const at = leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
+      const key = spanDoorKey(index, leaf)
+      const chosen = hinges[key]
+      const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
       const x = box.x + leaf * leafW
-      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`) })
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
+      const sku = glass && mirrorLeavesNoPull(mirror) ? 'none' : handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`)
+      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku, glass })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
@@ -139,7 +154,7 @@ function NeighborCapture({
             <DrawPlaceContext.Provider value={{ x: group.host.at.x, y: group.host.at.y, localLeft: 0, localTop: 0 }}>
               <MemberPreview cabinet={group.host.cabinet} finishes={finishes} hideDoors={group.host.hideDoors} />
             </DrawPlaceContext.Provider>
-            {group.doors.map((door) => (
+            {group.doors.flatMap((door) => [
               <Board
                 key={`${door.x}-${door.y}-${door.w}`}
                 x={door.x}
@@ -152,8 +167,25 @@ function NeighborCapture({
                 cam={createDrawCam({ ox: 0, oy: 0 })}
                 faces={{ front: true, top: true, right: true }}
                 pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
-              />
-            ))}
+              />,
+              ...(door.glass
+                ? [
+                    <Board
+                      key={`${door.x}-${door.y}-${door.w}-glass`}
+                      x={door.x + door.glass.x}
+                      y={door.y + door.glass.y}
+                      z={-4}
+                      w={door.glass.width}
+                      h={door.glass.height}
+                      d={4}
+                      color={MIRROR_GLASS_COLOR}
+                      cam={createDrawCam({ ox: 0, oy: 0 })}
+                      faces={{ front: true }}
+                      mirrorGlass
+                    />,
+                  ]
+                : []),
+            ])}
           </>
         ) : (
           <MemberPreview cabinet={cabinet} finishes={finishes} hideDoors={false} />
@@ -246,6 +278,8 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     })
   }, [])
 
+  // Which decor list the boards were last made from, to tell when they are still coming.
+  const [sheetsDone, setSheetsDone] = useState('')
   const sheetKey = scene.finishes.map((finish) => `${finish.color}\n${finish.image ?? ''}`).join('|')
   useEffect(() => {
     let cancel = false
@@ -260,15 +294,23 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     }
     void Promise.all([...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const))
       .then((pairs) => {
-        if (!cancel) setFinishSheets(new Map(pairs))
+        if (cancel) return
+        setFinishSheets(new Map(pairs))
+        setSheetsDone(sheetKey)
       })
       .catch(() => {
-        if (!cancel) setFinishSheets(new Map())
+        if (cancel) return
+        setFinishSheets(new Map())
+        setSheetsDone(sheetKey)
       })
     return () => {
       cancel = true
     }
   }, [sheetKey, scene.finishes])
+  // The decor photos are still being made into boards, or the pictures are still on their way.
+  const texturesLoading = useTexturesLoading()
+  const needsSheets = scene.finishes.some((finish) => finish.color && finish.image)
+  const loading = solids.length === 0 || (needsSheets && sheetsDone !== sheetKey) || texturesLoading
 
   const sheets = useMemo(() => {
     const merged = new Map(finishSheets)
@@ -386,6 +428,7 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
       ))}
       <div className="relative h-[560px] w-full">
         <div ref={hostRef} className="h-full w-full" />
+        <Loading3D show={loading} />
       </div>
       <p className="mt-1 text-center text-[11px] text-neutral-500">
         {placed.anchored

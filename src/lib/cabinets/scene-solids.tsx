@@ -1,5 +1,9 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import type { PullSku } from '@/lib/cabinets/pulls'
+import type { EdgeBand } from '@/lib/cabinets/edge-bands'
+
+/** Colour a drawing gives bought steel (a bed's lift mechanism). 3D draws it as dark painted metal. */
+export const STEEL = '#1c1c1e'
 
 /** A piece in the same millimetre space as the drawing. y grows downward, z toward the back. */
 export type SceneSolid =
@@ -15,11 +19,23 @@ export type SceneSolid =
       /** The face away from the viewer, when it is a different colour from the front. */
       rearColor?: string
       /** Pieces that share an id slide out together. The runners stay put. */
-      slide?: { id: string; travel: number }
+      slide?: { id: string; travel: number; soft?: boolean }
       /** Bow or bar on this front. The key stays put when the cabinet is moved in a group. */
       pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center' }
       /** Bought mirror glass. Drawn shiny, not as a chipboard face. */
       mirrorGlass?: boolean
+      /** Which piece of the cabinet this is, so a click can give it its own board. */
+      piece?: string
+      /**
+       * For the assembly film: a part with no piece name that belongs to this stage. 'detail' is
+       * only for the 3D picture (a drawer's bottom, the profiles and rollers of a slide): the film
+       * makes those itself.
+       */
+      assembly?: 'feet' | 'mirror' | 'slide' | 'detail'
+      /** Drawn as metal (a slide's steel), not as a board. */
+      metal?: boolean
+      /** Edged ends, shown in colour when the dialog asks for the edge. */
+      bands?: EdgeBand[]
     }
   | {
       kind: 'door'
@@ -40,6 +56,46 @@ export type SceneSolid =
       pull?: { key: string; sku: PullSku }
       /** Glass on the outer face. x and y are from the top-left of the door, y downward. */
       mirror?: { x: number; y: number; width: number; height: number }
+      /** Which piece of the cabinet this is, so a click can give it its own board. */
+      piece?: string
+      /** The door's number, shown on its face so it can be found in the list of doors. */
+      number?: number
+      /** Edged ends of the door: x0 its left, y0 its top, z0 its outer face, as it stands closed. */
+      bands?: EdgeBand[]
+      /** Soft-closing hinges: the door slows down at the end. Missing is plain hinges. */
+      soft?: boolean
+    }
+  | {
+      /**
+       * A bed's slat frame on a lift mechanism. It turns about a line across the bed at
+       * (pivotY, pivotZ), so the foot end rises. Struts are the gas springs, drawn when the
+       * mechanism has them: `a` is fixed to the bed, `b` rides on the frame (closed pose).
+       */
+      kind: 'lift'
+      key: string
+      pivotY: number
+      pivotZ: number
+      openDeg: number
+      parts: { x: number; y: number; z: number; w: number; h: number; d: number; color: string }[]
+      struts: { a: [number, number, number]; b: [number, number, number] }[]
+      /** Steel that stays on the bed: the mechanism's base bar screwed to the side. */
+      base?: { x: number; y: number; z: number; w: number; h: number; d: number; color: string }[]
+      /** Steel arms of the mechanism, from a pin on the base bar (`a`) to a pin on the frame (`b`). */
+      arms?: { a: [number, number, number]; b: [number, number, number] }[]
+    }
+  | {
+      /**
+       * Light behind a mirror: a soft glow on the board around the glass. (x, y, z, w, h) is the
+       * glass, z the board's face. Clicking it in 3D switches it off and on.
+       */
+      kind: 'glow'
+      key: string
+      x: number
+      y: number
+      z: number
+      w: number
+      h: number
+      color: string
     }
   | {
       kind: 'rail'
@@ -55,6 +111,8 @@ export type SceneSolid =
   | {
       kind: 'dim'
       label: string
+      /** A name tag on one point (x0 = x1), not a size: the name of an opening inside. */
+      tag?: boolean
       /** Drawing space: y grows downward, z toward the back. */
       x0: number
       y0: number
@@ -121,6 +179,18 @@ function placeSolid(solid: SceneSolid, place: { x: number; y: number; localLeft:
     return { ...solid, x0: solid.x0 + dx, y0: solid.y0 + dy, x1: solid.x1 + dx, y1: solid.y1 + dy }
   }
   if (solid.kind === 'door') return { ...solid, hingeX: solid.hingeX + dx, y: solid.y + dy }
+  if (solid.kind === 'glow') return { ...solid, x: solid.x + dx, y: solid.y + dy }
+  if (solid.kind === 'lift') {
+    const shift = ([x, y, z]: [number, number, number]): [number, number, number] => [x + dx, y + dy, z]
+    return {
+      ...solid,
+      pivotY: solid.pivotY + dy,
+      parts: solid.parts.map((part) => ({ ...part, x: part.x + dx, y: part.y + dy })),
+      struts: solid.struts.map((strut) => ({ a: shift(strut.a), b: shift(strut.b) })),
+      base: solid.base?.map((part) => ({ ...part, x: part.x + dx, y: part.y + dy })),
+      arms: solid.arms?.map((arm) => ({ a: shift(arm.a), b: shift(arm.b) })),
+    }
+  }
   const moved = { ...solid, x: solid.x + dx, y: solid.y + dy }
   if (moved.kind === 'box' && moved.slide) {
     return {

@@ -1,3 +1,4 @@
+import { MIRROR_FIT_MINUTES } from '@/lib/cabinets/mirror'
 import { useEffect, useState } from 'react'
 import { Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -148,6 +149,9 @@ export function SettingsDialog({
   const [mirrorPerM2, setMirrorPerM2] = useState('')
   const [mirrorEdge, setMirrorEdge] = useState('')
   const [mirrorSilicone, setMirrorSilicone] = useState('')
+  const [ledStrip, setLedStrip] = useState('')
+  const [ledDriver, setLedDriver] = useState('')
+  const [ledSwitch, setLedSwitch] = useState('')
   const [clothesRailPrice, setClothesRailPrice] = useState('')
   const [slidingUpperTrack, setSlidingUpperTrack] = useState<Record<SlidingTrackColor, string>>(
     Object.fromEntries(SLIDING_TRACK_COLOR_IDS.map((id) => [id, ''])) as Record<SlidingTrackColor, string>,
@@ -190,9 +194,6 @@ export function SettingsDialog({
   const [frontFascia, setFrontFascia] = useState('')
   const [prepareWallSides, setPrepareWallSides] = useState('')
   const [assembleWallCarcass, setAssembleWallCarcass] = useState('')
-  const [shelfPinPair, setShelfPinPair] = useState('')
-  const [shelfPinExtra, setShelfPinExtra] = useState('')
-  const [shelfPinPairDeep, setShelfPinPairDeep] = useState('')
   const [shelfPinDeepMinDepth, setShelfPinDeepMinDepth] = useState('')
   const [backSmall, setBackSmall] = useState('')
   const [backLarge, setBackLarge] = useState('')
@@ -239,6 +240,7 @@ export function SettingsDialog({
   const [sizeDepthSmall, setSizeDepthSmall] = useState('')
   const [sizeDepthMedium, setSizeDepthMedium] = useState('')
   const [partitionMark, setPartitionMark] = useState('')
+  const [partitionInstall, setPartitionInstall] = useState('')
   const [fixedShelfMark, setFixedShelfMark] = useState('')
   const [partitionDetailSmall, setPartitionDetailSmall] = useState('')
   const [partitionDetailMedium, setPartitionDetailMedium] = useState('')
@@ -260,6 +262,9 @@ export function SettingsDialog({
     setMirrorPerM2(String(s.mirrorEurPerM2))
     setMirrorEdge(String(s.mirrorEdgeEurPerM))
     setMirrorSilicone(String(s.mirrorSiliconeEur))
+    setLedStrip(String(s.ledStripEurPerM))
+    setLedDriver(String(s.ledDriverEur))
+    setLedSwitch(String(s.ledSwitchEur))
     setClothesRailPrice(String(s.clothesRailEurPerM))
     setSlidingUpperTrack(
       Object.fromEntries(SLIDING_TRACK_COLOR_IDS.map((id) => [id, String(s.slidingUpperTrackEur[id])])) as Record<
@@ -305,9 +310,6 @@ export function SettingsDialog({
     setFrontFascia(String(s.installFrontFasciaMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFrontFasciaMinutes))
     setPrepareWallSides(String(s.prepareWallSidesMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes))
     setAssembleWallCarcass(String(s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes))
-    setShelfPinPair(String(s.shelfPinPairMinutes))
-    setShelfPinExtra(String(s.shelfPinExtraMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinExtraMinutes))
-    setShelfPinPairDeep(String(s.shelfPinPairDeepMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinPairDeepMinutes))
     setShelfPinDeepMinDepth(String(s.shelfPinDeepMinDepthMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinDeepMinDepthMm))
     setBackSmall(String(s.backSmallMinutes))
     setBackLarge(String(s.backLargeMinutes))
@@ -355,8 +357,9 @@ export function SettingsDialog({
     setSizeHeightMedium(String(s.heightMediumMaxMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.heightMediumMaxMm))
     setSizeDepthSmall(String(s.depthSmallMaxMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.depthSmallMaxMm))
     setSizeDepthMedium(String(s.depthMediumMaxMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.depthMediumMaxMm))
-    setPartitionMark(String(s.partitionMarkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionMarkMinutes))
-    setFixedShelfMark(String(s.fixedShelfMarkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfMarkMinutes))
+    setPartitionMark(String(s.partitionLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionLineMinutes))
+    setPartitionInstall(String(s.partitionInstallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionInstallMinutes))
+    setFixedShelfMark(String(s.fixedShelfLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfLineMinutes))
     setPartitionDetailSmall(
       String(s.partitionDetailMarkSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkSmallMinutes),
     )
@@ -393,6 +396,9 @@ export function SettingsDialog({
       mirrorEurPerM2: Math.max(0, parseFloat(mirrorPerM2) || 0),
       mirrorEdgeEurPerM: Math.max(0, parseFloat(mirrorEdge) || 0),
       mirrorSiliconeEur: Math.max(0, parseFloat(mirrorSilicone) || 0),
+      ledStripEurPerM: Math.max(0, parseFloat(ledStrip) || 0),
+      ledDriverEur: Math.max(0, parseFloat(ledDriver) || 0),
+      ledSwitchEur: Math.max(0, parseFloat(ledSwitch) || 0),
       slidingHandleEurPerM: DEFAULT_HARDWARE_SETTINGS.slidingHandleEurPerM,
       slidingCapEurPerM: DEFAULT_HARDWARE_SETTINGS.slidingCapEurPerM,
       slidingUpperTrackEur: Object.fromEntries(
@@ -466,9 +472,6 @@ export function SettingsDialog({
       installFrontFasciaMinutes: parseFloat(frontFascia) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFrontFasciaMinutes,
       prepareWallSidesMinutes: parseFloat(prepareWallSides) || DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes,
       assembleWallCarcassMinutes: parseFloat(assembleWallCarcass) || DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
-      shelfPinPairMinutes: parseFloat(shelfPinPair) || DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinPairMinutes,
-      shelfPinExtraMinutes: parseFloat(shelfPinExtra) || DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinExtraMinutes,
-      shelfPinPairDeepMinutes: parseFloat(shelfPinPairDeep) || DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinPairDeepMinutes,
       backSmallMinutes: parseFloat(backSmall) || DEFAULT_ASSEMBLY_TIME_SETTINGS.backSmallMinutes,
       backLargeMinutes: parseFloat(backLarge) || DEFAULT_ASSEMBLY_TIME_SETTINGS.backLargeMinutes,
       backNailSeconds: parseFloat(backNailSeconds) || DEFAULT_ASSEMBLY_TIME_SETTINGS.backNailSeconds,
@@ -508,8 +511,9 @@ export function SettingsDialog({
       installLowerTrackMinutes: parseFloat(installLowerTrack) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installLowerTrackMinutes,
       installSlidingDoorHardwareMinutes:
         parseFloat(installSlidingDoorHardware) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installSlidingDoorHardwareMinutes,
-      partitionMarkMinutes: parseFloat(partitionMark) || DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionMarkMinutes,
-      fixedShelfMarkMinutes: parseFloat(fixedShelfMark) || DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfMarkMinutes,
+      partitionLineMinutes: parseFloat(partitionMark) || DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionLineMinutes,
+      partitionInstallMinutes: parseFloat(partitionInstall) || DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionInstallMinutes,
+      fixedShelfLineMinutes: parseFloat(fixedShelfMark) || DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfLineMinutes,
       partitionDetailMarkSmallMinutes:
         parseFloat(partitionDetailSmall) || DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkSmallMinutes,
       partitionDetailMarkMediumMinutes:
@@ -672,7 +676,7 @@ export function SettingsDialog({
           </div>
 
           <div className="rounded-md border border-[var(--color-border)] p-4">
-            <h3 className="mb-3 font-medium">Водачи (€/бр. по дължина)</h3>
+            <h3 className="mb-3 font-medium">Водачи (€ за чифт по дължина)</h3>
             <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
               2 водача на чекмедже. Плавно прибиране: +4 винтчета 3.5×16 на водач за перките.
             </p>
@@ -826,7 +830,17 @@ export function SettingsDialog({
                 onChange={(e) => setMirrorSilicone(e.target.value)}
               />
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                Цената е лицето по квадратния метър. Полираният кант е обиколката по метъра. Слагането на едно огледало е 30 мин и една бутилка силикон.
+                Цената е лицето по квадратния метър. Полираният кант е обиколката по метъра. Слагането на едно огледало е {MIRROR_FIT_MINUTES} мин и една бутилка силикон.
+              </p>
+              <h4 className="mt-4 text-sm font-medium">Осветление отзад (ореол)</h4>
+              <Label htmlFor="led-strip" className="mt-2">LED лента (€/м)</Label>
+              <Input id="led-strip" type="number" step="0.01" min="0" value={ledStrip} onChange={(e) => setLedStrip(e.target.value)} />
+              <Label htmlFor="led-driver" className="mt-3">Захранване / трафо (€/бр.)</Label>
+              <Input id="led-driver" type="number" step="0.01" min="0" value={ledDriver} onChange={(e) => setLedDriver(e.target.value)} />
+              <Label htmlFor="led-switch" className="mt-3">Ключ (€/бр.)</Label>
+              <Input id="led-switch" type="number" step="0.01" min="0" value={ledSwitch} onChange={(e) => setLedSwitch(e.target.value)} />
+              <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                Лентата върви отзад по обиколката на огледалото, на 4 см навътре от ръба. На огледало: 1 захранване и 1 ключ.
               </p>
             </div>
             <div className="rounded-md border border-[var(--color-border)] p-4">
@@ -852,7 +866,7 @@ export function SettingsDialog({
                 onChange={(e) => setBedLiftPrice(e.target.value)}
               />
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                Рамка 200×160 см е 112,40 €. Рамката е 20 мм и се кантира. Механизмът е един за ляво и дясно.
+                Рамка 200×160 см е 120 €. Рамката е 20 мм и се кантира. Механизмът с амортисьори е 25 € — един за ляво и дясно.
               </p>
             </div>
             <div className="rounded-md border border-[var(--color-border)] p-4 sm:col-span-2">
@@ -1451,7 +1465,7 @@ export function SettingsDialog({
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <Label htmlFor="partition-mark">Разделителна страница на дъното или плота (минути)</Label>
+                    <Label htmlFor="partition-mark">Разделителна страница — линия на дъното и плота (минути)</Label>
                     <Input
                       id="partition-mark"
                       type="number"
@@ -1459,6 +1473,17 @@ export function SettingsDialog({
                       min="0"
                       value={partitionMark}
                       onChange={(e) => setPartitionMark(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="partition-install">Слагане на разделителна страница (минути)</Label>
+                    <Input
+                      id="partition-install"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={partitionInstall}
+                      onChange={(e) => setPartitionInstall(e.target.value)}
                     />
                   </div>
                   <div>
@@ -1471,6 +1496,9 @@ export function SettingsDialog({
                       value={fixedShelfMark}
                       onChange={(e) => setFixedShelfMark(e.target.value)}
                     />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                      Когато двете плоскости лежат заедно на масата. Ако не се събират — двойно, плюс смяната им: 35 сек, над 150 см 65 сек, над 2 м 95 сек.
+                    </p>
                   </div>
                   <div>
                     <Label htmlFor="partition-detail-small">Допълнително на операция — малък</Label>
@@ -1700,29 +1728,17 @@ export function SettingsDialog({
                       Където два фазера се срещат — от двете страни, по-бавно и под наклон.
                     </p>
                   </div>
-                  <div>
-                    <Label htmlFor="shelf-pin-pair">Рафтоносачи — първи рафт (минути)</Label>
-                    <Input id="shelf-pin-pair" type="number" step="0.5" min="0" value={shelfPinPair} onChange={(e) => setShelfPinPair(e.target.value)} />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      На 1 шкаф, при дълбочина до {previewShelfPinDepth} мм. 4 рафтоносача на рафт.
-                    </p>
+                  <div className="sm:col-span-2 rounded-md border border-[var(--color-border)] p-3 text-xs">
+                    <p className="font-medium">Рафтоносачи (4 на рафт)</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--color-muted-foreground)]">
+                      <li>Изчисление къде са: 1 мин на шкаф. Пропуска се, ако в проекта има шкаф преди него с рафтоносачи на същото място.</li>
+                      <li>Начертаване на рафт: 55 сек, при повтарящ се рафт 25 сек.</li>
+                      <li>Над 45 см дълбок и над 90 см висок (двете страници не се събират на масата): 1 мин 30 сек / 1 мин; над 150 см висок: 2 мин / 1 мин 30 сек; над 2 м: 2 мин 30 сек / 2 мин.</li>
+                      <li>Център с шило и чук: 30 сек на рафт. Пробиване с бургия 4,5: 25 сек на рафт. Набиване: 35 сек на рафт.</li>
+                    </ul>
                   </div>
                   <div>
-                    <Label htmlFor="shelf-pin-extra">Рафтоносачи — всеки следващ (минути)</Label>
-                    <Input id="shelf-pin-extra" type="number" step="0.5" min="0" value={shelfPinExtra} onChange={(e) => setShelfPinExtra(e.target.value)} />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      Същият шкаф, всеки следващ рафт. И при дълбок шкаф.
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="shelf-pin-pair-deep">Рафтоносачи — дълбок, първи рафт (минути)</Label>
-                    <Input id="shelf-pin-pair-deep" type="number" step="0.5" min="0" value={shelfPinPairDeep} onChange={(e) => setShelfPinPairDeep(e.target.value)} />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      При дълбочина над {previewShelfPinDepth} мм. Следващите пак по горното време.
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="shelf-pin-deep-min">Дълбок шкаф — над (мм)</Label>
+                    <Label htmlFor="shelf-pin-deep-min">Дълбок шкаф за водачите — над (мм)</Label>
                     <Input
                       id="shelf-pin-deep-min"
                       type="number"
@@ -1732,7 +1748,7 @@ export function SettingsDialog({
                       onChange={(e) => setShelfPinDeepMinDepth(e.target.value)}
                     />
                     <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      Над {previewShelfPinDepth} мм дълбочина се ползва по-дългото време за рафтоносачи. Водачите имат и условие за височина.
+                      Над {previewShelfPinDepth} мм дълбочина (и над височината по-долу) водачите отнемат повече време.
                     </p>
                   </div>
                   <div>
@@ -1753,47 +1769,14 @@ export function SettingsDialog({
               <div className="rounded-md border border-[var(--color-border)] p-4">
                 <h3 className="mb-3 font-medium">Сглобяване на чекмедже</h3>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label htmlFor="drawer-guides">Водачи на страниците (минути)</Label>
-                    <Input
-                      id="drawer-guides"
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={drawerGuides}
-                      onChange={(e) => setDrawerGuides(e.target.value)}
-                    />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      За 1 чекмедже. И при дълбочина над {previewShelfPinDepth} мм, ако височината е под {previewDrawerGuideHeight} мм.
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="drawer-guides-deep">Водачи — дълбок шкаф (минути)</Label>
-                    <Input
-                      id="drawer-guides-deep"
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={drawerGuidesDeep}
-                      onChange={(e) => setDrawerGuidesDeep(e.target.value)}
-                    />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      Дълбочина над {previewShelfPinDepth} мм и височина от {previewDrawerGuideHeight} мм нагоре.
-                    </p>
-                  </div>
-                  <div>
-                    <Label htmlFor="drawer-guides-soft">Водачи — плавно прибиране (минути)</Label>
-                    <Input
-                      id="drawer-guides-soft"
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={drawerGuidesSoft}
-                      onChange={(e) => setDrawerGuidesSoft(e.target.value)}
-                    />
-                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                      За 1 чекмедже с плавно прибиране, вместо малко/дълбоко.
-                    </p>
+                  <div className="sm:col-span-2 rounded-md border border-[var(--color-border)] p-3 text-xs">
+                    <p className="font-medium">Водачи (на чекмедже)</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--color-muted-foreground)]">
+                      <li>Само първия път: мерене на челото и фугата и къде идват водачите — 45 сек (лесно), 1 мин 45 сек (по-сложно) или 4 мин (най-сложно), избира се при водачите; пробване на водача над фугата 40 сек.</li>
+                      <li>Линия по линеал: 40 сек (на всяка страница, ако не са заедно на масата).</li>
+                      <li>Ако друг шкаф в проекта има водачи на същите места — само линиите.</li>
+                      <li>По 3 винта на водач: 1 мин 10 сек, 2 водача на чекмедже.</li>
+                    </ul>
                   </div>
                   <div>
                     <Label htmlFor="soft-groove-first">Канал на високите царги — първи чифт (минути)</Label>

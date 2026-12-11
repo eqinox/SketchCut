@@ -264,13 +264,7 @@ export interface AssemblyTimeSettings {
   /** Assembling wall-cabinet sides with the inner top and bottom (minutes). */
   assembleWallCarcassMinutes: number
 
-  /** Minutes for the first shelf’s pins on one cabinet when depth is not over the deep threshold. */
-  shelfPinPairMinutes: number
-  /** Minutes for each extra shelf’s pins on the same cabinet (shallow and deep). */
-  shelfPinExtraMinutes: number
-  /** Minutes for the first shelf’s pins when cabinet depth is over the deep threshold. */
-  shelfPinPairDeepMinutes: number
-  /** Deep shelf-pin time applies when cabinet depth is over this (mm). */
+  /** Deep drawer-slide time applies when cabinet depth is over this (mm). */
   shelfPinDeepMinDepthMm: number
 
   backSmallMinutes: number
@@ -346,10 +340,12 @@ export interface AssemblyTimeSettings {
   /** D1L/D2 profiles + soft-close on one sliding door, minutes. */
   installSlidingDoorHardwareMinutes: number
 
-  /** Drawing one partition on the bottom (or on the top) — minutes per page. */
-  partitionMarkMinutes: number
-  /** Drawing one fixed shelf on the carcass — minutes. Assembly is separate. */
-  fixedShelfMarkMinutes: number
+  /** Drawing where one partition stands, on the bottom and the top together — minutes. */
+  partitionLineMinutes: number
+  /** Putting one partition in: onto the bottom and under the top, screwed through — minutes. */
+  partitionInstallMinutes: number
+  /** Drawing where one fixed shelf goes, on both sides together — minutes. Assembly is separate. */
+  fixedShelfLineMinutes: number
   /** Extra drawing time per interior job (pins, slides, rail) for one partition, small cabinet. */
   partitionDetailMarkSmallMinutes: number
   partitionDetailMarkMediumMinutes: number
@@ -379,9 +375,6 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installFrontFasciaMinutes: 6,
   prepareWallSidesMinutes: 6,
   assembleWallCarcassMinutes: 10,
-  shelfPinPairMinutes: 4,
-  shelfPinExtraMinutes: 2,
-  shelfPinPairDeepMinutes: 5,
   shelfPinDeepMinDepthMm: SHELF_PIN_DEEP_MIN_DEPTH_MM,
   backSmallMinutes: 6,
   backLargeMinutes: 10,
@@ -410,7 +403,7 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   softCloseGrooveExtraPairMinutes: 1,
   assembleDrawerBoxMinutes: 7,
   attachDrawerBackMinutes: 4,
-  attachDrawerRunnersMinutes: 4,
+  attachDrawerRunnersMinutes: 3,
   installDrawerFrontMinutes: 15,
   frontEdgeTakeSmallMinutes: 1,
   frontEdgeTakeTallMinutes: 1.5,
@@ -421,8 +414,9 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installUpperTrackMinutes: 30,
   installLowerTrackMinutes: 25,
   installSlidingDoorHardwareMinutes: 30,
-  partitionMarkMinutes: 2,
-  fixedShelfMarkMinutes: 2,
+  partitionLineMinutes: 1,
+  partitionInstallMinutes: 8,
+  fixedShelfLineMinutes: 1,
   partitionDetailMarkSmallMinutes: 0.5,
   partitionDetailMarkMediumMinutes: 1,
   partitionDetailMarkLargeMinutes: 1.5,
@@ -441,21 +435,6 @@ function numMm(src: Record<string, unknown>, key: string, fallback: number): num
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : fallback
 }
 
-/** Old model billed every shelf at shelfPinPairMinutes (default 3). Extra missing + 3 → new first=4. */
-function parseShelfPinMinutes(
-  src: Record<string, unknown>,
-  d: AssemblyTimeSettings,
-): Pick<AssemblyTimeSettings, 'shelfPinPairMinutes' | 'shelfPinExtraMinutes' | 'shelfPinPairDeepMinutes'> {
-  const hasExtra = typeof src.shelfPinExtraMinutes === 'number' && Number.isFinite(src.shelfPinExtraMinutes)
-  let first = numPositive(src, 'shelfPinPairMinutes', d.shelfPinPairMinutes)
-  if (!hasExtra && first === 3) first = d.shelfPinPairMinutes
-  return {
-    shelfPinPairMinutes: first,
-    shelfPinExtraMinutes: numPositive(src, 'shelfPinExtraMinutes', d.shelfPinExtraMinutes),
-    shelfPinPairDeepMinutes: numPositive(src, 'shelfPinPairDeepMinutes', d.shelfPinPairDeepMinutes),
-  }
-}
-
 /**
  * First item at `firstMinutes`, each extra item at `extraMinutes`.
  */
@@ -465,10 +444,251 @@ export function firstPlusExtraMinutes(count: number, firstMinutes: number, extra
 }
 
 /**
- * Per cabinet: first shelf at `firstMinutes`, each extra shelf on that cabinet at `extraMinutes`.
+ * Shelf pins, 4 per shelf (2 on each side), done on the bench with both sides at once.
+ *
+ * - Working out where the pins go: 1 minute per cabinet, skipped when every shelf's pins
+ *   sit exactly where they sat on a cabinet before it in the project.
+ * - Marking one shelf's 4 pins: the first pin is measured, the other 3 copied. When the same
+ *   spot was already marked on an earlier cabinet, 30 seconds less.
+ *   The bench is 90 cm deep and 2 m wide: two sides fit on it together unless the cabinet is
+ *   deeper than 45 cm and taller than 90 cm. Then one side is marked, lifted off and leaned on
+ *   the wall, and the other put on the bench, which takes longer the bigger the side.
+ * - Awl and hammer for the 4 dents, drill 4.5 for the 4 holes, then knocking the 4 pins in.
  */
-export function shelfPinInstallMinutes(shelfCount: number, firstMinutes: number, extraMinutes: number): number {
-  return firstPlusExtraMinutes(shelfCount, firstMinutes, extraMinutes)
+export const SHELF_PIN_CALC_SECONDS = 60
+export const SHELF_PIN_DENT_SECONDS = 30
+export const SHELF_PIN_DRILL_SECONDS = 25
+/** Knocking the 4 pins of one shelf in with the hammer. */
+export const SHELF_PIN_KNOCK_SECONDS = 35
+/** Marking a repeat spot takes this much less than the first time. */
+export const SHELF_PIN_REPEAT_SAVES_SECONDS = 30
+/** Two sides fit on the bench together up to this depth (bench 90 cm deep, sides lengthwise)… */
+export const BENCH_TWO_SIDES_MAX_DEPTH_MM = 450
+/** …or up to this height (sides across the bench). */
+export const BENCH_TWO_SIDES_MAX_HEIGHT_MM = 900
+
+/** Two boards of this length and width lie on the bench together (90 cm deep, 2 m long). */
+export function benchFitsTwo(lengthMm: number, widthA: number, widthB = widthA): boolean {
+  const widths = widthA + widthB
+  return widths <= BENCH_TWO_SIDES_MAX_DEPTH_MM * 2 || (lengthMm <= BENCH_TWO_SIDES_MAX_HEIGHT_MM && widths <= 2000)
+}
+
+/** Taking one board off the bench, leaning it on the wall and putting the other one on — seconds. */
+export function benchSwapSeconds(lengthMm: number): number {
+  return lengthMm > 2000 ? 95 : lengthMm > 1500 ? 65 : 35
+}
+
+/** Seconds to mark the 4 pins of one shelf: the first time, and when the spot repeats. */
+export function shelfPinMarkSeconds(heightMm: number, depthMm: number): { full: number; repeat: number; swap: boolean } {
+  const swap = depthMm > BENCH_TWO_SIDES_MAX_DEPTH_MM && heightMm > BENCH_TWO_SIDES_MAX_HEIGHT_MM
+  const full = !swap ? 55 : heightMm > 2000 ? 150 : heightMm > 1500 ? 120 : 90
+  return { full, repeat: full - SHELF_PIN_REPEAT_SAVES_SECONDS, swap }
+}
+
+/** One shelf's row of 4 pins. `key` is the same for pins at exactly the same spot. */
+export interface ShelfPinRow {
+  key: string
+  fullSeconds: number
+  repeatSeconds: number
+}
+
+/**
+ * The working-out and marking steps for a cabinet's shelf pins. `known` holds the spots already
+ * marked earlier in the project; `copies` is how many of this cabinet are made (the copies after
+ * the first are all repeats). Returns the steps and the spots this cabinet adds.
+ */
+export function shelfPinMarkingSteps(
+  rows: ShelfPinRow[],
+  known: ReadonlySet<string> = new Set(),
+  copies = 1,
+): { steps: AssemblyStep[]; keys: string[] } {
+  if (rows.length === 0) return { steps: [], keys: [] }
+  const seen = new Set(known)
+  let fresh = 0
+  let freshSec = 0
+  let repeat = 0
+  let repeatSec = 0
+  for (const row of rows) {
+    if (seen.has(row.key)) {
+      repeat += 1
+      repeatSec += row.repeatSeconds
+    } else {
+      seen.add(row.key)
+      fresh += 1
+      freshSec += row.fullSeconds
+    }
+  }
+  const n = Math.max(1, Math.floor(copies))
+  for (let i = 1; i < n; i++) {
+    for (const row of rows) {
+      repeat += 1
+      repeatSec += row.repeatSeconds
+    }
+  }
+  const steps: AssemblyStep[] = []
+  if (fresh > 0) {
+    steps.push({
+      id: 'mark-shelf-pins-calc',
+      kind: 'mark',
+      label: 'Изчисление къде са рафтоносачите',
+      minutes: SHELF_PIN_CALC_SECONDS / 60,
+      calc: '1 мин на шкаф',
+      hint: 'пропуска се, когато рафтоносачите са на същото място като при шкаф преди него',
+    })
+  }
+  const parts: string[] = []
+  if (fresh > 0) parts.push(`${shelfQty(fresh)} × ${secText(freshSec / fresh)}`)
+  if (repeat > 0) parts.push(`${shelfQty(repeat)} ${repeat === 1 ? 'повтарящ се' : 'повтарящи се'} × ${secText(repeatSec / repeat)}`)
+  const total = freshSec + repeatSec
+  steps.push({
+    id: 'mark-shelf-pins',
+    kind: 'mark',
+    label: 'Начертаване за рафтоносачи',
+    minutes: total / 60,
+    quantity: fresh + repeat,
+    unitOne: 'рафт',
+    unitMany: 'рафта',
+    calc: `${parts.join(' + ')} = ${secText(total)}`,
+    hint: 'по 4 рафтоносача на рафт · първият се мери, другите 3 се пренасят',
+    pinRows: rows,
+    pinCopies: n,
+  })
+  return { steps, keys: [...seen].filter((key) => !known.has(key)) }
+}
+
+function shelfQty(n: number): string {
+  return `${formatQty(n)} ${n === 1 ? 'рафт' : 'рафта'}`
+}
+
+/** Exact to the second: „55 сек“, „1 мин 30 сек“. */
+function secText(seconds: number): string {
+  const total = Math.round(seconds)
+  const m = Math.floor(total / 60)
+  const sec = total % 60
+  if (m === 0) return `${sec} сек`
+  return sec === 0 ? `${m} мин` : `${m} мин ${sec} сек`
+}
+
+/** Shelf-pin steps are timed to the second, so they skip the usual 0.1-minute rounding. */
+function pushExact(steps: AssemblyStep[], step: AssemblyStep): void {
+  if (step.minutes > 0) steps.push(step)
+}
+
+/**
+ * Drawer slides, marked on the bench. The first time at a spot: the fronts and their 3 mm gaps
+ * are measured up the side with the tape and marked (quick, harder, hardest — chosen with the
+ * drawers), then a slide is held just above each gap and a round number picked for its line.
+ * Every line: a mark at the front, one at the back, the ruler on both, the pencil along it.
+ * Where another cabinet in the project already has slides at exactly the same spots, only the
+ * lines are drawn. Each slide is then held by 3 screws.
+ */
+export type DrawerMeasureLevel = 'easy' | 'medium' | 'hard'
+/** Measuring and marking one front and its gap, and where its slides come — the first time. */
+export const DRAWER_MEASURE_SECONDS: Record<DrawerMeasureLevel, number> = { easy: 45, medium: 105, hard: 240 }
+export const DRAWER_MEASURE_LABELS: Record<DrawerMeasureLevel, string> = { easy: 'лесно', medium: 'по-сложно', hard: 'най-сложно' }
+export const DRAWER_TRY_SLIDE_SECONDS = 40
+/** Marks at the front and the back, the ruler set on them, the pencil along it. */
+export const SLIDE_LINE_SECONDS = 40
+/** One line drawn across boards lying together takes this much longer than on one board. */
+export const LINE_ACROSS_EXTRA_SECONDS = 10
+/** The 3 screws of one slide (the first hole, the last, the middle). */
+export const SLIDE_SCREWS_SECONDS = 70
+
+export function parseDrawerMeasureLevel(value: unknown): DrawerMeasureLevel {
+  return value === 'medium' || value === 'hard' ? value : 'easy'
+}
+
+/** One drawer's pair of slides; `key` is the same where the slides sit at exactly the same spots. */
+export interface SlideRow {
+  key: string
+}
+
+export function slideMarkingSteps(
+  rows: SlideRow[],
+  opts: { level: DrawerMeasureLevel; together: boolean; strokes?: number[] },
+  known: ReadonlySet<string> = new Set(),
+  copies = 1,
+): { steps: AssemblyStep[]; keys: string[] } {
+  if (rows.length === 0) return { steps: [], keys: [] }
+  const seen = new Set(known)
+  let fresh = 0
+  for (const row of rows) {
+    if (seen.has(row.key)) continue
+    seen.add(row.key)
+    fresh += 1
+  }
+  const n = Math.max(1, Math.floor(copies))
+  // The lines as drawn on the bench: one across boards lying together takes 10 s more.
+  const strokes = opts.strokes && opts.strokes.length > 0 ? opts.strokes : Array.from({ length: rows.length * (opts.together ? 1 : 2) }, () => (opts.together ? 2 : 1))
+  const lineSeconds = strokes.reduce((sum, boards) => sum + SLIDE_LINE_SECONDS + (boards > 1 ? LINE_ACROSS_EXTRA_SECONDS : 0), 0) * n
+  const lines = strokes.length * n
+  const across = strokes.filter((boards) => boards > 1).length * n
+  const measure = DRAWER_MEASURE_SECONDS[opts.level]
+  const steps: AssemblyStep[] = []
+  if (fresh > 0) {
+    steps.push({
+      id: 'mark-drawer-fronts',
+      kind: 'mark',
+      label: 'Мерене на челата и фугите и къде идват водачите',
+      minutes: (fresh * measure) / 60,
+      quantity: fresh,
+      unitOne: 'чекмедже',
+      unitMany: 'чекмеджета',
+      calc: `${formatQty(fresh)} ${fresh === 1 ? 'чекмедже' : 'чекмеджета'} × ${secText(measure)} (${DRAWER_MEASURE_LABELS[opts.level]}) = ${secText(fresh * measure)}`,
+      hint: 'само първия път: с ролетката височината на челото и 3 мм фуга, и докъде идва водачът',
+    })
+    steps.push({
+      id: 'mark-drawer-try',
+      kind: 'mark',
+      label: 'Пробване на водача над фугата',
+      minutes: (fresh * DRAWER_TRY_SLIDE_SECONDS) / 60,
+      quantity: fresh,
+      unitOne: 'чекмедже',
+      unitMany: 'чекмеджета',
+      calc: `${formatQty(fresh)} × ${secText(DRAWER_TRY_SLIDE_SECONDS)} = ${secText(fresh * DRAWER_TRY_SLIDE_SECONDS)}`,
+      hint: 'водачът малко над фугата, мериш докъде идва и избираш кръгло число',
+    })
+  }
+  steps.push({
+    id: 'mark-drawer-lines',
+    kind: 'mark',
+    label: 'Линии за водачите по линеал',
+    minutes: lineSeconds / 60,
+    quantity: lines,
+    unitOne: 'линия',
+    unitMany: 'линии',
+    calc: [
+      across > 0 ? `${formatQty(across)} през 2 плоскости × ${secText(SLIDE_LINE_SECONDS + LINE_ACROSS_EXTRA_SECONDS)}` : '',
+      lines - across > 0 ? `${formatQty(lines - across)} на 1 плоскост × ${secText(SLIDE_LINE_SECONDS)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ') + ` = ${secText(lineSeconds)}`,
+    hint: 'белег отпред, белег отзад, линеалът на двата и молив по него · през плоскостите, които лежат заедно на масата, наведнъж',
+    slideRows: rows,
+    slideCopies: n,
+    slideLevel: opts.level,
+    slideTogether: opts.together,
+    slideStrokes: opts.strokes,
+  })
+  return { steps, keys: [...seen].filter((key) => !known.has(key)) }
+}
+
+/** Puts new slide marking steps in place of the old ones, where they stood. */
+export function replaceSlideMarking(steps: AssemblyStep[], next: AssemblyStep[]): AssemblyStep[] {
+  const ids = ['mark-drawer-fronts', 'mark-drawer-try', 'mark-drawer-lines']
+  const at = steps.findIndex((step) => ids.includes(step.id))
+  if (at < 0) return steps
+  const rest = steps.filter((step) => !ids.includes(step.id))
+  return [...rest.slice(0, at), ...next.filter((step) => step.minutes > 0), ...rest.slice(at)]
+}
+
+/** Puts new working-out and marking steps in place of the old ones, where they stood. */
+export function replaceShelfPinMarking(steps: AssemblyStep[], next: AssemblyStep[]): AssemblyStep[] {
+  const at = steps.findIndex((step) => step.id === 'mark-shelf-pins-calc' || step.id === 'mark-shelf-pins')
+  if (at < 0) return steps
+  const rest = steps.filter((step) => step.id !== 'mark-shelf-pins-calc' && step.id !== 'mark-shelf-pins')
+  const kept = next.filter((step) => step.minutes > 0)
+  return [...rest.slice(0, at), ...kept, ...rest.slice(at)]
 }
 
 /** Old inverted pair was small=6 / deep=5; a missing deep field with small=6 is the pre-split default. */
@@ -546,7 +766,6 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
     installFrontFasciaMinutes: numPositive(src, 'installFrontFasciaMinutes', d.installFrontFasciaMinutes),
     prepareWallSidesMinutes: numPositive(src, 'prepareWallSidesMinutes', d.prepareWallSidesMinutes),
     assembleWallCarcassMinutes: numPositive(src, 'assembleWallCarcassMinutes', d.assembleWallCarcassMinutes),
-    ...parseShelfPinMinutes(src, d),
     shelfPinDeepMinDepthMm: numMm(src, 'shelfPinDeepMinDepthMm', d.shelfPinDeepMinDepthMm),
     backSmallMinutes: numPositive(src, 'backSmallMinutes', d.backSmallMinutes),
     backLargeMinutes: numPositive(src, 'backLargeMinutes', d.backLargeMinutes),
@@ -574,7 +793,11 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
     softCloseGrooveExtraPairMinutes: numPositive(src, 'softCloseGrooveExtraPairMinutes', d.softCloseGrooveExtraPairMinutes),
     assembleDrawerBoxMinutes: numPositive(src, 'assembleDrawerBoxMinutes', d.assembleDrawerBoxMinutes),
     attachDrawerBackMinutes: numPositive(src, 'attachDrawerBackMinutes', d.attachDrawerBackMinutes),
-    attachDrawerRunnersMinutes: numPositive(src, 'attachDrawerRunnersMinutes', d.attachDrawerRunnersMinutes),
+    // 4 was the old default; the workshop's time is 3.
+    attachDrawerRunnersMinutes: (() => {
+      const value = numPositive(src, 'attachDrawerRunnersMinutes', d.attachDrawerRunnersMinutes)
+      return value === 4 ? d.attachDrawerRunnersMinutes : value
+    })(),
     installDrawerFrontMinutes: numPositive(src, 'installDrawerFrontMinutes', d.installDrawerFrontMinutes),
     frontEdgeTakeSmallMinutes: numPositive(src, 'frontEdgeTakeSmallMinutes', d.frontEdgeTakeSmallMinutes),
     frontEdgeTakeTallMinutes: numPositive(src, 'frontEdgeTakeTallMinutes', d.frontEdgeTakeTallMinutes),
@@ -589,8 +812,9 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
       'installSlidingDoorHardwareMinutes',
       d.installSlidingDoorHardwareMinutes,
     ),
-    partitionMarkMinutes: numPositive(src, 'partitionMarkMinutes', d.partitionMarkMinutes),
-    fixedShelfMarkMinutes: numPositive(src, 'fixedShelfMarkMinutes', d.fixedShelfMarkMinutes),
+    partitionLineMinutes: numPositive(src, 'partitionLineMinutes', d.partitionLineMinutes),
+    partitionInstallMinutes: numPositive(src, 'partitionInstallMinutes', d.partitionInstallMinutes),
+    fixedShelfLineMinutes: numPositive(src, 'fixedShelfLineMinutes', d.fixedShelfLineMinutes),
     partitionDetailMarkSmallMinutes: numPositive(
       src,
       'partitionDetailMarkSmallMinutes',
@@ -724,6 +948,16 @@ export interface AssemblyStep {
   calc?: string
   /** Recalculate from total quantity when merging cabinets (project-wide first + extra). */
   projectFirstExtra?: { firstMinutes: number; extraMinutes: number }
+  /** Shelf-pin marking: each shelf's spot, so repeats across the project are priced lower. */
+  pinRows?: ShelfPinRow[]
+  /** How many of this cabinet are made, for `pinRows`. */
+  pinCopies?: number
+  /** Drawer slide marking: each drawer's spot, so repeats across the project are priced lower. */
+  slideRows?: SlideRow[]
+  slideCopies?: number
+  slideLevel?: DrawerMeasureLevel
+  slideTogether?: boolean
+  slideStrokes?: number[]
 }
 
 export function assemblyMinutesFromSteps(steps: AssemblyStep[]): number {
@@ -805,6 +1039,8 @@ export function describeAssemblyCalc(step: AssemblyStep): string {
 }
 
 export interface AssemblyPanelInput {
+  /** Movable shelves: where each shelf sits in the cabinet, one entry per shelf. */
+  pinRows?: string[]
   role: string
   name: string
   width: number
@@ -881,6 +1117,8 @@ export function collectCabinetAssembly(input: {
   hasFrontFascia?: boolean
   frontFasciaCount?: number
   hasTop: boolean
+  /** What the top board is called in the steps, when it is not a worktop-style плот. */
+  topName?: string
   /** Covering top on the sides, held with plastic corners from inside. */
   topWithCorners?: boolean
   /** Wall cabinet: sides cover inner top and bottom — own prepare + carcass times. */
@@ -902,6 +1140,12 @@ export function collectCabinetAssembly(input: {
   clothesRailCount?: number
   clothesRailLengthMm?: number
   fixedShelfCount?: number
+  /** The bottom sits between the sides, so its place is drawn on them. */
+  bottomBetweenSides?: boolean
+  /** How hard it is to measure where the drawer fronts come (chosen with the drawers). */
+  drawerMeasureLevel?: DrawerMeasureLevel
+  /** The slide lines on the bench: for each, how many boards it crosses at once. */
+  slideStrokes?: number[]
   partitionCount?: number
   /** Soft-close slides: 6 min per drawer on the sides, plus a project-wide groove on the taller rails. */
   softCloseDrawers?: boolean
@@ -923,8 +1167,8 @@ export function collectCabinetAssembly(input: {
   const partitions = Math.max(0, input.partitionCount ?? 0)
   const fixedN = Math.max(0, input.fixedShelfCount ?? 0)
   const railN = input.clothesRailCount ?? (input.hasClothesRail ? 1 : 0)
-  const markPerFace = s.partitionMarkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionMarkMinutes
-  const fixedMarkPer = s.fixedShelfMarkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfMarkMinutes
+  const markPerFace = s.partitionLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionLineMinutes
+  const fixedMarkPer = s.fixedShelfLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfLineMinutes
   const detailMarkPer = pickTier(
     tier,
     s.partitionDetailMarkSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkSmallMinutes,
@@ -934,43 +1178,99 @@ export function collectCabinetAssembly(input: {
   const sizeWord = OVERALL_TIER_BG[tier]
   const topCaption = markTopCaption(input)
 
+  // One line per partition or fixed shelf: drawn on both boards at once when they lie on the
+  // bench together; otherwise once on each, with the swap in between.
   if (partitions > 0 && markPerFace > 0) {
-    const faceMinutes = markPerFace * partitions
     const pages = partitionPagesPhrase(partitions)
-    const faceCalc = `${pages} × ${minText(markPerFace)} = ${minText(faceMinutes)}`
-    pushStep(steps, {
-      id: 'mark-partition-bottom',
-      kind: 'mark',
-      label:
-        partitions === 1
-          ? 'Начертаване на разделителна страница на дъното'
-          : 'Начертаване на разделителни страници на дъното',
-      minutes: faceMinutes,
-      quantity: partitions,
-      unitOne: 'страница',
-      unitMany: 'страници',
-      calc: faceCalc,
-      hint: `време за начертаване върху дъното · да се начертаят ${pages}`,
-    })
-    pushStep(steps, {
-      id: 'mark-partition-top',
-      kind: 'mark',
-      label:
-        partitions === 1
-          ? `Начертаване на разделителна страница на ${topCaption}`
-          : `Начертаване на разделителни страници на ${topCaption}`,
-      minutes: faceMinutes,
-      quantity: partitions,
-      unitOne: 'страница',
-      unitMany: 'страници',
-      calc: faceCalc,
-      hint: `време за начертаване върху ${topCaption} · да се начертаят ${pages}`,
-    })
+    // The top (or the rails, a fascia) is drawn together with the bottom when both fit on the bench.
+    const otherDepth = input.hasTop || input.isWallCabinet ? input.depth : 100
+    const together = benchFitsTwo(input.width, input.depth, otherDepth)
+    if (together) {
+      const minutes = (markPerFace + LINE_ACROSS_EXTRA_SECONDS / 60) * partitions
+      pushExact(steps, {
+        id: 'mark-partition-bottom',
+        kind: 'mark',
+        label:
+          partitions === 1
+            ? `Начертаване на разделителна страница на дъното и ${topCaption}`
+            : `Начертаване на разделителни страници на дъното и ${topCaption}`,
+        minutes,
+        quantity: partitions,
+        unitOne: 'страница',
+        unitMany: 'страници',
+        calc: `${pages} × (${secText(markPerFace * 60)} + ${secText(LINE_ACROSS_EXTRA_SECONDS)} през двете) = ${secText(minutes * 60)}`,
+        hint: `дъното и ${topCaption} лежат заедно на масата · линиите минават от край до край през двете`,
+      })
+    } else {
+      const minutes = markPerFace * partitions
+      const faceCalc = `${pages} × ${minText(markPerFace)} = ${minText(minutes)}`
+      pushExact(steps, {
+        id: 'mark-partition-bottom',
+        kind: 'mark',
+        label: partitions === 1 ? 'Начертаване на разделителна страница на дъното' : 'Начертаване на разделителни страници на дъното',
+        minutes,
+        quantity: partitions,
+        unitOne: 'страница',
+        unitMany: 'страници',
+        calc: faceCalc,
+        hint: 'дъното и плотът не се събират заедно на масата',
+      })
+      const swap = benchSwapSeconds(input.width)
+      pushExact(steps, {
+        id: 'mark-partition-top-swap',
+        kind: 'mark',
+        label: `Смяна на дъното с ${topCaption} на масата`,
+        minutes: swap / 60,
+        calc: secText(swap),
+        hint: `махаш дъното, облягаш го на стената и слагаш ${topCaption} · ${formatQty(input.width / 10)} см дълго`,
+      })
+      pushExact(steps, {
+        id: 'mark-partition-top',
+        kind: 'mark',
+        label:
+          partitions === 1
+            ? `Начертаване на разделителна страница на ${topCaption}`
+            : `Начертаване на разделителни страници на ${topCaption}`,
+        minutes,
+        quantity: partitions,
+        unitOne: 'страница',
+        unitMany: 'страници',
+        calc: faceCalc,
+        hint: 'още 1 мин на страница, защото се чертае отделно',
+      })
+    }
   }
 
+  // The bottom (when it sits between the sides) and each fixed shelf: two pencil lines on both
+  // sides, 1 min each when the two sides lie on the bench together. Otherwise each side is drawn
+  // on its own (twice the time), with one swap of the sides at the wall for the whole cabinet.
+  const sidesTogether = benchFitsTwo(input.height, input.depth)
+  const sideHint = sidesTogether
+    ? 'двете страници лежат заедно на масата · линиите минават през двете'
+    : 'двете страници не се събират на масата: всяка се чертае отделно'
+  let sidesDrawn = false
+  /** One line across both sides lying together: 10 s more than on one side. */
+  const acrossExtra = LINE_ACROSS_EXTRA_SECONDS / 60
+  if (input.bottomBetweenSides && fixedMarkPer > 0) {
+    const minutes = sidesTogether ? fixedMarkPer + acrossExtra : fixedMarkPer * 2
+    sidesDrawn = true
+    pushExact(steps, {
+      id: 'mark-bottom',
+      kind: 'mark',
+      label: 'Начертаване на дъното на страниците',
+      minutes,
+      calc: sidesTogether
+        ? `2 линии през двете страници наведнъж: ${secText(fixedMarkPer * 60)} + ${secText(LINE_ACROSS_EXTRA_SECONDS)} = ${secText(minutes * 60)}`
+        : `2 страници × ${secText(fixedMarkPer * 60)} = ${secText(minutes * 60)}`,
+      hint: `дъното стои между страниците: две линии, на дебелината му · ${sideHint}`,
+    })
+  }
   if (fixedN > 0 && fixedMarkPer > 0) {
-    const minutes = fixedMarkPer * fixedN
-    pushStep(steps, {
+    const shelves = fixedN === 1 ? '1 фиксиран рафт' : `${formatQty(fixedN)} фиксирани рафта`
+    const per = sidesTogether ? fixedMarkPer + acrossExtra : fixedMarkPer * 2
+    const minutes = per * fixedN
+    sidesDrawn = true
+    pushExact(steps, {
       id: 'mark-fixed-shelf',
       kind: 'mark',
       label: fixedN === 1 ? 'Начертаване на фиксиран рафт' : 'Начертаване на фиксирани рафтове',
@@ -978,8 +1278,42 @@ export function collectCabinetAssembly(input: {
       quantity: fixedN,
       unitOne: 'рафт',
       unitMany: 'рафта',
-      calc: `${fixedN === 1 ? '1 фиксиран рафт' : `${formatQty(fixedN)} фиксирани рафта`} × ${minText(fixedMarkPer)} = ${minText(minutes)}`,
-      hint: 'начертаване върху страниците',
+      calc: sidesTogether
+        ? `${shelves} × (${secText(fixedMarkPer * 60)} + ${secText(LINE_ACROSS_EXTRA_SECONDS)} през двете) = ${secText(minutes * 60)}`
+        : `${shelves} × 2 страници × ${secText(fixedMarkPer * 60)} = ${secText(minutes * 60)}`,
+      hint: `две линии на рафт, на дебелината му · ${sideHint}`,
+    })
+  }
+  if (input.drawerCount > 0) {
+    // Each drawer's slides: the cabinet's size, the fronts of its own stack and its place in it.
+    // Two stacks alike (one each side of a divider) have their slides at the same heights, so
+    // the second is measured once with the first: only its lines are drawn.
+    const stacks = new Map<string, number[]>()
+    for (const panel of input.panels.filter((item) => item.role === 'drawer-front')) {
+      const zone = /\(([^)]*)\)/.exec(panel.name)?.[1] ?? ''
+      const list = stacks.get(zone) ?? []
+      for (let i = 0; i < Math.max(0, panel.quantity); i++) list.push(Math.round(panel.height))
+      stacks.set(zone, list)
+    }
+    const rows: SlideRow[] = []
+    for (const heights of stacks.values()) {
+      heights.forEach((_, i) => rows.push({ key: `slide|${input.height}|${input.depth}|${heights.join(',')}|${i}` }))
+    }
+    while (rows.length < input.drawerCount) rows.push({ key: `slide|${input.height}|${input.depth}|drawer-${rows.length}` })
+    rows.length = Math.min(rows.length, input.drawerCount)
+    const level = input.drawerMeasureLevel ?? 'easy'
+    for (const step of slideMarkingSteps(rows, { level, together: sidesTogether, strokes: input.slideStrokes }).steps) pushExact(steps, step)
+    sidesDrawn = true
+  }
+  if (sidesDrawn && !sidesTogether) {
+    const swap = benchSwapSeconds(input.height)
+    pushExact(steps, {
+      id: 'mark-sides-swap',
+      kind: 'mark',
+      label: 'Смяна на страницата на масата',
+      minutes: swap / 60,
+      calc: secText(swap),
+      hint: `веднъж на шкаф: махаш едната страница, облягаш я на стената и слагаш другата · ${formatQty(input.height / 10)} см висока`,
     })
   }
 
@@ -987,32 +1321,6 @@ export function collectCabinetAssembly(input: {
     const extra = detailMarkPer * partitions
     const extraCalc = `${partitionPagesPhrase(partitions)} × ${minText(detailMarkPer)} (${sizeWord} шкаф) = ${minText(extra)}`
     const extraHint = `${size} · по ${minText(detailMarkPer)} на разделителна страница, защото разделителите усложняват чертежа`
-    if (input.shelfCount > 0) {
-      pushStep(steps, {
-        id: 'mark-shelf-pins',
-        kind: 'mark',
-        label: 'Начертаване за рафтоносачи',
-        minutes: extra,
-        quantity: partitions,
-        unitOne: 'страница',
-        unitMany: 'страници',
-        calc: extraCalc,
-        hint: extraHint,
-      })
-    }
-    if (input.drawerCount > 0) {
-      pushStep(steps, {
-        id: 'mark-drawer-guides',
-        kind: 'mark',
-        label: 'Начертаване за водачи на страниците',
-        minutes: extra,
-        quantity: partitions,
-        unitOne: 'страница',
-        unitMany: 'страници',
-        calc: extraCalc,
-        hint: extraHint,
-      })
-    }
     if (railN > 0) {
       pushStep(steps, {
         id: 'mark-clothes-rail',
@@ -1108,7 +1416,7 @@ export function collectCabinetAssembly(input: {
     const corners = Boolean(input.topWithCorners)
     pushStep(steps, {
       id: corners ? 'top-corners' : 'top',
-      label: corners ? 'Слагане на плот с ъгълчета' : 'Слагане на плот',
+      label: corners ? 'Слагане на плот с ъгълчета' : `Слагане на ${input.topName ?? 'плот'}`,
       minutes: pickTier(
         tier,
         corners
@@ -1148,28 +1456,48 @@ export function collectCabinetAssembly(input: {
   }
 
   if (input.shelfCount > 0) {
-    const deep = isDeepCabinet(input.depth, s)
-    const first = deep ? s.shelfPinPairDeepMinutes : s.shelfPinPairMinutes
-    const extra = s.shelfPinExtraMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinExtraMinutes
     const n = input.shelfCount
-    const extraN = Math.max(0, n - 1)
-    const minutes = shelfPinInstallMinutes(n, first, extra)
-    const threshold = s.shelfPinDeepMinDepthMm ?? DEEP_CABINET_MIN_DEPTH_MM
-    const calc =
-      extraN > 0
-        ? `1 × ${minText(first)} + ${extraN} × ${minText(extra)} = ${minText(minutes)}`
-        : `1 рафт × ${minText(first)} = ${minText(minutes)}`
-    pushStep(steps, {
-      id: 'shelf-pins',
-      label: 'Слагане на рафтоносачи',
-      minutes,
+    const { full, repeat, swap } = shelfPinMarkSeconds(input.height, input.depth)
+    // Each shelf's spot: the cabinet's height and depth plus where in it the shelf sits.
+    const spots = input.panels.flatMap((panel) => panel.pinRows ?? [])
+    const rows: ShelfPinRow[] = Array.from({ length: n }, (_, i) => ({
+      key: `${input.height}|${input.depth}|${spots[i] ?? `shelf-${i}`}`,
+      fullSeconds: full,
+      repeatSeconds: repeat,
+    }))
+    for (const step of shelfPinMarkingSteps(rows).steps) pushExact(steps, step)
+    const where = swap
+      ? `по една страница на масата (над ${BENCH_TWO_SIDES_MAX_DEPTH_MM / 10} см дълбок и над ${BENCH_TWO_SIDES_MAX_HEIGHT_MM / 10} см висок)`
+      : 'двете страници заедно на масата'
+    pushExact(steps, {
+      id: 'shelf-pins-dent',
+      label: 'Рафтоносачи: център с шило и чук',
+      minutes: (SHELF_PIN_DENT_SECONDS * n) / 60,
       quantity: n,
       unitOne: 'рафт',
       unitMany: 'рафта',
-      calc,
-      hint: deep
-        ? `на 1 шкаф · първи ${first} мин, всеки следващ ${extra} мин · дълбочина над ${threshold} мм`
-        : `на 1 шкаф · първи ${first} мин, всеки следващ ${extra} мин · дълбочина до ${threshold} мм`,
+      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_DENT_SECONDS)} = ${secText(SHELF_PIN_DENT_SECONDS * n)}`,
+      hint: `4 рафтоносача на рафт · ${where}`,
+    })
+    pushExact(steps, {
+      id: 'shelf-pins-drill',
+      label: 'Рафтоносачи: пробиване с бургия 4,5',
+      minutes: (SHELF_PIN_DRILL_SECONDS * n) / 60,
+      quantity: n,
+      unitOne: 'рафт',
+      unitMany: 'рафта',
+      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_DRILL_SECONDS)} = ${secText(SHELF_PIN_DRILL_SECONDS * n)}`,
+      hint: '4 дупки на рафт',
+    })
+    pushExact(steps, {
+      id: 'shelf-pins',
+      label: 'Набиване на рафтоносачите с чук',
+      minutes: (SHELF_PIN_KNOCK_SECONDS * n) / 60,
+      quantity: n,
+      unitOne: 'рафт',
+      unitMany: 'рафта',
+      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_KNOCK_SECONDS)} = ${secText(SHELF_PIN_KNOCK_SECONDS * n)}`,
+      hint: '4 рафтоносача на рафт',
     })
   }
 
@@ -1189,12 +1517,7 @@ export function collectCabinetAssembly(input: {
 
   if ((input.partitionCount ?? 0) > 0) {
     const n = input.partitionCount ?? 0
-    const per = pickTier(
-      tier,
-      s.sidesToBottomSmallMinutes,
-      s.sidesToBottomMediumMinutes,
-      s.sidesToBottomLargeMinutes,
-    )
+    const per = s.partitionInstallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionInstallMinutes
     pushStep(steps, {
       id: 'partition',
       label: n === 1 ? 'Сглобяване на разделителна страница' : 'Сглобяване на разделителни страници',
@@ -1202,7 +1525,7 @@ export function collectCabinetAssembly(input: {
       quantity: n,
       unitOne: 'страница',
       unitMany: 'страници',
-      hint: 'като вътрешна страница към дъното',
+      hint: 'сяда на дъното и под плота, винтове 5×60',
     })
   }
 
@@ -1283,28 +1606,16 @@ export function collectCabinetAssembly(input: {
   if (input.drawerCount > 0) {
     const n = input.drawerCount
     const soft = !!input.softCloseDrawers
-    const deep = isDeepDrawerGuides(input.depth, input.height, s)
-    const guidePer = soft
-      ? (s.installDrawerGuidesSoftMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDrawerGuidesSoftMinutes)
-      : deep
-        ? s.installDrawerGuidesDeepMinutes
-        : s.installDrawerGuidesMinutes
-    const minDepth = s.shelfPinDeepMinDepthMm ?? DEEP_CABINET_MIN_DEPTH_MM
-    const minHeight = s.drawerGuideDeepMinHeightMm ?? DRAWER_GUIDE_DEEP_MIN_HEIGHT_MM
-    pushStep(steps, {
+    const slides = n * 2
+    pushExact(steps, {
       id: 'drawer-guides-sides',
-      label: 'Слагане на водачи на страниците',
-      minutes: guidePer * n,
-      quantity: n,
-      unitOne: 'чекмедже',
-      unitMany: 'чекмеджета',
-      hint: soft
-        ? `водачи с плавно прибиране · ${guidePer} мин на чекмедже`
-        : deep
-          ? `водачи на страниците · дълбочина над ${minDepth} мм и височина от ${minHeight} мм`
-          : input.depth > minDepth
-            ? `водачи на страниците · висок под ${minHeight} мм — брои се за малък`
-            : `водачи на страниците · дълбочина до ${minDepth} мм`,
+      label: 'Водачите на страниците: по 3 винта',
+      minutes: (slides * SLIDE_SCREWS_SECONDS) / 60,
+      quantity: slides,
+      unitOne: 'водач',
+      unitMany: 'водача',
+      calc: `${formatQty(slides)} водача × ${secText(SLIDE_SCREWS_SECONDS)} = ${secText(slides * SLIDE_SCREWS_SECONDS)}`,
+      hint: `${soft ? 'водачи с плавно прибиране' : 'ролкови водачи'} · винт в първата дупка, в последната и в средата`,
     })
     if (soft) {
       const first = s.softCloseGrooveFirstPairMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.softCloseGrooveFirstPairMinutes
@@ -1336,7 +1647,7 @@ export function collectCabinetAssembly(input: {
     })
     pushStep(steps, {
       id: 'drawer-back',
-      label: 'Слагане на гръб на чекмеджето',
+      label: 'Фазерът на чекмеджето с такер',
       minutes: s.attachDrawerBackMinutes * n,
       quantity: n,
       unitOne: 'чекмедже',

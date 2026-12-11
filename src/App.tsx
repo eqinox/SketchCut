@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import { Sparkles, Layers, Settings, Trash2, BookOpen } from 'lucide-react'
+import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw, Loader2 } from 'lucide-react'
+import { buildLabel, reloadNewestVersion, takeUpdateResult } from '@/lib/app-update'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { SheetsPanel } from '@/components/SheetsPanel'
@@ -12,7 +13,8 @@ import { CabinetsPanel } from '@/components/CabinetsPanel'
 import { RoomPlanView } from '@/components/RoomPlan'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { RulesDialog } from '@/components/RulesDialog'
-import { optimizeAllVariants, raiseSheetQuantities } from '@/lib/packing/optimizer'
+import { raiseSheetQuantities } from '@/lib/packing/optimizer'
+import { packingVariants } from '@/lib/packing/variants'
 import { syncEdgeBanding } from '@/lib/edge-banding'
 import {
   addCabinetAndLabel,
@@ -29,7 +31,17 @@ import {
 import { subscribeAuth, saveProject, loadProjects, deleteProject, loadUserSettings, saveUserSettings, getFirebaseInitError } from '@/lib/firebase'
 import { saveDraft, readInitialDraft, setOpenProject, getOpenProject, type OpenProjectRef } from '@/lib/draft-storage'
 import { loadSettings, saveSettings, resetSettings, type HardwareSettings } from '@/lib/settings'
-import { ensureFinishSheets, ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-finishes'
+import { ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-finishes'
+import { syncSheets } from '@/lib/sheet-sync'
+import { kronospanBoardByFinishId, withKronospanBoard } from '@/lib/kronospan-color'
+import { swapColor } from '@/lib/project-colors'
+import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
+import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
+import { projectPriceEur } from '@/lib/project-price'
+import { buildShoppingList, printShoppingList } from '@/lib/shopping-list'
+import type { Offer } from '@/lib/offer'
+import { projectQuote } from '@/lib/project-price'
+import { isCombinationType } from '@/lib/cabinets/compose'
 import {
   loadAssemblyTimeSettings,
   saveAssemblyTimeSettings,
@@ -47,7 +59,10 @@ const initialDraft = readInitialDraft()
 
 function App() {
   const [user, setUser] = useState<User | null>(null)
-  const [sheets, setSheets] = useState<Sheet[]>(initialDraft.sheets)
+  // Only the boards the parts are cut from, and the фазер. Old unused boards fall away on load.
+  const [sheets, setSheets] = useState<Sheet[]>(() =>
+    syncSheets(initialDraft.sheets, initialDraft.parts, loadSettings().boardFinishes),
+  )
   const [parts, setParts] = useState<Part[]>(initialDraft.parts)
   const [edgeBanding, setEdgeBanding] = useState<PartEdgeBanding[]>(initialDraft.edgeBanding)
   const [cabinets, setCabinets] = useState<CabinetInstance[]>(initialDraft.cabinets)
@@ -55,6 +70,9 @@ function App() {
   const [room, setRoom] = useState<RoomPlan>(initialDraft.room)
   const [editRequest, setEditRequest] = useState<{ cabinetId: string; nonce: number } | null>(null)
   const [packingResult, setPackingResult] = useState<PackingResult | null>(null)
+  // Up to six chipboard layouts, all with the fewest sheets. The chosen one is `packingResult`.
+  const [chipVariants, setChipVariants] = useState<PackingResult[]>([])
+  const [chipVariantIndex, setChipVariantIndex] = useState(0)
   const [hardboardResult, setHardboardResult] = useState<PackingResult | null>(null)
   const saveReadyRef = useRef(false)
 
@@ -68,6 +86,24 @@ function App() {
   const [projectDirty, setProjectDirty] = useState(false)
   const [projectSaving, setProjectSaving] = useState(false)
   const [projectSavedFlash, setProjectSavedFlash] = useState(false)
+  // A short line at the bottom of the screen that says a save went through, or why it did not.
+  const [notice, setNotice] = useState<{ text: string; ok: boolean; id: number } | null>(null)
+  const say = useCallback((text: string, ok = true) => {
+    const id = Date.now()
+    setNotice({ text, ok, id })
+    window.setTimeout(() => setNotice((now) => (now?.id === id ? null : now)), ok ? 2500 : 6000)
+  }, [])
+  // After „Обнови“: say whether a newer version came, and which one is running now.
+  const [updating, setUpdating] = useState(false)
+  useEffect(() => {
+    const result = takeUpdateResult()
+    if (!result) return
+    const timer = window.setTimeout(
+      () => say(result.updated ? `Обновено · версия ${result.label}` : `Това е най-новата версия · ${result.label}`),
+      300,
+    )
+    return () => window.clearTimeout(timer)
+  }, [say])
   const projectBaseline = useRef<string | null>(null)
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([])
   const [dbError, setDbError] = useState<DbErrorDetails | null>(null)
@@ -104,13 +140,14 @@ function App() {
   }, [])
 
   const applyProjectData = useCallback((project: SavedProject) => {
-    setSheets(project.sheets.map(normalizeSheet))
+    setSheets(syncSheets(project.sheets.map(normalizeSheet), project.parts, loadSettings().boardFinishes))
     setParts(project.parts)
     setEdgeBanding(project.edgeBanding)
     setCabinets(project.cabinets ?? [])
     setDailyRateEur(project.dailyRateEur ?? 0)
     setRoom(parseRoomPlan(project.room))
     setPackingResult(null)
+    setChipVariants([])
     setHardboardResult(null)
   }, [])
 
@@ -245,21 +282,58 @@ function App() {
     }
   }, [user, showDbError])
 
+  const [generating, setGenerating] = useState(false)
+  // Bumped after each finished layout; the effect below then scrolls down to it.
+  const [layoutReadyTick, setLayoutReadyTick] = useState(0)
+  const layoutRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (layoutReadyTick === 0) return
+    layoutRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [layoutReadyTick])
+
+  /** Show the loading sign first, let the browser draw it, then cut and scroll down to the layout. */
   const handleGenerate = () => {
-    if (parts.length === 0) return
-    const stock = ensurePackingSheets(sheets, parts, settings.boardFinishes, {
-      chipboardPriceEur: settings.chipboardPriceEur,
-      hardboardPriceEur: settings.hardboardPriceEur,
-    })
+    if (parts.length === 0 || generating) return
+    setGenerating(true)
+    const started = Date.now()
+    window.setTimeout(() => {
+      try {
+        generateLayout()
+      } finally {
+        // Keep the sign up a moment, so a quick cut does not just flicker.
+        window.setTimeout(
+          () => {
+            setGenerating(false)
+            setLayoutReadyTick((n) => n + 1)
+          },
+          Math.max(0, 600 - (Date.now() - started)),
+        )
+      }
+    }, 50)
+  }
+
+  const generateLayout = () => {
+    const stock = syncSheets(
+      ensurePackingSheets(sheets, parts, settings.boardFinishes, {
+        chipboardPriceEur: settings.chipboardPriceEur,
+        hardboardPriceEur: settings.hardboardPriceEur,
+      }),
+      parts,
+      settings.boardFinishes,
+    )
     const chipboardParts = parts.filter((p) => partKind(p) === 'chipboard')
     const hardboardParts = parts.filter((p) => partKind(p) === 'hardboard')
     const chipboardSheets = stock.filter((s) => sheetKind(s) === 'chipboard')
     const hardboardSheets = stock.filter((s) => sheetKind(s) === 'hardboard')
 
-    const chipResult =
-      chipboardParts.length > 0 ? packChipboard(chipboardSheets, chipboardParts, settings.boardFinishes) : null
+    const chipOptions =
+      chipboardParts.length > 0 ? packChipboard(chipboardSheets, chipboardParts, settings.boardFinishes) : []
+    const chipResult = chipOptions[0] ?? null
     const boardResult =
-      hardboardParts.length > 0 ? (optimizeAllVariants(hardboardSheets, hardboardParts)[0]?.result ?? null) : null
+      hardboardParts.length > 0 ? (packingVariants(hardboardSheets, hardboardParts, 1)[0] ?? null) : null
+    setChipVariants(chipOptions)
+    setChipVariantIndex(0)
 
     setSheets(
       raiseSheetQuantities(stock, [...(chipResult?.sheets ?? []), ...(boardResult?.sheets ?? [])]),
@@ -272,9 +346,14 @@ function App() {
     setHardboardResult(updated)
   }, [])
 
-  const handleLayoutChange = useCallback((updated: PackingResult) => {
-    setPackingResult(updated)
-  }, [])
+  const handleLayoutChange = useCallback(
+    (updated: PackingResult) => {
+      setPackingResult(updated)
+      // A hand edit belongs to the layout that is shown, so keep it when switching back to it.
+      setChipVariants((prev) => prev.map((v, i) => (i === chipVariantIndex ? updated : v)))
+    },
+    [chipVariantIndex],
+  )
 
   const handleSaveProject = async (name: string, existingId?: string) => {
     if (!user) return
@@ -296,9 +375,11 @@ function App() {
       await loadUserProjects()
       setDbError(null)
       setProjectSavedFlash(true)
-      window.setTimeout(() => setProjectSavedFlash(false), 2000)
+      window.setTimeout(() => setProjectSavedFlash(false), 2500)
+      say(`Проектът „${name}“ е записан`)
     } catch (e) {
       showDbError('Грешка при запазване в Firestore', formatFirebaseError(e), 'saveProject')
+      say(`Проектът не се записа: ${formatFirebaseError(e)}`, false)
       throw e
     } finally {
       setProjectSaving(false)
@@ -311,7 +392,8 @@ function App() {
       setProjectOpen(true)
       return
     }
-    void handleSaveProject(openProject.name, openProject.id)
+    // The error is already on screen; nothing else waits for this promise.
+    handleSaveProject(openProject.name, openProject.id).catch(() => {})
   }
 
   const handleDeleteProject = async (id: string) => {
@@ -344,15 +426,62 @@ function App() {
   }
 
   const cabinetState = { cabinets, parts, edgeBanding }
+  // The whole project's price, shown in the design view next to the project colours.
+  const projectPrice = useMemo(
+    () => projectPriceEur(cabinets, sheets, { hardware: settings, assemblyTime: assemblyTimeSettings }, dailyRateEur),
+    [cabinets, sheets, settings, assemblyTimeSettings, dailyRateEur],
+  )
 
   const resetPacking = () => {
     setPackingResult(null)
+    setChipVariants([])
     setHardboardResult(null)
+  }
+
+  // Undo and redo for the design view: moves, new and removed cabinets, edits and colour swaps.
+  // Each step keeps the whole room and cabinet list as it was, so going back is exact.
+  type Snapshot = { room: RoomPlan; cabinets: CabinetInstance[]; parts: Part[]; edgeBanding: PartEdgeBanding[]; sheets: Sheet[] }
+  const [past, setPast] = useState<Snapshot[]>([])
+  const [future, setFuture] = useState<Snapshot[]>([])
+  // A drag or a held arrow key sends many small changes. They become one step.
+  const lastStep = useRef(0)
+  const snapshot = (): Snapshot => ({ room, cabinets, parts, edgeBanding, sheets })
+  const remember = () => {
+    const now = Date.now()
+    const joined = now - lastStep.current < 600
+    lastStep.current = now
+    if (joined) return
+    setPast((steps) => [...steps.slice(-99), snapshot()])
+    setFuture([])
+  }
+  const restore = (step: Snapshot) => {
+    setRoom(step.room)
+    setCabinets(step.cabinets)
+    setParts(step.parts)
+    setEdgeBanding(step.edgeBanding)
+    setSheets(step.sheets)
+    resetPacking()
+    lastStep.current = 0
+  }
+  const handleUndo = () => {
+    const step = past[past.length - 1]
+    if (!step) return
+    setPast(past.slice(0, -1))
+    setFuture([...future, snapshot()])
+    restore(step)
+  }
+  const handleRedo = () => {
+    const step = future[future.length - 1]
+    if (!step) return
+    setFuture(future.slice(0, -1))
+    setPast([...past, snapshot()])
+    restore(step)
   }
 
   const clearChipboardSheets = () => {
     setSheets((prev) => prev.filter((s) => sheetKind(s) !== 'chipboard'))
     setPackingResult(null)
+    setChipVariants([])
   }
 
   const clearHardboardSheets = () => {
@@ -404,7 +533,7 @@ function App() {
     setParts(next.parts)
     setEdgeBanding(next.edgeBanding)
     ensureHardboardSheet(input.params)
-    setSheets((prev) => ensureFinishSheets(prev, next.parts, settings.boardFinishes))
+    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
   }
 
@@ -413,6 +542,7 @@ function App() {
     input: { typeId: string; params: Record<string, unknown> },
     piece: Omit<RoomPiece, 'cabinetId'>,
   ) => {
+    remember()
     const before = new Set(cabinetState.cabinets.map((cabinet) => cabinet.id))
     const next = addCabinetAndLabel(cabinetState, { ...input, quantity: 1 }, { hardware: settings, assemblyTime: assemblyTimeSettings })
     const made = next.cabinets.find((cabinet) => !before.has(cabinet.id))
@@ -420,7 +550,7 @@ function App() {
     setParts(next.parts)
     setEdgeBanding(next.edgeBanding)
     ensureHardboardSheet(input.params)
-    setSheets((prev) => ensureFinishSheets(prev, next.parts, settings.boardFinishes))
+    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
     if (made) setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, { ...piece, cabinetId: made.id }] }))
   }
@@ -429,13 +559,15 @@ function App() {
     cabinetId: string,
     input: { typeId: string; params: Record<string, unknown>; quantity: number },
   ) => {
+    remember()
     const next = updateCabinetAndLabel(cabinetState, cabinetId, input, { hardware: settings, assemblyTime: assemblyTimeSettings })
     setCabinets(next.cabinets)
     setParts(next.parts)
     setEdgeBanding(next.edgeBanding)
     ensureHardboardSheet(input.params)
-    setSheets((prev) => ensureFinishSheets(prev, next.parts, settings.boardFinishes))
+    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
+    say(openProject ? 'Шкафът е записан. Натисни „Запази“ горе, за да влезе и в проекта.' : 'Шкафът е записан')
   }
 
   const handleSaveGroup = (group: Parameters<typeof saveCabinetGroup>[1]) => {
@@ -445,11 +577,12 @@ function App() {
     setEdgeBanding(next.edgeBanding)
     ensureHardboardSheet(group.host.params)
     for (const guest of group.guests) ensureHardboardSheet(guest.params)
-    setSheets((prev) => ensureFinishSheets(prev, next.parts, settings.boardFinishes))
+    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
   }
 
   const handleRemoveCabinet = (cabinetId: string) => {
+    remember()
     const next = removeCabinetAndLabel(cabinetState, cabinetId, { hardware: settings, assemblyTime: assemblyTimeSettings })
     setCabinets(next.cabinets)
     setParts(next.parts)
@@ -466,6 +599,123 @@ function App() {
     },
     [user, showDbError],
   )
+
+  /**
+   * Parts typed in by hand. Each one carries the colour it was given, so a Kronospan board picked
+   * from the list joins the saved colours and gets its own sheet.
+   */
+  const handlePartsChange = (next: Part[]) => {
+    let finishes = settings.boardFinishes
+    for (const part of next) {
+      const board = part.finishId ? kronospanBoardByFinishId(part.finishId) : undefined
+      if (board) finishes = withKronospanBoard(finishes, board)
+    }
+    if (finishes !== settings.boardFinishes) {
+      const hardware = { ...settings, boardFinishes: finishes }
+      setSettings(hardware)
+      saveSettings(hardware)
+      persistAccountSettings(hardware, assemblyTimeSettings)
+    }
+    setParts(next)
+    setSheets((prev) => syncSheets(prev, next, finishes))
+  }
+
+  /** Puts `to` everywhere the project uses `from`: carcasses, doors and single pieces. */
+  const handleSwapColor = (from: string, to: string) => {
+    remember()
+    let hardware = settings
+    const board = to ? kronospanBoardByFinishId(to) : undefined
+    if (board) {
+      const finishes = withKronospanBoard(settings.boardFinishes, board)
+      if (finishes !== settings.boardFinishes) {
+        hardware = { ...settings, boardFinishes: finishes }
+        setSettings(hardware)
+        saveSettings(hardware)
+        persistAccountSettings(hardware, assemblyTimeSettings)
+      }
+    }
+    let state = cabinetState
+    let count = 0
+    for (const cabinet of cabinets) {
+      if (isCombinationType(cabinet.typeId)) continue
+      const params = swapColor(cabinet.params, from, to)
+      if (!params) continue
+      state = updateCabinetAndLabel(
+        state,
+        cabinet.id,
+        { typeId: cabinet.typeId, params, quantity: cabinet.quantity },
+        { hardware, assemblyTime: assemblyTimeSettings },
+      )
+      count += 1
+    }
+    if (count === 0) return
+    setCabinets(state.cabinets)
+    setParts(state.parts)
+    setEdgeBanding(state.edgeBanding)
+    setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
+    resetPacking()
+    say(count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`)
+  }
+
+  /** A client's choice from the shared room, put on the whole project: every colour group and the handle at once. */
+  const handleClientChoices = (choices: ClientChoices) => {
+    const variants = room.variants ?? []
+    const variant = choices.variant ? variants.find((item) => item.id === choices.variant) : undefined
+    if (choices.variant && !variant) say('Вариантът от избора вече го няма в проекта: слагам само смените цветове.', false)
+    putLooks(
+      applyClientChoices(cabinets, choices, variants),
+      [...Object.values(choices.colors), ...(variant ? variantFinishIds(variant) : [])],
+      'В този проект няма какво да се смени: цветовете от избора не са в него.',
+      (n) => (n === 1 ? 'Изборът на клиента е сложен в 1 шкаф' : `Изборът на клиента е сложен в ${n} шкафа`),
+    )
+  }
+
+  /** A saved colour variant put back on the project. */
+  const handleShowVariant = (variant: ColorVariant) => {
+    putLooks(
+      applyVariant(cabinets, variant),
+      variantFinishIds(variant),
+      `Проектът вече е като „${variant.name}“.`,
+      () => `Проектът е в цветовете на „${variant.name}“`,
+    )
+  }
+
+  /** New colours and handles on the cabinets; any Kronospan board among them joins the saved colours. */
+  const putLooks = (next: CabinetInstance[], finishIds: string[], nothing: string, done: (count: number) => string) => {
+    let hardware = settings
+    let boardFinishes = settings.boardFinishes
+    for (const to of finishIds) {
+      const board = to ? kronospanBoardByFinishId(to) : undefined
+      if (board) boardFinishes = withKronospanBoard(boardFinishes, board)
+    }
+    const changed = next.filter((cabinet, index) => cabinet !== cabinets[index])
+    if (changed.length === 0) {
+      say(nothing)
+      return
+    }
+    remember()
+    if (boardFinishes !== settings.boardFinishes) {
+      hardware = { ...settings, boardFinishes }
+      setSettings(hardware)
+      saveSettings(hardware)
+      persistAccountSettings(hardware, assemblyTimeSettings)
+    }
+    let state = cabinetState
+    for (const cabinet of changed) {
+      state = updateCabinetAndLabel(
+        state,
+        cabinet.id,
+        { typeId: cabinet.typeId, params: cabinet.params, quantity: cabinet.quantity },
+        { hardware, assemblyTime: assemblyTimeSettings },
+      )
+    }
+    setCabinets(state.cabinets)
+    setParts(state.parts)
+    setEdgeBanding(state.edgeBanding)
+    setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
+    resetPacking()
+    say(done(changed.length))
+  }
 
   const applyCabinetRebuild = (
     hardware: HardwareSettings,
@@ -541,9 +791,54 @@ function App() {
 
   const canGenerate = parts.length > 0
 
+  // The shopping list of the whole project: printed here, or sent with the client's link.
+  const makeShoppingList = () =>
+    buildShoppingList({
+      cabinets,
+      sheets,
+      finishes: settings.boardFinishes,
+      settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
+      chipboard: packingResult,
+      hardboard: hardboardResult,
+    })
+
+  // The offer for the client: total, deposit, the work's minutes, lead time and the materials.
+  const makeOffer = (): Offer | null => {
+    const quote = projectQuote(
+      cabinets,
+      sheets,
+      { hardware: settings, assemblyTime: assemblyTimeSettings },
+      dailyRateEur,
+      { chipboard: packingResult, hardboard: hardboardResult },
+    )
+    if (!quote) return null
+    return { createdAt: Date.now(), ...quote, workDays: settings.workDays, shopping: makeShoppingList() }
+  }
+
+  /** The days the workshop works on orders: kept with the other settings. */
+  const handleWorkDaysChange = (workDays: number[]) => {
+    const hardware = { ...settings, workDays }
+    setSettings(hardware)
+    saveSettings(hardware)
+    persistAccountSettings(hardware, assemblyTimeSettings)
+  }
+
   return (
     <div className="flex min-h-dvh flex-col">
       <DbErrorBanner error={dbError} onDismiss={() => setDbError(null)} />
+      {notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium shadow-lg ${
+            notice.ok ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+          }`}
+          style={{ bottom: 'calc(16px + env(safe-area-inset-bottom))' }}
+        >
+          {notice.ok ? '✓ ' : '✕ '}
+          {notice.text}
+        </div>
+      )}
       <header className="sticky top-0 z-40 border-b pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] border-[var(--color-border)] bg-[var(--color-background)]/95 backdrop-blur supports-[backdrop-filter]:bg-[var(--color-background)]/80">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -558,6 +853,21 @@ function App() {
               </p>
             )}
           </div>
+          <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)] hover:text-[var(--color-foreground)] disabled:opacity-60"
+            title={`Зареди най-новата версия · сега е ${buildLabel()}`}
+            aria-label="Обнови приложението"
+            disabled={updating}
+            onClick={() => {
+              setUpdating(true)
+              void reloadNewestVersion()
+            }}
+          >
+            <RefreshCw className={`h-4 w-4 ${updating ? 'animate-spin' : ''}`} />
+            <span>Обнови</span>
+          </button>
           <HeaderActions
             user={user}
             openProjectName={openProject?.name ?? null}
@@ -575,24 +885,45 @@ function App() {
               setProjectOpen(true)
             }}
           />
+          </div>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4">
-        <div className="grid min-h-[400px] grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <SheetsPanel 
             sheets={sheets} 
             onChange={setSheets}
             chipboardPriceEur={settings.chipboardPriceEur}
             hardboardPriceEur={settings.hardboardPriceEur}
             finishes={settings.boardFinishes}
+            parts={parts}
+            cabinets={cabinets}
             onClearChipboard={clearChipboardSheets}
             onClearHardboard={clearHardboardSheets}
           />
-          <PartsPanel parts={parts} onChange={setParts} onClear={clearParts} />
+          <PartsPanel
+            parts={parts}
+            onChange={handlePartsChange}
+            onClear={clearParts}
+            sheets={sheets}
+            finishes={settings.boardFinishes}
+          />
         </div>
 
         <CabinetsPanel
+          onPrintShoppingList={(withPrices) => printShoppingList(makeShoppingList(), { withPrices })}
+          cuttingPlans={{ chipboard: packingResult, hardboard: hardboardResult }}
+          getShoppingCheck={() => ({
+            list: makeShoppingList(),
+            // The sheet counts come from the cutting plan when it has been made.
+            cuttingPlan: {
+              chipboard: packingResult
+                ? packingResult.sheets.map((sheet) => ({ finishId: sheet.finishId ?? null }))
+                : null,
+              hardboardSheets: hardboardResult ? hardboardResult.sheets.length : null,
+            },
+          })}
           cabinets={cabinets}
           sheets={sheets}
           dailyRateEur={dailyRateEur}
@@ -628,16 +959,28 @@ function App() {
           cabinets={cabinets}
           finishes={settings.boardFinishes}
           userId={user?.uid ?? null}
-          onChange={setRoom}
+          onChange={(next) => {
+            remember()
+            setRoom(next)
+          }}
+          onUndo={past.length > 0 ? handleUndo : undefined}
+          onRedo={future.length > 0 ? handleRedo : undefined}
+          undoCount={past.length}
           onEditCabinet={(cabinetId) => setEditRequest({ cabinetId, nonce: Date.now() })}
           onCreateCabinet={handleDrawCabinet}
           onRemoveCabinet={handleRemoveCabinet}
+          onSwapColor={handleSwapColor}
+          onApplyClientChoices={handleClientChoices}
+          onShowVariant={handleShowVariant}
+          projectPriceEur={projectPrice}
+          pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur, shoppingList: makeShoppingList, offer: makeOffer }}
+          onWorkDaysChange={handleWorkDaysChange}
         />
 
         <div className="flex flex-wrap gap-3">
-          <Button size="lg" onClick={handleGenerate} disabled={!canGenerate}>
-            <Sparkles className="h-4 w-4" />
-            Генерирай разкрой
+          <Button size="lg" onClick={handleGenerate} disabled={!canGenerate || generating} aria-busy={generating}>
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {generating ? 'Генерира…' : 'Генерирай разкрой'}
           </Button>
 
           {parts.length > 0 && (
@@ -696,25 +1039,70 @@ function App() {
 
         <Separator />
 
-        {packingResult && packingResult.sheets.length > 0 && (
-          <CuttingLayout
-            title="Разкрой ПДЧ"
-            result={packingResult}
-            finishes={settings.boardFinishes}
-            onResultChange={handleLayoutChange}
-            onClear={() => setPackingResult(null)}
-          />
+        {generating && (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] p-4 text-sm"
+          >
+            <Loader2 className="h-5 w-5 animate-spin text-[var(--color-primary)]" />
+            <span>Търся разкроя с най-малко фира…</span>
+          </div>
         )}
 
-        {hardboardResult && hardboardResult.sheets.length > 0 && (
-          <CuttingLayout
-            title="Разкрой фазер"
-            result={hardboardResult}
-            finishes={settings.boardFinishes}
-            onResultChange={handleHardboardLayoutChange}
-            onClear={() => setHardboardResult(null)}
-          />
-        )}
+        <div ref={layoutRef} className="flex scroll-mt-20 flex-col gap-4">
+          {packingResult && packingResult.sheets.length > 0 && chipVariants.length > 1 && (
+            <section aria-label="Варианти на разкроя" className="flex flex-col gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Варианти на разкроя</h3>
+                <p className="text-xs text-[var(--color-muted-foreground)]">
+                  Всички са с най-малко плочи и фира. Разликата е в подредбата и в това колко голям остатък остава.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {chipVariants.map((variant, i) => (
+                  <Button
+                    key={variant.variantKey + i}
+                    type="button"
+                    size="sm"
+                    variant={i === chipVariantIndex ? 'default' : 'outline'}
+                    aria-pressed={i === chipVariantIndex}
+                    className="h-auto min-w-0 flex-col items-start whitespace-normal py-1.5 text-left"
+                    onClick={() => {
+                      setChipVariantIndex(i)
+                      setPackingResult(variant)
+                    }}
+                  >
+                    <span className="font-semibold">Вариант {i + 1}</span>
+                    <span className="text-xs font-normal opacity-80">{variantSummary(variant)}</span>
+                  </Button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {packingResult && packingResult.sheets.length > 0 && (
+            <CuttingLayout
+              title="Разкрой ПДЧ"
+              result={packingResult}
+              finishes={settings.boardFinishes}
+              onResultChange={handleLayoutChange}
+              onClear={() => {
+                setPackingResult(null)
+                setChipVariants([])
+              }}
+            />
+          )}
+
+          {hardboardResult && hardboardResult.sheets.length > 0 && (
+            <CuttingLayout
+              title="Разкрой фазер"
+              result={hardboardResult}
+              finishes={settings.boardFinishes}
+              onResultChange={handleHardboardLayoutChange}
+              onClear={() => setHardboardResult(null)}
+            />
+          )}
+        </div>
       </main>
 
       <EdgeBandingDialog
@@ -793,22 +1181,43 @@ function mergePacked(results: PackingResult[]): PackingResult {
   }
 }
 
-function packChipboard(sheets: Sheet[], parts: Part[], finishes: BoardFinish[]): PackingResult | null {
-  if (!parts.some((part) => part.finishId)) {
-    return optimizeAllVariants(sheets, parts)[0]?.result ?? null
-  }
+/**
+ * Chipboard layouts, best first, all with the fewest sheets. Each colour is cut on its own boards;
+ * layout N puts together the N-th layout of every colour (or its last one, when a colour has fewer).
+ */
+function packChipboard(sheets: Sheet[], parts: Part[], finishes: BoardFinish[]): PackingResult[] {
+  if (!parts.some((part) => part.finishId)) return packingVariants(sheets, parts)
   const keys = [...new Set(parts.map((part) => part.finishId ?? ''))]
-  const results: PackingResult[] = []
+  const perColor: PackingResult[][] = []
   for (const key of keys) {
     const group = parts.filter((part) => (part.finishId ?? '') === key)
     const pool = sheets.filter((sheet) => (sheet.finishId ?? '') === key)
-    const hit = optimizeAllVariants(pool, group)[0]?.result
-    if (!hit) continue
+    const options = packingVariants(pool, group)
+    if (options.length === 0) continue
     const finish = key ? finishById(finishes, key) : undefined
-    results.push(stampBoard(hit, { name: finish?.name ?? (key ? 'Цвят' : undefined), id: key || undefined }))
+    const board = { name: finish?.name ?? (key ? 'Цвят' : undefined), id: key || undefined }
+    perColor.push(options.map((option) => stampBoard(option, board)))
   }
-  if (results.length === 0) return null
-  return mergePacked(results)
+  if (perColor.length === 0) return []
+  const count = Math.max(...perColor.map((options) => options.length))
+  return Array.from({ length: count }, (_, i) =>
+    mergePacked(perColor.map((options) => options[Math.min(i, options.length - 1)]!)),
+  )
+}
+
+/** Short line for a layout button: sheets, waste, and the biggest offcut left over. */
+function variantSummary(result: PackingResult): string {
+  const n = result.sheets.length
+  const sheetsText = n === 1 ? '1 плоча' : `${n} плочи`
+  const waste = result.totalWastePercent.toFixed(1).replace('.', ',')
+  let big: { width: number; height: number } | null = null
+  for (const sheet of result.sheets) {
+    for (const r of sheet.wasteRects) {
+      if (!big || r.width * r.height > big.width * big.height) big = r
+    }
+  }
+  const offcut = big ? ` · остатък ${Math.round(big.width)}×${Math.round(big.height)}` : ''
+  return `${sheetsText} · фира ${waste}%${offcut}`
 }
 
 function oversizedPartsSentence(result: PackingResult, material: string): string {

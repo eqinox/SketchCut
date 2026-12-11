@@ -13,7 +13,8 @@ import {
   usePiecePaint,
   type DrawCam,
 } from '@/lib/cabinets/draw-3d'
-import { measureBed, type BedParams } from '@/lib/cabinets/bed'
+import { BED_FRAME_HEIGHT_MM, measureBed, type BedParams } from '@/lib/cabinets/bed'
+import { STEEL, useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
 import { formatMm } from '@/lib/utils'
 
 type ScreenPt = { x: number; y: number }
@@ -88,11 +89,59 @@ function MiddleToBottom({
   )
 }
 
+type FramePart = Extract<SceneSolid, { kind: 'lift' }>['parts'][number]
+
+const FRAME_RAIL = '#b88a55'
+const FRAME_SLAT = '#d9b77e'
+/** How far the foot end of the frame comes up on the lift mechanism. */
+const LIFT_OPEN_DEG = 42
+
+/**
+ * The bought slat frame: a wooden rim, a middle rail on wide beds, and slats across it.
+ * It lies on the inner sides, inside the outer ones.
+ */
+function slatFrameParts(x0: number, w: number, z0: number, d: number, top: number): FramePart[] {
+  const H = BED_FRAME_HEIGHT_MM
+  const rail = 50
+  const parts: FramePart[] = [
+    { x: x0, y: top, z: z0, w: rail, h: H, d, color: FRAME_RAIL },
+    { x: x0 + w - rail, y: top, z: z0, w: rail, h: H, d, color: FRAME_RAIL },
+    { x: x0 + rail, y: top, z: z0, w: w - 2 * rail, h: H, d: rail, color: FRAME_RAIL },
+    { x: x0 + rail, y: top, z: z0 + d - rail, w: w - 2 * rail, h: H, d: rail, color: FRAME_RAIL },
+  ]
+  if (w > 1200) {
+    parts.push({ x: x0 + w / 2 - rail / 2, y: top + 8, z: z0 + rail, w: rail, h: H - 8, d: d - 2 * rail, color: FRAME_RAIL })
+  }
+  const slat = 53
+  const run = d - 2 * rail
+  const count = Math.max(1, Math.floor(run / (slat + 35)))
+  const pitch = run / count
+  for (let i = 0; i < count; i++) {
+    parts.push({
+      x: x0 + rail,
+      y: top,
+      z: z0 + rail + i * pitch + (pitch - slat) / 2,
+      w: w - 2 * rail,
+      h: 8,
+      d: slat,
+      color: FRAME_SLAT,
+    })
+  }
+  return parts
+}
+
+/** In 3D the frame on a lift mechanism is one piece that rises at the foot end. */
+function LiftingFrame({ solid }: { solid: Extract<SceneSolid, { kind: 'lift' }> }) {
+  useCaptureSolid(solid)
+  return null
+}
+
 /** A little higher than the cabinet view, so the long bed reads from above. */
 const BED_DEPTH_ANGLE = 58
 
 /** Front-right view. The 780 panels stand in the opening and start at the inner side, not the outer one. */
-export function BedPreview({ params, showDims }: { params: BedParams; showDims: boolean }) {
+/** `showFrame`: the slat frame is drawn only in 3D; the drawing leaves it out (it is bought, not cut). */
+export function BedPreview({ params, showDims, showFrame = true }: { params: BedParams; showDims: boolean; showFrame?: boolean }) {
   const m = measureBed(params)
   const T = m.thickness
   const hint = createDrawCam({ ox: 0, oy: 0, depthAngle: BED_DEPTH_ANGLE })
@@ -128,6 +177,43 @@ export function BedPreview({ params, showDims }: { params: BedParams; showDims: 
 
   const liftD = Math.min(m.liftLength, Math.max(0, rearRun - 2 * T))
   const liftZ = zEnd - T - liftD
+  const frameTop = innerY - BED_FRAME_HEIGHT_MM
+  const frame = slatFrameParts(T, m.topWidth, zSide, sideD, frameTop)
+  const lifts = params.liftMechanism && liftD > 40
+  // The bought lift mechanism, one on each side, like the usual black steel kit:
+  // a base bar screwed to the mechanism panel, a top bar screwed under the frame, a short arm
+  // by the head, a long diagonal arm in the middle, and the gas spring toward the foot.
+  const panelFoot = zEnd - T - liftD
+  const panelHead = zEnd - T
+  const baseY = innerY + m.innerHeight * 0.6
+  const topY = innerY + 14
+  const pin = (x: number, y: number, z: number) => [x, y, z] as [number, number, number]
+  const mechanism = (x: number) => {
+    const base = { x: x - 2.5, y: baseY - 15, z: panelFoot + 20, w: 5, h: 30, d: liftD - 40, color: STEEL }
+    const topBar = { x: x - 2.5, y: innerY + 2, z: panelFoot - 60, w: 5, h: 26, d: liftD + 40, color: STEEL }
+    const arms = [
+      // Short arm by the head.
+      { a: pin(x, baseY, panelHead - 40), b: pin(x, topY, panelHead - 20) },
+      // Long diagonal arm.
+      { a: pin(x, baseY, panelFoot + liftD * 0.62), b: pin(x, topY, panelFoot + liftD * 0.3) },
+    ]
+    const strut = { a: pin(x, baseY, panelFoot + 45), b: pin(x, topY, panelFoot - 35) }
+    return { base, topBar, arms, strut }
+  }
+  const sides = [mechanism(3 * T + 4), mechanism(m.width - 3 * T - 4)]
+  const liftSolid: Extract<SceneSolid, { kind: 'lift' }> | null = lifts
+    ? {
+        kind: 'lift',
+        key: 'bed-frame',
+        pivotY: innerY,
+        pivotZ: zEnd,
+        openDeg: LIFT_OPEN_DEG,
+        parts: [...frame, ...sides.map((side) => side.topBar)],
+        base: sides.map((side) => side.base),
+        arms: sides.flatMap((side) => side.arms),
+        struts: params.liftDampers ? sides.map((side) => side.strut) : [],
+      }
+    : null
 
   return (
     <SketchSvg vbW={vbW} vbH={vbH} height={460} label="Легло, вътрешните страници на кръст">
@@ -208,6 +294,24 @@ export function BedPreview({ params, showDims }: { params: BedParams; showDims: 
       />
       <Board x={leftSupportX} y={innerY} z={zCross} w={half} h={m.innerHeight} d={T} color={wood.shelf} pick="support-left" cam={view} faces={BETWEEN_FACES} />
       <Board x={rightSupportX} y={innerY} z={zCross} w={half} h={m.innerHeight} d={T} color={wood.shelf} pick="support-right" cam={view} faces={BETWEEN_FACES} />
+      {/* The slat frame. With a lift mechanism the 3D picture builds it as one piece that rises. */}
+      {showFrame && frame.map((part, i) => (
+        <Board
+          key={`frame-${i}`}
+          x={part.x}
+          y={part.y}
+          z={part.z}
+          w={part.w}
+          h={part.h}
+          d={part.d}
+          color={part.color}
+          cam={view}
+          faces={{ top: true, front: true }}
+          strokeWidth={0.8}
+          capture={!lifts}
+        />
+      ))}
+      {showFrame && liftSolid && <LiftingFrame solid={liftSolid} />}
       <Board
         x={m.width - T}
         y={bottomTop - m.sideHeight}

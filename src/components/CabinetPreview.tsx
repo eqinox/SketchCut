@@ -1,6 +1,12 @@
 import React, { type ReactNode } from 'react'
+import { BACK_EDGE_GAP_MM, DEFAULT_HARDBOARD_THICKNESS, planHardboardBack } from '@/lib/cabinets/materials'
+import { backNailGeometry } from '@/lib/cabinets/fronts'
+import { SHELF_PIN_EDGE_MM, shelfPinColor, ShelfPinColorContext } from '@/lib/cabinets/shelf-pins'
+import { EdgeBandsContext, type EdgeBand } from '@/lib/cabinets/edge-bands'
+import { edgeSideThickness } from '@/lib/cabinets/types'
 import { formatMm } from '@/lib/utils'
 import { KITCHEN_BASE_JOINERY, KITCHEN_WALL_JOINERY, measureCarcass } from '@/lib/cabinets/joinery'
+import { innerDrawerFit } from '@/lib/cabinets/fronts'
 import {
   parseKitchenBaseParams,
   parseKitchenWallParams,
@@ -12,11 +18,14 @@ import {
   VANITY_MIRROR_BOARD_MM,
   zoneInVanityKnee,
   parseSectionParams,
+  parseBoxParams,
+  boxTopInner,
   parseWardrobeParams,
   measureNightstand,
   shelfFrontInsetMm,
   shelfPanelDepth,
   DEFAULT_HARDBOARD_COLOR,
+  HARDBOARD_RAW_COLOR,
   FASCIA_SETBACK_MM,
   kitchenClearInnerH,
   wallBottomHole,
@@ -47,6 +56,8 @@ import {
   SLIDING_LOWER_TRACK_DEPTH_MM,
   SLIDING_LOWER_TRACK_INSET_MM,
   CLOTHES_RAIL_SECTION_MM,
+  kitchenBaseFrontTopExtra,
+  kitchenTopBetweenSides,
   type KitchenBaseParams,
   type KitchenWallParams,
   type NightstandParams,
@@ -55,7 +66,16 @@ import {
   type PanelHole,
 } from '@/lib/cabinets'
 import { BedPreview } from '@/components/BedPreview'
-import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorSpec } from '@/lib/cabinets/mirror'
+import {
+  DRAWER_FILLER_FRONT_SETBACK_MM,
+  doorRowHingeLines,
+  drawerFillersFor,
+  mirrorLeavesNoPull,
+  parseDoorHinges,
+  parseHingeLines,
+  type DoorHinges,
+} from '@/lib/cabinets/door-hinges'
+import { MIRROR_GLASS_COLOR, MIRROR_HALO_COLOR, MIRROR_HALO_INSET_MM, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorSpec } from '@/lib/cabinets/mirror'
 import { PullChoiceContext, pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import {
   BETWEEN_FACES,
@@ -79,7 +99,11 @@ import {
   hingeSwingPad,
   type DrawCam,
   type DrawFaces,
+  CompartmentTagsContext,
 } from '@/lib/cabinets/draw-3d'
+import { SoftHingesContext, softHinges } from '@/lib/cabinets/soft-hinges'
+import { loadSettings } from '@/lib/settings'
+import { compartmentTags } from '@/lib/cabinets/compartment-tags'
 import type { DrawFrame } from '@/lib/cabinets/compose'
 import { cn } from '@/lib/utils'
 import { DrawPlaceContext, useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
@@ -104,7 +128,7 @@ interface CabinetPreviewProps {
   frontColor?: string
   carcassImage?: string
   frontImage?: string
-  /** Chosen back colour. Coloured view uses white when this is empty. */
+  /** Not used for now: the back is always white inside and bare fibreboard behind. */
   backColor?: string
   backImage?: string
   /** Drop this cabinet's own doors. A door across two cabinets is drawn outside. */
@@ -181,22 +205,139 @@ type DrawerHardware = {
   slideLength: number
   soft: boolean
   sideColor: string
+  /** The drawer's hardboard bottom: the same as the cabinet's back (white in the coloured picture). */
+  bottomColor: string
+}
+
+type Box3 = Extract<SceneSolid, { kind: 'box' }>
+
+/** Colours of the slides: the cream epoxy of roller slides, the zinc of the concealed soft-close ones. */
+const ROLLER_EPOXY = '#eeebe2'
+const ROLLER_NYLON = '#fbfaf7'
+const SOFT_STEEL = '#c3c7cc'
+const SOFT_STEEL_DARK = '#9aa0a7'
+const SOFT_PLASTIC = '#3b3e43'
+
+/**
+ * The cabinet half of one slide, as it looks: `u` runs from the carcass side into the opening, `yBot`
+ * is the lower edge of the drawer box's sides, `z` the front end, `length` along the depth.
+ *
+ * Roller (epoxy): a cream L-profile on the side with a lip below and a white roller at the front.
+ * Soft-close (concealed): a zinc profile under the drawer box, a plastic damper at the back.
+ */
+function slideCabinetParts(
+  kind: 'roller' | 'soft',
+  sideX: number,
+  inward: 1 | -1,
+  yBot: number,
+  z: number,
+  length: number,
+): Box3[] {
+  const at = (u0: number, u1: number) => (inward > 0 ? { x: sideX + u0, w: u1 - u0 } : { x: sideX - u1, w: u1 - u0 })
+  const box = (u0: number, u1: number, y: number, h: number, z0: number, d: number, color: string, extra: Partial<Box3> = {}): Box3 => ({
+    kind: 'box',
+    ...at(u0, u1),
+    y,
+    h,
+    z: z0,
+    d,
+    color,
+    assembly: 'detail',
+    ...extra,
+  })
+  if (kind === 'roller') {
+    return [
+      // The web on the side (the bench line is its lower edge), the bent lip at the top,
+      // the channel at the bottom the drawer's runner rides in, and the roller at the front.
+      box(0, 2, yBot - 28, 28, z, length, ROLLER_EPOXY, { assembly: 'slide' }),
+      box(0, 7, yBot - 28, 2, z, length, ROLLER_EPOXY),
+      box(0, 10, yBot - 2, 2, z, length, ROLLER_EPOXY),
+      box(2, 10, yBot - 20, 17, z + 8, 18, ROLLER_NYLON),
+      box(4, 8, yBot - 13, 4, z + 13, 8, '#c9c6bd'),
+    ]
+  }
+  // Concealed: the bracket on the side (its lower edge is the bench line), the channel under the
+  // drawer box, and the damper at the back.
+  return [
+    box(0, 2, yBot - 18, 18, z, length, SOFT_STEEL, { assembly: 'slide', metal: true }),
+    box(0, 30, yBot + 8, 2, z, length, SOFT_STEEL, { metal: true }),
+    box(24, 30, yBot + 2, 8, z, length, SOFT_STEEL, { metal: true }),
+    box(6, 24, yBot + 10, 7, z + Math.max(0, length - 110), 90, SOFT_PLASTIC),
+  ]
+}
+
+/**
+ * The drawer half of the slide, which comes out with the drawer: `u` from the carcass side, the
+ * box's side starting at `gap`.
+ */
+function slideDrawerParts(
+  kind: 'roller' | 'soft',
+  sideX: number,
+  inward: 1 | -1,
+  gap: number,
+  thickness: number,
+  yBot: number,
+  z: number,
+  length: number,
+  slide: { id: string; travel: number },
+): Box3[] {
+  const at = (u0: number, u1: number) => (inward > 0 ? { x: sideX + u0, w: u1 - u0 } : { x: sideX - u1, w: u1 - u0 })
+  const box = (u0: number, u1: number, y: number, h: number, z0: number, d: number, color: string, metal = false): Box3 => ({
+    kind: 'box',
+    ...at(u0, u1),
+    y,
+    h,
+    z: z0,
+    d,
+    color,
+    slide,
+    assembly: 'detail',
+    ...(metal ? { metal: true } : {}),
+  })
+  if (kind === 'roller') {
+    // An L under the box's side: the flange under it, a short web up its outside, and the roller at the back.
+    return [
+      box(gap - 1.5, gap + thickness, yBot, 1.5, z, length, ROLLER_EPOXY),
+      box(gap - 1.5, gap, yBot - 16, 16, z, length, ROLLER_EPOXY),
+      box(gap - 9, gap - 1.5, yBot - 16, 14, z + length - 24, 18, ROLLER_NYLON),
+    ]
+  }
+  // The inner runner the box sits on, and the locking clip under the front.
+  return [
+    box(4, 24, yBot + 2, 6, z, length, SOFT_STEEL_DARK, true),
+    box(2, 34, yBot, 10, z + 15, 32, SOFT_PLASTIC),
+  ]
 }
 
 const DrawerHardwareContext = React.createContext<DrawerHardware | null>(null)
+/** How far behind the front edge of the sides inner drawer fronts sit, mm (so a handle misses the door). */
+const InnerDrawerSetbackContext = React.createContext(0)
 
 function drawerHardwareValue(
   p: { width: number; slideLength: number; slideKind: KitchenBaseParams['slideKind']; colors: { side: string } },
+  bottomColor: string = DEFAULT_HARDBOARD_COLOR,
 ): DrawerHardware {
   return {
     cabinetWidth: p.width,
     slideLength: p.slideLength,
     soft: isSoftCloseSlide(p.slideKind),
     sideColor: p.colors.side,
+    bottomColor,
   }
 }
 const HideDoorsContext = React.createContext(false)
 const DoorMirrorContext = React.createContext<MirrorSpec | null>(null)
+/** The hinge side chosen per door (by door key); doors not in it keep the usual side. */
+const DoorHingeContext = React.createContext<DoorHinges>({})
+/**
+ * What the inner drawers' fillers need besides the drawing: the hinges of doors over a joined
+ * cabinet, how deep the filler is and its colour.
+ */
+const DrawerFillerContext = React.createContext<{ spanLines: number[]; depth: number; color: string }>({
+  spanLines: [],
+  depth: 400,
+  color: '#c4a574',
+})
 /** The picture is one piece of a larger drawing, so it has no card of its own. */
 export const GroupedPreviewContext = React.createContext(false)
 export const DrawFrameContext = React.createContext<((frame: DrawFrame) => void) | null>(null)
@@ -206,7 +347,7 @@ const PreviewPartContext = React.createContext<PreviewPart>('all')
 function PlacedSketch({ frame, children }: { frame: DrawFrame; children: ReactNode }) {
   const report = React.useContext(DrawFrameContext)
   const place = React.useContext(DrawPlaceContext)
-  const key = `${frame.ox}|${frame.top}|${frame.w}|${frame.h}|${frame.feet}|${frame.vbW}|${frame.vbH}`
+  const key = `${frame.ox}|${frame.top}|${frame.w}|${frame.h}|${frame.feet}|${frame.vbW}|${frame.vbH}|${frame.frontDx ?? 0}|${frame.frontDy ?? 0}`
   React.useLayoutEffect(() => {
     report?.(frame)
   }, [report, key])
@@ -260,6 +401,8 @@ function depthMark(ox: number, edgeY: number, dx: number, dy: number, gap: numbe
   }
 }
 const SLIDE_PROFILE_H = 18
+/** A drawer's hardboard bottom. */
+const DRAWER_BOTTOM_MM = 3
 const SLIDE_FRONT_INSET = 28
 const SLIDE_STROKE = 10
 export const FRONT_FILL = '#c4a06a'
@@ -355,24 +498,31 @@ function drawerSlideWorldX(layout: InteriorLayout, sourceId: string, thickness: 
 }
 
 function SlideBar({
-  x,
-  y,
+  sideX,
+  inward,
+  yBot,
   z,
   length,
-  h,
+  soft,
 }: {
-  x: number
-  y: number
+  /** The carcass side's inner face. */
+  sideX: number
+  /** 1: the opening is to the right of the side; -1: to its left. */
+  inward: 1 | -1
+  /** Lower edge of the drawer box's sides. */
+  yBot: number
   z: number
   length: number
-  h: number
+  soft: boolean
 }) {
-  useCaptureSolid(
-    length > 1
-      ? { kind: 'box', x, y, z, w: 14, h, d: length, color: '#8b919a' }
-      : null,
+  if (length <= 1) return null
+  return (
+    <>
+      {slideCabinetParts(soft ? 'soft' : 'roller', sideX, inward, yBot, z, length).map((part, index) => (
+        <CaptureOnly key={index} solid={part} />
+      ))}
+    </>
   )
-  return null
 }
 
 function columnsWithDrawers(layout: InteriorLayout): Set<number> {
@@ -439,8 +589,50 @@ function DrawerSlidesOnCabinet({
   hangFromTop?: { x0: number; x1: number } | null
 }) {
   const marks = useCabinetMarks()
+  const doorHinges = React.useContext(DoorHingeContext)
+  const fillerInput = React.useContext(DrawerFillerContext)
+  // Inner drawers beside a board that carries a door hinge: a filler on that side, slides on it.
+  const fillers = insetFronts
+    ? drawerFillersFor(
+        layout.zones,
+        [...doorRowHingeLines(width, layout.fullDoorCount, doorHinges, 'door-full'), ...fillerInput.spanLines],
+        thickness,
+      )
+    : {}
+  const setback = React.useContext(InnerDrawerSetbackContext)
+  const fittedSlide = React.useContext(DrawerHardwareContext)?.slideLength ?? slideLength
+  const fillerFrontZ = (seatPageZ ?? z0) + (insetFronts ? setback : 0) + DRAWER_FILLER_FRONT_SETBACK_MM
   return (
     <>
+      {layout.zones.flatMap((zone) => {
+        const fill = fillers[zone.id]
+        if (!fill) return []
+        if (opening) {
+          if (opening.zoneId ? zone.id !== opening.zoneId : zone.x0 < opening.x0 - 0.5 || zone.x1 > opening.x1 + 0.5) return []
+        }
+        const cavity = zoneInsetFrontBox(zone, {
+          innerFloorY,
+          innerTopY: innerTopY ?? carcassTopY,
+          innerBotY: innerBotY ?? carcassBotY,
+        })
+        const boards: { x: number; w: number }[] = []
+        if (fill.left > 0) boards.push({ x: T + zone.x0, w: fill.left })
+        if (fill.right > 0) boards.push({ x: T + zone.x1 - fill.right, w: fill.right })
+        return boards.map((board, i) => (
+          <Board
+            key={`filler-${zone.id}-${i}`}
+            x={board.x}
+            y={cavity.y}
+            z={fillerFrontZ}
+            w={board.w}
+            h={cavity.h}
+            d={zLimit != null ? Math.max(100, zLimit - fillerFrontZ) : fillerInput.depth}
+            color={fillerInput.color}
+            cam={cam}
+            pick={`filler-${zone.id}-${board.x === T + zone.x0 && fill.left > 0 ? 'left' : 'right'}`}
+          />
+        ))
+      })}
       {drawerSlideStacks(layout, {
         innerFloorY,
         carcassTopY,
@@ -459,17 +651,18 @@ function DrawerSlidesOnCabinet({
               if (!opening.includeFull) return null
             } else if (!zone || zone.x0 < opening.x0 - 0.5 || zone.x1 > opening.x1 + 0.5) return null
           }
-          const openingW = zone && zone.innerW > 0 ? zone.innerW : width - 2 * thickness
+          const fill = zone ? fillers[zone.id] : undefined
+          const openingW = (zone && zone.innerW > 0 ? zone.innerW : width - 2 * thickness) - (fill ? fill.left + fill.right : 0)
           const rails = drawerBoxRails(
             width,
             thickness,
             frontH,
-            slideLength,
+            fittedSlide,
             isSoftCloseSlide(slideKind),
             openingW,
           )
           if (!rails) return null
-          const x = drawerSlideWorldX(layout, src.id, T)
+          const x = drawerSlideWorldX(layout, src.id, T) + (fill?.left ?? 0)
           const bottomGap = src.id === 'full' || (zone != null && zone.y0 <= 0.5) ? clearanceBottom : 0
           const baseStart =
             partitionFrontZ != null && zone != null && zone.x0 > 0.5
@@ -481,11 +674,11 @@ function DrawerSlidesOnCabinet({
                   seatPageZ,
                   seatShelfZ ?? seatPageZ,
                   zone != null && !(zone.isFirst && zone.isLast),
-                )
+                ) + setback
               : null
           const startZ = face != null ? Math.max(baseStart, face + thickness) : baseStart
-          const room = zLimit != null ? Math.max(1, zLimit - startZ) : slideLength
-          const drawn = Math.min(slideLength, room)
+          const room = zLimit != null ? Math.max(1, zLimit - startZ) : fittedSlide
+          const drawn = Math.min(fittedSlide, room)
           const z1 = startZ + drawn
           const yBot =
             drawerFrontTopY(
@@ -502,16 +695,17 @@ function DrawerSlidesOnCabinet({
           const b0 = cam.proj(x, yBot, startZ)
           const b1 = cam.proj(x, yBot, z1)
           const mid = cam.proj(x, yTopS, startZ + drawn / 2)
-          const slideFont = scaledDimFont(Math.max(32, Math.min(slideLength * 0.1, 56)), fontScale)
+          const slideFont = scaledDimFont(Math.max(32, Math.min(fittedSlide * 0.1, 56)), fontScale)
           return (
             <g key={`slide-${src.id}-${i}`}>
-              <SlideBar x={x} y={yTopS} z={startZ} length={drawn} h={SLIDE_PROFILE_H} />
+              <SlideBar sideX={x} inward={1} yBot={yBot} z={startZ} length={drawn} soft={isSoftCloseSlide(slideKind)} />
               <SlideBar
-                x={x + Math.max(0, openingW - 14)}
-                y={yTopS}
+                sideX={x + openingW}
+                inward={-1}
+                yBot={yBot}
                 z={startZ}
                 length={drawn}
-                h={SLIDE_PROFILE_H}
+                soft={isSoftCloseSlide(slideKind)}
               />
               <g stroke={SLIDE_STROKE_COLOR} fill="none" strokeWidth={SLIDE_STROKE} strokeLinecap="butt">
                 <line x1={a0.x} y1={a0.y} x2={a1.x} y2={a1.y} />
@@ -521,7 +715,7 @@ function DrawerSlidesOnCabinet({
                 <DimText
                   x={mid.x + 18}
                   y={mid.y - 8}
-                  label={mm(slideLength)}
+                  label={mm(fittedSlide)}
                   fontSize={slideFont}
                   fill={SLIDE_STROKE_COLOR}
                 />
@@ -541,8 +735,90 @@ function WithDecor({
   entries: { color: string; image: string }[]
   children: ReactNode
 }) {
-  if (entries.length === 0) return children
+  // Always the same wrapper: adding or dropping it would rebuild the 3D picture and close its menu.
   return <DecorTextureProvider entries={entries}>{children}</DecorTextureProvider>
+}
+
+/** Hands a mirror's halo light to the 3D picture. Draws nothing in the drawing itself. */
+function GlowCapture({ solid }: { solid: Extract<SceneSolid, { kind: 'glow' }> }) {
+  useCaptureSolid(solid)
+  return null
+}
+
+/** White 8 mm strip with 2835 LEDs, 60 per metre. */
+const HALO_STRIP_W_MM = 8
+const HALO_STRIP_T_MM = 1.5
+const HALO_LED_PITCH_MM = 1000 / 60
+
+/**
+ * Everything behind a mirror lit from behind, at its real size: a second board screwed on the
+ * mirror board, 40 mm in from the glass edge on every side, with the glass glued on its face; the
+ * LED strip round that board's edge with every LED; the 12 V driver on the back of the mirror board
+ * with its cables through a hole; and the switch on the board's right edge.
+ * Only for the 3D picture; the drawing shows the glass alone.
+ */
+function haloParts(
+  glass: { x: number; y: number; width: number; height: number },
+  boardFront: number,
+  boardRight: number,
+  boardT: number,
+  boardColor: string,
+  tone: keyof typeof MIRROR_HALO_COLOR,
+  switchY: number,
+): Extract<SceneSolid, { kind: 'box' }>[] {
+  const x0 = glass.x + MIRROR_HALO_INSET_MM
+  const x1 = glass.x + glass.width - MIRROR_HALO_INSET_MM
+  const y0 = glass.y + MIRROR_HALO_INSET_MM
+  const y1 = glass.y + glass.height - MIRROR_HALO_INSET_MM
+  if (x1 - x0 < 100 || y1 - y0 < 100) return []
+  const z = boardFront - boardT
+  const box = (x: number, y: number, zz: number, w: number, h: number, d: number, color: string) =>
+    ({ kind: 'box', x, y, z: zz, w, h, d, color, assembly: 'mirror' }) as const
+  // The second board, as thick as the mirror board, in the same decor.
+  const parts: Extract<SceneSolid, { kind: 'box' }>[] = [box(x0, y0, z, x1 - x0, y1 - y0, boardT, boardColor)]
+  // The strip round its edge, so the light falls on the mirror board round the glass.
+  const zs = z + (boardT - HALO_STRIP_W_MM) / 2
+  const T = HALO_STRIP_T_MM
+  const strip = '#f1f1ec'
+  parts.push(
+    box(x0, y0 - T, zs, x1 - x0, T, HALO_STRIP_W_MM, strip),
+    box(x0, y1, zs, x1 - x0, T, HALO_STRIP_W_MM, strip),
+    box(x0 - T, y0, zs, T, y1 - y0, HALO_STRIP_W_MM, strip),
+    box(x1, y0, zs, T, y1 - y0, HALO_STRIP_W_MM, strip),
+  )
+  const led = MIRROR_HALO_COLOR[tone]
+  const L = 3.5
+  const zl = z + (boardT - 2.8) / 2
+  const leds = (from: number, to: number, place: (at: number) => Extract<SceneSolid, { kind: 'box' }>) => {
+    for (let at = from + HALO_LED_PITCH_MM / 2; at + L <= to; at += HALO_LED_PITCH_MM) parts.push(place(at))
+  }
+  leds(x0, x1, (at) => box(at, y0 - T - 0.8, zl, L, 0.8, 2.8, led))
+  leds(x0, x1, (at) => box(at, y1 + T, zl, L, 0.8, 2.8, led))
+  leds(y0, y1, (at) => box(x0 - T - 0.8, at, zl, 0.8, L, 2.8, led))
+  leds(y0, y1, (at) => box(x1 + T, at, zl, 0.8, L, 2.8, led))
+  const cable = '#f4f4f0'
+  const back = boardFront + boardT
+  // The strip's lead at the top right corner goes through a hole in the mirror board.
+  const holeX = x1 + 12
+  const holeY = y0 + 30
+  parts.push(box(x1 + T, holeY, zs + 1, holeX - x1 - T, 5, 5, cable))
+  parts.push(box(holeX, holeY, zs + 1, 5, 5, back - zs - 1 + 4, cable))
+  // Slim 12 V driver screwed on the back of the mirror board, behind the top right of the glass.
+  const driverW = 160
+  const driverX = Math.max(x0, holeX - 60 - driverW)
+  const driverY = holeY + 40
+  parts.push(box(driverX, driverY, back, driverW, 32, 22, '#2a2a2d'))
+  // On the back: strip lead to the driver, and the mains lead to the switch and on to the socket.
+  parts.push(box(holeX, holeY, back, 5, driverY + 6 - holeY + 5, 5, cable))
+  parts.push(box(driverX + driverW, driverY + 6, back, holeX - driverX - driverW, 5, 5, cable))
+  const mainsY = driverY + 24
+  parts.push(box(driverX + driverW, mainsY, back, boardRight - 12 - driverX - driverW, 5, 5, cable))
+  parts.push(box(boardRight - 12, mainsY, back, 5, Math.max(5, switchY + 20 - mainsY), 5, cable))
+  parts.push(box(boardRight - 12, switchY + 20, back, 12, 5, 5, cable))
+  // Rocker switch on the board's right edge, within reach above the desk.
+  parts.push(box(boardRight, switchY, boardFront + (boardT - 14) / 2, 6, 40, 14, '#f6f6f3'))
+  parts.push(box(boardRight + 6, switchY + 6, boardFront + (boardT - 8) / 2, 4, 28, 8, '#d9d9d4'))
+  return parts
 }
 
 /** Single 3D front view with depth extending to the right. */
@@ -552,11 +828,34 @@ export function CabinetPreview(props: CabinetPreviewProps) {
   return (
     <PieceColorContext.Provider value={pictured ? piecePaint.colors : {}}>
     <DoorMirrorContext.Provider value={parseMirrorSpec(props.params.doorMirror)}>
+    <DoorHingeContext.Provider value={parseDoorHinges(props.params.doorHinges)}>
+    <DrawerFillerContext.Provider
+      value={{
+        spanLines: parseHingeLines(props.params.spanDoorHingeLines),
+        // The slides go on it: from behind the inner fronts to the back, longer than a slide.
+        depth: Math.max(100, (typeof props.params.slideLength === 'number' ? props.params.slideLength : 450) + 20),
+        color: props.carcassColor || parsePartColors(props.params.colors).side,
+      }}
+    >
     <PullChoiceContext.Provider value={pullChoiceFrom(props.params, props.onPullChange)}>
+    <SoftHingesContext.Provider value={softHinges(props.params, loadSettings().useNormalHinge)}>
+    <ShelfPinColorContext.Provider value={shelfPinColor(props.params.shelfPinColor).hex}>
       <CaptureSolidsOnly.Provider value={props.captureSolids === true}>
-        <CabinetPreviewView {...props} />
+        {pictured ? (
+          <CabinetPreviewView {...props} />
+        ) : (
+          // The drawing: black pencil on white paper. Every fill is white, every line and size
+          // black (see `.pencil-drawing` in index.css).
+          <div className="pencil-drawing">
+            <CabinetPreviewView {...props} />
+          </div>
+        )}
       </CaptureSolidsOnly.Provider>
+    </ShelfPinColorContext.Provider>
+    </SoftHingesContext.Provider>
     </PullChoiceContext.Provider>
+    </DrawerFillerContext.Provider>
+    </DoorHingeContext.Provider>
     </DoorMirrorContext.Provider>
     </PieceColorContext.Provider>
   )
@@ -575,8 +874,6 @@ function CabinetPreviewView({
   frontColor,
   carcassImage,
   frontImage,
-  backColor,
-  backImage,
   finishes = [],
   hideDoors = false,
   hideFeet = false,
@@ -588,7 +885,8 @@ function CabinetPreviewView({
 }: CabinetPreviewProps) {
   const openDoors = doorView === 'open'
   const pictured = drawStyle === 'color' || drawStyle === 'model' || captureSolids
-  const backFill = pictured ? backColor || '#ffffff' : DEFAULT_HARDBOARD_COLOR
+  // The back is white on the inside and bare fibreboard behind. It has no other colours for now.
+  const backFill = pictured ? '#ffffff' : DEFAULT_HARDBOARD_COLOR
   const drawnParams =
     pictured && carcassColor
       ? {
@@ -608,7 +906,6 @@ function CabinetPreviewView({
       ? [
           ...(carcassColor && carcassImage ? [{ color: carcassColor, image: carcassImage }] : []),
           ...(doorColor && frontImage ? [{ color: doorColor, image: frontImage }] : []),
-          ...(backImage ? [{ color: backFill, image: backImage }] : []),
           ...paintForPieceFinishes(params.pieceFinishes, finishes).images,
         ]
       : []),
@@ -624,7 +921,7 @@ function CabinetPreviewView({
       <WithDecor entries={textureEntries}>
         <div className={cn('flex flex-col gap-3', className)}>
           <FrontDrawing title="3D Изглед отпред">
-            <BedPreview params={parseBedParams(drawnParams)} showDims={showMarks} />
+            <BedPreview params={parseBedParams(drawnParams)} showDims={showMarks} showFrame={model} />
           </FrontDrawing>
         </div>
       </WithDecor>
@@ -661,7 +958,7 @@ function CabinetPreviewView({
       </CoveredTopContext.Provider>
     )
   }
-  if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'wardrobe') {
+  if (typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe') {
     return (
       <CoveredTopContext.Provider value={coveredTop}>
       <SuppressOuterDims.Provider value={suppressOuter}>
@@ -712,12 +1009,15 @@ function CabinetPreviewView({
     hasClothesRail: p.hasClothesRail,
     clothesRails: p.clothesRails,
     zones: p.zones,
-    overlayCovers: p.topStyle === 'rails' ? undefined : { top: false, bottom: true },
+    overlayCovers:
+      kitchenTopBetweenSides(p.topStyle)
+        ? { topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) }
+        : { top: false, bottom: true, topExtra: kitchenBaseFrontTopExtra(p.doorTopGap) },
   })
   const drawerViews = uniqueDrawerViews(p, layout)
 
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <CoveredTopContext.Provider value={coveredTop}>
     <SuppressOuterDims.Provider value={suppressOuter}>
     <ShowCabinetMarks.Provider value={showMarks}>
@@ -923,7 +1223,18 @@ function heightDimSpecs(
       }
     })
   }
-  return dims
+  // The same size at the same height in another column is written once: the left one says it.
+  return dims.filter(
+    (d, i) =>
+      !dims.some(
+        (o, j) =>
+          j < i &&
+          o.col !== d.col &&
+          Math.abs(o.offsetMm - d.offsetMm) < 0.5 &&
+          Math.abs(o.y0 - d.y0) < 0.5 &&
+          Math.abs(o.y1 - d.y1) < 0.5,
+      ),
+  )
 }
 
 /** Same column + overlapping (or touching) height spans → different X, so numbers never sit on each other. */
@@ -973,6 +1284,7 @@ function InteriorHeightDimLines({
   originZ = 0,
   shelfZ = 0,
   railZ = 0,
+  innerH,
 }: {
   layout: InteriorLayout
   innerFloorY: number
@@ -982,15 +1294,38 @@ function InteriorHeightDimLines({
   originZ?: number
   shelfZ?: number
   railZ?: number
+  /** Inner height of the carcass: a divider with no other height beside it gets its own. */
+  innerH?: number
 }) {
   const worldX0 = T + Math.max(28, fontSize * 0.32)
-  const specs = heightDimSpecs(layout, {
+  const inset = Math.max(28, fontSize * 0.32)
+  const sized = heightDimSpecs(layout, {
     originZ,
     shelfZ,
     railZ,
     shiftRightColumns: columnsWithDrawers(layout),
   })
-  const xs = placeHeightDimX(specs, layout.columns, worldX0, fontSize)
+  // A divider tells its height only when nothing in the openings beside it already does.
+  const dividerDims: HeightDimPlace[] = []
+  const dividerX = new Map<string, number>()
+  if (innerH != null && innerH > 1) {
+    layout.partitions.forEach((part, i) => {
+      const top = part.riseMm ?? innerH
+      const beside = layout.columns
+        .map((col, index) => ({ col, index }))
+        .filter(({ col }) => Math.abs(col.x1 - part.xLeft) < 1 || Math.abs(col.x0 - part.xRight) < 1)
+        .map(({ index }) => index)
+      const covered = sized.some((d) => beside.includes(d.col) && heightRangesOverlap(0, top, d.y0, d.y1))
+      if (covered) return
+      const right = beside.find((index) => Math.abs(layout.columns[index]!.x0 - part.xRight) < 1) ?? beside[0] ?? 0
+      const id = `divider-${i}`
+      dividerDims.push({ id, col: right, y0: 0, y1: top, offsetMm: top, originZ, endZ: originZ })
+      dividerX.set(id, T + part.xRight + inset)
+    })
+  }
+  const specs = [...sized, ...dividerDims]
+  const xs = placeHeightDimX(sized, layout.columns, worldX0, fontSize)
+  for (const [id, x] of dividerX) xs.set(id, x)
   const tick = Math.max(12, fontSize * 0.22)
   return (
     <>
@@ -1070,6 +1405,23 @@ function leftoverPartitionSpans(
   return columns
     .filter((col) => col.innerW > 0.5 && !measured.some((m) => spansOverlap(col.x0, col.x1, m.a, m.b)))
     .map((col) => ({ startX: col.x0, endX: col.x1, offsetMm: col.innerW }))
+}
+
+/**
+ * Compartments narrower than their column: a short divider splits them (under a fixed shelf). Their
+ * widths, row by row (by the height of their top), so each row gets its own line under the shelf.
+ */
+function subBayRows(layout: InteriorLayout): { y1: number; spans: { startX: number; endX: number; offsetMm: number }[] }[] {
+  const rows = new Map<number, { startX: number; endX: number; offsetMm: number }[]>()
+  for (const zone of layout.zones) {
+    const col = layout.columns[zone.colIndex ?? 0]
+    if (!col || !(zone.innerW > 0.5) || zone.innerW >= col.innerW - 1) continue
+    const key = Math.round(zone.y1)
+    const list = rows.get(key) ?? []
+    list.push({ startX: zone.x0, endX: zone.x1, offsetMm: zone.innerW })
+    rows.set(key, list)
+  }
+  return [...rows.entries()].map(([y1, spans]) => ({ y1, spans: spans.sort((a, b) => a.startX - b.startX) }))
 }
 
 /**
@@ -1411,7 +1763,10 @@ function placePartitionDimLabels(input: {
         const overall = isOverallPartitionMeasure(p, input.partitions)
         return { startX: p.startX, endX: p.endX, offsetMm: p.offsetMm, flat: overall, overall }
       }),
-    ...input.leftovers.map((p) => ({ ...p, flat: true, overall: false })),
+    // A bay as wide as one already written is not written again.
+    ...input.leftovers
+      .filter((p, i, all) => !all.some((o, j) => j < i && Math.abs(o.offsetMm - p.offsetMm) < 0.5))
+      .map((p) => ({ ...p, flat: true, overall: false })),
   ].sort((a, b) => Number(a.overall) - Number(b.overall))
   const obstacles = [...input.obstacles]
   let outsideRows = 0
@@ -1735,6 +2090,94 @@ function PanelHoleMark({
   )
 }
 
+/**
+ * The back as it is nailed on: over the sides, the top and the bottom, 1 mm in from every edge, in
+ * the same pieces as the cutting list (split on a divider, 1 mm short of its middle on each piece).
+ */
+function NailedBack({
+  W,
+  y,
+  h,
+  z,
+  layout,
+  T,
+  color,
+  cam,
+}: {
+  W: number
+  y: number
+  h: number
+  z: number
+  layout: InteriorLayout
+  T: number
+  color: string
+  cam: ReturnType<typeof createDrawCam>
+}) {
+  const plan = planHardboardBack({
+    width: W,
+    height: h,
+    dividerCentersMm: backNailGeometry(layout, T).dividerCentersMm,
+  })
+  const starts = plan.pieces.map(
+    (_, index) =>
+      BACK_EDGE_GAP_MM +
+      plan.pieces.slice(0, index).reduce((sum, piece) => sum + piece.width + 2 * BACK_EDGE_GAP_MM, 0),
+  )
+  return (
+    <>
+      {plan.pieces.map((piece, index) => {
+        const at = starts[index]!
+        return (
+          <Board
+            key={`back-${index}`}
+            x={at}
+            y={y + BACK_EDGE_GAP_MM}
+            z={z}
+            w={piece.width}
+            h={piece.height}
+            d={DEFAULT_HARDBOARD_THICKNESS}
+            color={color}
+            rearColor={HARDBOARD_RAW_COLOR}
+            cam={cam}
+            faces={{ front: true }}
+            strokeWidth={2.4}
+            pick={plan.pieces.length > 1 ? `back-${index}` : 'back'}
+          />
+        )
+      })}
+    </>
+  )
+}
+
+/**
+ * One shelf pin as it is in the cabinet: a seat under the shelf, a tab down the side and a rib
+ * between them. The peg is in the side's hole and does not show. Only the 3D picture has it.
+ */
+function ShelfPin3D({ x, y, z, toRight }: { x: number; y: number; z: number; toRight: boolean }) {
+  const color = React.useContext(ShelfPinColorContext)
+  const seatW = 11
+  const at = (w: number) => (toRight ? x : x - w)
+  useCaptureSolid({ kind: 'box', x: at(seatW), y, z: z - 5, w: seatW, h: 2.5, d: 10, color, assembly: 'detail' })
+  useCaptureSolid({ kind: 'box', x: at(2.5), y, z: z - 5, w: 2.5, h: 11, d: 10, color, assembly: 'detail' })
+  useCaptureSolid({ kind: 'box', x: at(7), y: y + 2.5, z: z - 1, w: 7, h: 5, d: 2, color, assembly: 'detail' })
+  return null
+}
+
+/** Four pins under a movable shelf: front and back on the left side, the same on the right. */
+function ShelfPinSet3D({ x, yBottom, z, w, d }: { x: number; yBottom: number; z: number; w: number; d: number }) {
+  const inset = Math.min(SHELF_PIN_EDGE_MM, d / 4)
+  const front = z + inset
+  const back = z + d - inset
+  return (
+    <>
+      <ShelfPin3D x={x} y={yBottom} z={front} toRight />
+      <ShelfPin3D x={x} y={yBottom} z={back} toRight />
+      <ShelfPin3D x={x + w} y={yBottom} z={front} toRight={false} />
+      <ShelfPin3D x={x + w} y={yBottom} z={back} toRight={false} />
+    </>
+  )
+}
+
 function ShelfPins({
   x,
   yTop,
@@ -1776,6 +2219,7 @@ function ShelfPins({
         cam={cam}
         faces={{ front: true, top: true, right: true }}
         strokeWidth={1.6}
+        capture={false}
       />
       <Board
         x={rightX}
@@ -1788,6 +2232,7 @@ function ShelfPins({
         cam={cam}
         faces={{ front: true, top: true, left: true }}
         strokeWidth={1.6}
+        capture={false}
       />
     </>
   )
@@ -1839,6 +2284,11 @@ function BayShelvesAndPartials({
   between?: (x0: number, x1: number, includeFull: boolean, zoneId?: string) => ReactNode
 }) {
   const marks = useCabinetMarks()
+  const showTags = React.useContext(CompartmentTagsContext)
+  // The flat line drawing, not the 3D picture nor its capture.
+  const isModel = React.useContext(PreviewIsModel)
+  const capturing = React.useContext(CaptureSolidsOnly)
+  const lineDrawing = !isModel && !capturing
   const col = layout.columns[colIndex]
   if (!col || !(col.innerW > 0)) return null
   const shelfZ = adjZ ?? fixedZ
@@ -1862,6 +2312,9 @@ function BayShelvesAndPartials({
     return shelf.spanX1 > col.x0 + 0.5 && shelf.spanX1 <= col.x1 + 0.5
   })
   const columnZones = layout.zones.filter((zone) => zone.colIndex === colIndex)
+  const tags = showTags
+    ? compartmentTags(layout).filter((tag) => layout.zones[tag.zoneIndex]?.colIndex === colIndex)
+    : []
   const steps: Array<{ kind: 'slice'; x0: number; x1: number } | { kind: 'partial'; part: (typeof partials)[number] }> = []
   let cursor = col.x0
   for (const part of partials) {
@@ -1912,10 +2365,41 @@ function BayShelvesAndPartials({
       )
     })
 
-  const drawZone = (zone: (typeof columnZones)[number], key: string) => {
+  /**
+   * The clothes rails of a compartment. They hang under a shelf, further back than its front edge,
+   * so they are drawn before the shelves: the shelf above covers them, as it does in the cabinet.
+   */
+  const drawRails = (zone: (typeof columnZones)[number], key: string) => {
     const zLeft = col.isFirst && zone.x0 <= col.x0 + 0.5 ? railSideZ : (railPartitionZ ?? railSideZ)
     const zRight = col.isLast && zone.x1 >= col.x1 - 0.5 ? railSideZ : (railPartitionZ ?? railSideZ)
-    const railCenter = Math.max(0, (railDepth - 22) / 2)
+    // The 3D keeps the rail in the middle of the depth. On the line drawing the depth lifts it up
+    // behind the shelf, so there it is drawn at the front edge, where it shows under the shelf.
+    const railCenter = lineDrawing ? 0 : Math.max(0, (railDepth - 22) / 2)
+    return (
+      <g key={key}>
+        {zone.rails.map((rail, index) => {
+          const underTrack = clothesTrackMm > 0 && rail.from === 'top' && rail.openingY1 >= cabinetTop - 0.5
+          const yTop = underTrack ? rail.yTop - clothesTrackMm : rail.yTop
+          return (
+            <ClothesRailBar
+              key={`rail-${zone.id}-${index}`}
+              x={T + zone.x0}
+              y={innerFloorY - yTop}
+              w={zone.innerW}
+              h={22}
+              d={22}
+              z0={zLeft + railCenter}
+              z1={zRight + railCenter}
+              color={CLOTHES_RAIL_COLOR}
+              cam={cam}
+            />
+          )
+        })}
+      </g>
+    )
+  }
+
+  const drawZone = (zone: (typeof columnZones)[number], key: string) => {
     return (
       <g key={key}>
         {zone.movable.map((shelf, index) => (
@@ -1930,6 +2414,13 @@ function BayShelvesAndPartials({
               color={shelfColor} pick={`shelf-${zone.id}-${index}`}
               cam={cam}
               faces={BETWEEN_FACES}
+            />
+            <ShelfPinSet3D
+              x={T + zone.x0}
+              yBottom={innerFloorY - (zone.y0 + shelf.yBottom)}
+              z={shelfZ}
+              w={zone.innerW}
+              d={shelfD}
             />
             {marks && (
             <ShelfPins
@@ -1956,24 +2447,6 @@ function BayShelvesAndPartials({
             )}
           </g>
         ))}
-        {zone.rails.map((rail, index) => {
-          const underTrack = clothesTrackMm > 0 && rail.from === 'top' && rail.openingY1 >= cabinetTop - 0.5
-          const yTop = underTrack ? rail.yTop - clothesTrackMm : rail.yTop
-          return (
-            <ClothesRailBar
-              key={`rail-${zone.id}-${index}`}
-              x={T + zone.x0}
-              y={innerFloorY - yTop}
-              w={zone.innerW}
-              h={22}
-              d={22}
-              z0={zLeft + railCenter}
-              z1={zRight + railCenter}
-              color={CLOTHES_RAIL_COLOR}
-              cam={cam}
-            />
-          )
-        })}
       </g>
     )
   }
@@ -2003,6 +2476,7 @@ function BayShelvesAndPartials({
         const localZones = columnZones.filter((zone) => endsHere(step.x0, step.x1, zone.x1))
         return (
           <React.Fragment key={`slice-${colIndex}-${index}`}>
+            {localZones.map((zone) => drawRails(zone, `rails-${zone.id}`))}
             {drawFixed(localShelves, `fixed-${index}`)}
             {localZones.map((zone) => drawZone(zone, `zone-${zone.id}`))}
             {between?.(step.x0, step.x1, col.isFirst && step.x0 <= col.x0 + 0.5)}
@@ -2012,6 +2486,17 @@ function BayShelvesAndPartials({
                 <React.Fragment key={`span-front-${zone.id}`}>{between?.(zone.x0, zone.x1, false, zone.id)}</React.Fragment>
               ))}
           </React.Fragment>
+        )
+      })}
+      {tags.map((tag) => {
+        const x = T + tag.x
+        const y = innerFloorY - tag.y
+        const z = fixedZ + Math.min(60, fixedD / 3)
+        return (
+          <CaptureOnly
+            key={`tag-${tag.zoneIndex}-${tag.label}`}
+            solid={{ kind: 'dim', tag: true, label: tag.label, x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }}
+          />
         )
       })}
       {abovePartials.map((part) => {
@@ -2076,13 +2561,20 @@ function DrawerFront({
 }) {
   const hardware = React.useContext(DrawerHardwareContext)
   const pulls = React.useContext(PullChoiceContext)
+  const edgePanels = React.useContext(EdgeBandsContext)
   const sku = pulls?.skuFor(slideId) ?? 'none'
+  // „Кант“ in 3D: the rails are edged on their top long side, as the pieces say.
+  const railBands = (role: 'drawer-side' | 'drawer-back'): { bands?: EdgeBand[] } => {
+    const piece = edgePanels?.find((panel) => panel.role === role)
+    return piece?.edges.top ? { bands: [{ face: 'y0', kind: edgeSideThickness(piece.edges, 'top') }] } : {}
+  }
   const box = hardware
     ? drawerBoxRails(hardware.cabinetWidth, thickness, h, hardware.slideLength, hardware.soft, openingW)
     : null
   const reach = box ? Math.min(hardware?.slideLength ?? box.outer.width, box.outer.width) : hardware?.slideLength ?? 250
   // Stops with the box still on the runner. Closed (0) is the drawn front, not a generic plane.
-  const slide = { id: slideId, travel: Math.max(60, Math.round(reach * 0.86)) }
+  // Soft-closing slides pull the drawer in slowly at the end; roller ones let it run shut.
+  const slide = { id: slideId, travel: Math.max(60, Math.round(reach * 0.86)), soft: hardware?.soft ?? false }
   const parts: Extract<SceneSolid, { kind: 'box' }>[] = []
   if (box && hardware) {
     const topReveal = Math.min(16, Math.max(0, h - box.outer.height))
@@ -2094,10 +2586,32 @@ function DrawerFront({
     const z0 = z + d
     const sideColor = hardware.sideColor
     parts.push(
-      { kind: 'box', x: left, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide },
-      { kind: 'box', x: left + box.drawerOuterW - thickness, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide },
-      { kind: 'box', x: left + thickness, y: innerTop, z: z0, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
-      { kind: 'box', x: left + thickness, y: innerTop, z: z0 + depth - thickness, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide },
+      { kind: 'box', x: left, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide, ...railBands('drawer-side') },
+      { kind: 'box', x: left + box.drawerOuterW - thickness, y: railTop, z: z0, w: thickness, h: sideH, d: depth, color: sideColor, slide, ...railBands('drawer-side') },
+      { kind: 'box', x: left + thickness, y: innerTop, z: z0, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide, ...railBands('drawer-back') },
+      { kind: 'box', x: left + thickness, y: innerTop, z: z0 + depth - thickness, w: box.inner.width, h: box.inner.height, d: thickness, color: sideColor, slide, ...railBands('drawer-back') },
+    )
+    // The hardboard bottom, nailed on from below over the whole box (as in the assembly film).
+    const yBot = railTop + sideH
+    parts.push({
+      kind: 'box',
+      x: left,
+      y: yBot,
+      z: z0,
+      w: box.drawerOuterW,
+      h: DRAWER_BOTTOM_MM,
+      d: depth,
+      color: hardware.bottomColor,
+      // White on top, the bare fibre underneath, as the sheet is nailed on.
+      rearColor: HARDBOARD_RAW_COLOR,
+      slide,
+      assembly: 'detail',
+    })
+    // The drawer half of each slide.
+    const kind = hardware.soft ? 'soft' : 'roller'
+    parts.push(
+      ...slideDrawerParts(kind, openingX, 1, box.sideGapEach, thickness, yBot, z0, depth, slide),
+      ...slideDrawerParts(kind, openingX + openingW, -1, box.sideGapEach, thickness, yBot, z0, depth, slide),
     )
   }
   return (
@@ -2229,6 +2743,17 @@ function FrontsOnCabinet({
   const hideDoors = React.useContext(HideDoorsContext)
   const model = React.useContext(PreviewIsModel)
   const doorMirror = React.useContext(DoorMirrorContext)
+  const doorHinges = React.useContext(DoorHingeContext)
+  const fillerInput = React.useContext(DrawerFillerContext)
+  const innerSetback = React.useContext(InnerDrawerSetbackContext)
+  // Inner drawers beside a board that carries a door hinge sit on a filler and are narrower.
+  const fillers = innerDrawerFronts
+    ? drawerFillersFor(
+        layout.zones,
+        [...doorRowHingeLines(W, layout.fullDoorCount, doorHinges, 'door-full'), ...fillerInput.spanLines],
+        T,
+      )
+    : {}
   const gap = DOOR_GAP_X
   const fill = frontColor || FRONT_FILL
   const items: ReactNode[] = []
@@ -2268,21 +2793,23 @@ function FrontsOnCabinet({
       leaves.forEach((leaf, i) => {
         const id = leaves.length === 1 ? key : `${key}-${i}`
         const glass = glassOn(id, leaf.w)
+        const side = doorHinges[id] ?? leaf.side
         items.push(
           <HingedDoor
             key={id}
-            hingeX={leaf.side === 'left' ? leaf.x : leaf.x + leaf.w}
+            hingeX={side === 'left' ? leaf.x : leaf.x + leaf.w}
             y={y}
             z={z}
             width={leaf.w}
             height={h}
             thickness={d}
-            side={leaf.side}
+            side={side}
             color={fill}
             cam={cam}
             inset={innerDoors}
             pick={id}
             mirror={glass ? { x: glass.x, y: glass.y, width: glass.width, height: glass.height } : undefined}
+            noPull={Boolean(glass && doorMirror && mirrorLeavesNoPull(doorMirror))}
           />,
         )
       })
@@ -2359,7 +2886,7 @@ function FrontsOnCabinet({
         const box = innerDrawerFronts ? inset : overlay
         const faces = innerDrawerFronts ? insetFaces : overlayFaces
         const drawerZ = innerDrawerFronts
-          ? innerDrawerFaceZ(pageFrontZ ?? insetFrontZ ?? z, shelfFrontZ ?? pageFrontZ ?? z, boundedByShelf)
+          ? innerDrawerFaceZ(pageFrontZ ?? insetFrontZ ?? z, shelfFrontZ ?? pageFrontZ ?? z, boundedByShelf) + innerSetback
           : insetFrontZ != null
             ? insetFrontZ
             : z
@@ -2433,6 +2960,9 @@ function FrontsOnCabinet({
           : W
         : zone.frontWidth
     const zoneInnerW = zone.innerW > 0 ? zone.innerW : Math.max(0, W - 2 * T)
+    const fill = fillers[zone.id]
+    const fillL = fill?.left ?? 0
+    const fillR = fill?.right ?? 0
     pushStacked(
       { x, y: box.y, w, h: box.h },
       { y: insetBox.y, h: insetBox.h },
@@ -2440,8 +2970,8 @@ function FrontsOnCabinet({
       zone.drawerFrontHeights,
       zone.id,
       zone.y0 <= 0.5 ? clearanceBottom : 0,
-      insetFrontGeom(T, zone.x0, zoneInnerW),
-      { x: T + zone.x0, w: zoneInnerW },
+      insetFrontGeom(T, zone.x0 + fillL, zoneInnerW - fillL - fillR),
+      { x: T + zone.x0 + fillL, w: zoneInnerW - fillL - fillR },
       !(zone.isFirst && zone.isLast),
       zoneInVanityKnee(zone, hangFromTop),
     )
@@ -2738,7 +3268,7 @@ function Front3DView({
   const padR = (marks ? 48 : 24) + doorPad.right
   const leftovers = leftoverPartitionSpans(layout.partitions, layout.columns)
   const openingWidths =
-    p.topStyle === 'rails' ? [] : openingWidthSpans(layout.partitions, layout.columns)
+    kitchenTopBetweenSides(p.topStyle) ? [] : openingWidthSpans(layout.partitions, layout.columns)
   const innerClearH = kitchenClearInnerH(p.height, p.thickness, p.topStyle)
   const openingHeights = remainingHeightSpans(layout, innerClearH)
 
@@ -2801,6 +3331,8 @@ function Front3DView({
   const padB = (marks ? 36 : 16) + doorPad.bottom + (coveredTop ? font * 0.95 : 0) + (marks && widthLabels.outsideRows > 0 ? widthDimPad(railFont, widthLabels.outsideRows) : 0)
   const vbH = padT + totalH + padB
   const cavityTopY = innerFloorY - innerClearH
+  /** Doors and drawer fronts start lower under the worktop: 5 mm фуга instead of 3. */
+  const frontTopY = topY + kitchenBaseFrontTopExtra(p.doorTopGap)
   const adjShelfOffs = layout.zones.flatMap((z) => z.movable.map((s) => z.y0 + s.yBottom))
   const topShelfOff =
     layout.shelves.length > 0
@@ -2823,7 +3355,7 @@ function Front3DView({
   const legZBack = Math.max(legZFront, D - legZFront - legD)
   const drawFeet = !hideFeet && L > 0
   const legBox = (x: number, z: number, color: string): SceneSolid | null =>
-    drawFeet ? { kind: 'box', x, y: floor - L, z, w: legW, h: L, d: legD, color } : null
+    drawFeet ? { kind: 'box', x, y: floor - L, z, w: legW, h: L, d: legD, color, assembly: 'feet' } : null
   useCaptureSolid(legBox(legInset, legZFront, legLeftPaint.color))
   useCaptureSolid(legBox(W - legInset - legW, legZFront, legRightPaint.color))
   useCaptureSolid(legBox(legInset, legZBack, wood.leg))
@@ -2871,20 +3403,7 @@ function Front3DView({
       <Board x={0} y={floor - L - T} w={W} h={T} d={D} color={wood.bottom} pick="bottom" cam={view} faces={BOX_FACES} />
 
       {p.hasBack && (
-        <Board
-          x={T}
-          y={cavityTopY}
-          z={zBack}
-          w={Math.max(1, W - 2 * T)}
-          h={Math.max(1, innerFloorY - cavityTopY)}
-          d={1}
-          color={backFill}
-          rearColor={DEFAULT_HARDBOARD_COLOR}
-          cam={view}
-          faces={{ front: true }}
-          strokeWidth={2.4}
-          pick="back"
-        />
+        <NailedBack W={W} y={topY} h={H} z={zBack} layout={layout} T={T} color={backFill} cam={view} />
       )}
 
       <Board x={0} y={sideY} w={T} h={sideH} d={D} color={wood.side} pick="side-left" cam={view} faces={SIDE_LEFT_BODY} />
@@ -2899,8 +3418,8 @@ function Front3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={0}
+            fixedD={D}
             adjZ={zShelfFront}
             adjD={shelfDepth}
             railSideZ={0}
@@ -2919,7 +3438,7 @@ function Front3DView({
                   slideLength={p.slideLength}
                   slideKind={p.slideKind}
                   innerFloorY={innerFloorY}
-                  carcassTopY={topY}
+                  carcassTopY={frontTopY}
                   carcassBotY={botY}
                   innerTopY={cavityTopY}
                   innerBotY={innerFloorY}
@@ -2927,7 +3446,7 @@ function Front3DView({
                   fontScale={fontScale}
                   opening={{ x0, x1, includeFull, zoneId }}
                   seatPageZ={0}
-                  seatShelfZ={zShelfFront}
+                  seatShelfZ={0}
                 />
                 {showFronts && (
                   <FrontsOnCabinet
@@ -2935,7 +3454,7 @@ function Front3DView({
                     W={W}
                     T={T}
                     innerFloorY={innerFloorY}
-                    carcassTopY={topY}
+                    carcassTopY={frontTopY}
                     carcassBotY={botY}
                     innerTopY={cavityTopY}
                     innerBotY={innerFloorY}
@@ -2945,7 +3464,7 @@ function Front3DView({
                     fontScale={fontScale}
                     innerDrawerFronts={p.innerDrawerFronts === true}
                     pageFrontZ={0}
-                    shelfFrontZ={zShelfFront}
+                    shelfFrontZ={0}
                     innerDoors={p.innerDoors === true}
                     layer="inset"
                     opening={{ x0, x1, includeFull, zoneId }}
@@ -2980,6 +3499,18 @@ function Front3DView({
                 faces={BETWEEN_FACES}
               />
             </>
+          )}
+          {p.topStyle === 'panel' && (
+            <Board
+              x={T + col.x0}
+              y={topY}
+              w={col.innerW}
+              h={T}
+              d={D}
+              color={wood.rail} pick={`top-${i}`}
+              cam={view}
+              faces={BETWEEN_FACES}
+            />
           )}
           {layout.partitions[i] && layout.partitions[i].riseMm == null && (
             <Board
@@ -3022,7 +3553,7 @@ function Front3DView({
           W={W}
           T={T}
           innerFloorY={innerFloorY}
-          carcassTopY={topY}
+          carcassTopY={frontTopY}
           carcassBotY={botY}
           innerTopY={cavityTopY}
           innerBotY={innerFloorY}
@@ -3032,7 +3563,7 @@ function Front3DView({
           fontScale={fontScale}
           innerDrawerFronts={p.innerDrawerFronts === true}
           pageFrontZ={0}
-          shelfFrontZ={zShelfFront}
+          shelfFrontZ={0}
           innerDoors={p.innerDoors === true}
           layer="overlay"
           openDoors={openDoors}
@@ -3044,6 +3575,7 @@ function Front3DView({
       <>
       <InteriorHeightDimLines
         layout={layout}
+        innerH={m.innerH}
         innerFloorY={innerFloorY}
         T={T}
         fontSize={railFont}
@@ -3231,7 +3763,7 @@ function KitchenWallPreview({
   const shelfHole = wallShelfHole(p, m.innerW, shelfPanelDepth(m.sideD, p.thickness, shelfFrontInsetMm(p)))
 
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <div className={cn('flex flex-col gap-3', className)}>
       <FrontDrawing title="3D Изглед отпред">
           <WallFront3DView
@@ -3342,7 +3874,6 @@ function WallFront3DView({
   const depthMy = depth.y
   const depthRot = depth.rot
   const backMx = coveredTop ? ox + W / 2 : ox + W / 2 + dx
-  const backMy = coveredTop ? floor - font * 0.55 : topY + dy - font * 0.45
   const zShelfFront = shelfFrontInsetMm(p)
   const shelfDepth = shelfPanelDepth(D, T, zShelfFront)
   const innerFloorY = floor - T
@@ -3371,7 +3902,11 @@ function WallFront3DView({
     obstacles: widthAvoid,
     shelves: shelfSeats(layout, T, innerFloorY, zShelfFront),
   })
-  const padB = (marks ? 36 : 16) + doorPad.bottom + (coveredTop ? font * 0.95 : 0) + (marks && widthLabels.outsideRows > 0 ? widthDimPad(small, widthLabels.outsideRows) : 0)
+  const belowRows = marks && widthLabels.outsideRows > 0 ? widthDimPad(small, widthLabels.outsideRows) : 0
+  // With a cabinet on top the overall width moves under this one, below the inner widths, so the
+  // two numbers never sit on each other.
+  const backMy = coveredTop ? floor + belowRows + font * 0.75 : topY + dy - font * 0.45
+  const padB = (marks ? 36 : 16) + doorPad.bottom + (coveredTop ? font * 1.25 : 0) + belowRows
   const vbH = padT + H + padB
   const innerTopY = topY + T
   const wood = p.colors
@@ -3385,20 +3920,7 @@ function WallFront3DView({
     <PlacedSketch frame={frame}>
     <SketchSvg vbW={vbW} vbH={vbH} height={460} label="3D изглед отпред">
       {p.hasBack && (
-        <Board
-          x={T}
-          y={innerTopY}
-          z={D}
-          w={Math.max(1, W - 2 * T)}
-          h={Math.max(1, innerFloorY - innerTopY)}
-          d={1}
-          color={backFill}
-          rearColor={DEFAULT_HARDBOARD_COLOR}
-          cam={view}
-          faces={{ front: true }}
-          strokeWidth={2.4}
-          pick="back"
-        />
+        <NailedBack W={W} y={topY} h={H} z={D} layout={layout} T={T} color={backFill} cam={view} />
       )}
 
       <Board
@@ -3429,8 +3951,8 @@ function WallFront3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={0}
+            fixedD={D}
             shelfHole={shelfHole}
             adjZ={zShelfFront}
             adjD={shelfDepth}
@@ -3454,7 +3976,7 @@ function WallFront3DView({
                   fontScale={fontScale}
                   innerDrawerFronts={p.innerDrawerFronts === true}
                   pageFrontZ={0}
-                  shelfFrontZ={zShelfFront}
+                  shelfFrontZ={0}
                   innerDoors={p.innerDoors === true}
                   layer="inset"
                   opening={{ x0, x1, includeFull, zoneId }}
@@ -3508,7 +4030,7 @@ function WallFront3DView({
           fontScale={fontScale}
           innerDrawerFronts={p.innerDrawerFronts === true}
           pageFrontZ={0}
-          shelfFrontZ={zShelfFront}
+          shelfFrontZ={0}
           innerDoors={p.innerDoors === true}
           layer="overlay"
           openDoors={openDoors}
@@ -3520,6 +4042,7 @@ function WallFront3DView({
       <>
       <InteriorHeightDimLines
         layout={layout}
+        innerH={m.innerH}
         innerFloorY={innerFloorY}
         T={T}
         fontSize={small}
@@ -3686,7 +4209,7 @@ function PlinthBoxPreview({
   frontColor,
   backFill = DEFAULT_HARDBOARD_COLOR,
 }: {
-  typeId: 'nightstand' | 'vanity' | 'section' | 'wardrobe'
+  typeId: 'nightstand' | 'vanity' | 'section' | 'box' | 'wardrobe'
   params: Record<string, unknown>
   className?: string
   showDimLines: boolean
@@ -3696,13 +4219,15 @@ function PlinthBoxPreview({
   frontColor?: string
   backFill?: string
 }) {
-  const topInner = typeId === 'section' || typeId === 'wardrobe'
+  const topInner = typeId === 'section' || typeId === 'wardrobe' || (typeId === 'box' && boxTopInner(params))
   const vanityParsed = typeId === 'vanity' ? parseVanityParams(params) : null
   const p =
     vanityParsed ??
     (typeId === 'wardrobe'
       ? parseWardrobeParams(params)
-      : topInner
+      : typeId === 'box'
+        ? withoutPlinth(parseBoxParams(params))
+        : topInner
         ? parseSectionParams(params)
         : parseNightstandParams(params))
   const opening = vanityParsed ? vanityOpening(vanityParsed) : null
@@ -3749,9 +4274,13 @@ function PlinthBoxPreview({
       : { top: m.frontCoversTop, bottom: m.frontCoversBottom },
   })
   const counts = layoutCounts(layout)
-  const drawerViews = uniqueDrawerViews(p, layout)
+  // Inner drawers behind doors sit back and get the slide that fits, as in the parts list.
+  const innerFit = innerDrawerFit(p, layout.fullDoorCount, sliding ? m.partitionD : m.sideD, p.thickness)
+  const fitted = { ...p, slideLength: innerFit.slideLength }
+  const drawerViews = uniqueDrawerViews(fitted, layout)
   return (
-    <DrawerHardwareContext.Provider value={drawerHardwareValue(p)}>
+    <DrawerHardwareContext.Provider value={drawerHardwareValue(fitted, backFill)}>
+    <InnerDrawerSetbackContext.Provider value={innerFit.setback}>
     <div className={cn('flex flex-col gap-3', className)}>
       <FrontDrawing title="3D Изглед отпред">
           <PlinthBoxFront3DView
@@ -3770,7 +4299,8 @@ function PlinthBoxPreview({
             fascia={fascia}
             boardMirror={parseMirrorSpec(params.boardMirror)}
             dividersToFloor={bottomSpans != null}
-            sketchTitle={typeId === 'vanity' ? 'Тоалетка 3D' : ''}
+            pedestalRails={bottomSpans != null && bottomSpans.length === 2}
+            sketchTitle={typeId === 'vanity' ? 'Тоалетка 3D' : typeId === 'box' ? 'Кутия 3D' : ''}
           />
       </FrontDrawing>
       <ExtraDrawings>
@@ -3808,7 +4338,7 @@ function PlinthBoxPreview({
         )}
         {p.useLegs ? (
           <span style={{ color: colors.leg }}>■ Крачета</span>
-        ) : (
+        ) : p.noBase ? null : (
           <span style={{ color: colors.bottom }}>■ Цокъл</span>
         )}
         {showFronts && layoutHasFronts(layout, sliding && p.doorCount === 2) && (
@@ -3844,8 +4374,15 @@ function PlinthBoxPreview({
               : 'страниците външни на дъното, отворен корпус отгоре'}
       </p>
     </div>
+    </InnerDrawerSetbackContext.Provider>
     </DrawerHardwareContext.Provider>
   )
+}
+
+/** A box standing straight on the floor draws no plinth: its height counts as 0. */
+function withoutPlinth(p: NightstandParams): NightstandParams {
+  if (!p.noBase) return p
+  return { ...p, plinthHeight: p.bottomOver ? 0 : Math.max(0, p.bottomRaise ?? 0) }
 }
 
 function PlinthBoxFront3DView({
@@ -3864,6 +4401,7 @@ function PlinthBoxFront3DView({
   fascia = null,
   boardMirror = null,
   dividersToFloor = false,
+  pedestalRails = false,
   sketchTitle = '',
 }: {
   p: NightstandParams
@@ -3881,6 +4419,8 @@ function PlinthBoxFront3DView({
   fascia?: { x: number; w: number; h: number } | null
   boardMirror?: MirrorSpec | null
   dividersToFloor?: boolean
+  /** Each pedestal is its own box: a front and a back rail on top, between its sides, under the top. */
+  pedestalRails?: boolean
   sketchTitle?: string
 }) {
   const marks = useCabinetMarks()
@@ -3950,9 +4490,8 @@ function PlinthBoxFront3DView({
   const depthMy = depth.y
   const depthRot = depth.rot
   const backMx = coveredTop ? ox + W / 2 : ox + W / 2 + dx
-  const backMy = coveredTop ? floor - font * 0.55 : topY + dy - font * 0.45
   const sideDepthLabel = view.proj(W, sideY + m.sideH * 0.4, zSide + m.sideD / 2)
-  const bottomFrontLabel = p.useLegs
+  const bottomFrontLabel = m.bottomOuter
     ? view.proj(W / 2, bottomY + T / 2, 0)
     : view.proj(T + m.bottomW / 2, bottomY + T / 2, zSide)
   const supportLineX = ox - supportGap
@@ -4047,11 +4586,15 @@ function PlinthBoxFront3DView({
     obstacles: widthAvoid,
     shelves: shelfSeats(layout, T, innerFloorY, zShelfFront),
   })
+  const belowRows = marks && widthLabels.outsideRows > 0 ? widthDimPad(small, widthLabels.outsideRows) : 0
+  // With a cabinet on top the overall width moves under this one, below the inner widths, so the
+  // two numbers never sit on each other.
+  const backMy = coveredTop ? floor + belowRows + font * 0.75 : topY + dy - font * 0.45
   const padB =
     (marks ? Math.max(52, supportFont * 0.85) : 16) +
     doorPad.bottom +
-    (coveredTop ? font * 0.95 : 0) +
-    (marks && widthLabels.outsideRows > 0 ? widthDimPad(small, widthLabels.outsideRows) : 0)
+    (coveredTop ? font * 1.25 : 0) +
+    belowRows
   const vbH = padT + H + padB
   const carcassBotY = floor - supportH
   const frontTopY = coveringTop ? topY + T : topY
@@ -4071,7 +4614,8 @@ function PlinthBoxFront3DView({
     return { a, b, mid }
   })()
 
-  const frame = { ox, top: topY, w: W, h: H, feet: 0, vbW, vbH }
+  const sideFront = hint.depthDelta(zSide)
+  const frame = { ox, top: topY, w: W, h: H, feet: 0, vbW, vbH, frontDx: sideFront.x, frontDy: sideFront.y }
   return (
     <PlacedSketch frame={frame}>
     <SketchSvg vbW={vbW} vbH={vbH} height={460} label={sketchTitle || (topInner ? (p.doorStyle === 'sliding' ? 'Гардероб 3D' : 'Секция 3D') : 'Нощно шкафче 3D')}>
@@ -4108,7 +4652,7 @@ function PlinthBoxFront3DView({
         </>
       )}
 
-      {p.useLegs && (
+      {m.bottomOuter && (
         <Board
           x={0}
           y={bottomY}
@@ -4137,37 +4681,81 @@ function PlinthBoxFront3DView({
         />
       )}
       {fascia && (() => {
-        const boardH = VANITY_MIRROR_BOARD_MM + Math.min(fascia.h, Math.max(T, m.sideH))
-        const glass = boardMirror ? mirrorGlass(W, boardH, boardMirror) : null
+        // Glass only above the top: lower down the board is behind the top and the pedestals.
+        const glass = boardMirror ? mirrorGlass(W, VANITY_MIRROR_BOARD_MM - T, boardMirror) : null
         if (!glass) return null
+        const halo = boardMirror?.halo
+        // Lit from behind, the glass is glued on a second board and stands off by its thickness.
+        const standoff = halo ? T : 0
         return (
+          <>
+          {halo && (
+            <GlowCapture
+              solid={{
+                kind: 'glow',
+                key: 'vanity-mirror',
+                x: glass.x,
+                y: sideY - VANITY_MIRROR_BOARD_MM + glass.y,
+                z: zSide + m.sideD,
+                w: glass.width,
+                h: glass.height,
+                color: MIRROR_HALO_COLOR[halo],
+              }}
+            />
+          )}
+          {halo &&
+            haloParts(
+              { ...glass, y: sideY - VANITY_MIRROR_BOARD_MM + glass.y },
+              zSide + m.sideD,
+              W,
+              T,
+              wood.side,
+              halo,
+              sideY - 250,
+            ).map((part, index) => <CaptureOnly key={`halo-${index}`} solid={part} />)}
+          {/* GlassMania 3 mm; when lit it is glued on the second board, one board thickness off. */}
           <Board
             x={glass.x}
             y={sideY - VANITY_MIRROR_BOARD_MM + glass.y}
-            z={zSide + m.sideD - 6}
+            z={halo ? zSide + m.sideD - standoff - 3 : zSide + m.sideD - 6}
             w={glass.width}
             h={glass.height}
-            d={4}
+            d={halo ? 3 : 4}
             color={MIRROR_GLASS_COLOR}
             cam={view}
             faces={{ front: true }}
             mirrorGlass
           />
+          </>
         )
       })()}
 
+      {p.hasBack && !(backSpans && backSpans.length > 0) && (
+        <NailedBack
+          W={W}
+          y={topY}
+          h={H - (!p.useLegs && !m.noBase ? p.plinthHeight : m.bottomRaise)}
+          z={zSide + m.sideD}
+          layout={layout}
+          T={T}
+          color={backFill}
+          cam={view}
+        />
+      )}
       {p.hasBack &&
-        (backSpans && backSpans.length > 0 ? backSpans : [{ x: T, w: Math.max(1, W - 2 * T) }]).map((span) => (
+        backSpans &&
+        backSpans.length > 0 &&
+        backSpans.map((span) => (
           <Board
             key={`back-${span.x}`}
             x={span.x}
             y={topY + (m.innerTopPanel || m.coveringTop ? T : 0)}
             z={zSide + m.sideD}
             w={Math.max(1, span.w)}
-            h={Math.max(1, (p.useLegs ? H : H - p.plinthHeight) - (m.innerTopPanel || m.coveringTop ? T : 0) - T)}
+            h={Math.max(1, (m.bottomOuter ? H : H - p.plinthHeight) - (m.innerTopPanel || m.coveringTop ? T : 0) - T)}
             d={1}
             color={backFill}
-            rearColor={DEFAULT_HARDBOARD_COLOR}
+            rearColor={HARDBOARD_RAW_COLOR}
             cam={view}
             faces={{ front: true }}
             strokeWidth={2.4}
@@ -4186,7 +4774,39 @@ function PlinthBoxFront3DView({
         cam={view}
         faces={{ right: true }}
       />
-      {!p.useLegs && (
+      {m.noBase && m.bottomRaise > 0 && (
+        <Board
+          x={0}
+          y={floor - m.bottomRaise}
+          z={zSide}
+          w={T}
+          h={m.bottomRaise}
+          d={m.sideD}
+          color={wood.side} pick="side-left"
+          cam={view}
+          faces={{ right: true }}
+          strokeWidth={0}
+        />
+      )}
+      {p.hangers &&
+        [T, W - T - 36].map((x) => (
+          <CaptureOnly
+            key={`hanger-${x}`}
+            solid={{
+              kind: 'box',
+              x,
+              y: leftInnerY,
+              z: zSide + m.sideD - 22,
+              w: 36,
+              h: 62,
+              d: 16,
+              color: SOFT_STEEL,
+              metal: true,
+              assembly: 'detail',
+            }}
+          />
+        ))}
+      {!p.useLegs && !m.noBase && p.plinthHeight > 0 && (
         <>
           {plinthMeetsLeft && (
             <Board
@@ -4200,6 +4820,20 @@ function PlinthBoxFront3DView({
               cam={view}
               faces={{ right: true }}
               strokeWidth={0}
+            />
+          )}
+          {/* The second plinth stands at the back, drawn first so the front one covers it. */}
+          {!bottomSpans && p.plinthCount === 2 && (
+            <Board
+              x={T}
+              y={floor - p.plinthHeight}
+              z={m.backPlinthZ}
+              w={m.plinthLength}
+              h={p.plinthHeight}
+              d={T}
+              color={wood.bottom} pick="plinth"
+              cam={view}
+              faces={{ front: true, top: true }}
             />
           )}
           {!bottomSpans && (
@@ -4242,7 +4876,7 @@ function PlinthBoxFront3DView({
         />
       )}
 
-      {!p.useLegs && (
+      {!m.bottomOuter && (
         <>
           {(!bottomSpans ? [{ x: T, w: m.bottomW }] : []).map((span) => (
             <React.Fragment key={`bottom-${span.x}`}>
@@ -4301,6 +4935,19 @@ function PlinthBoxFront3DView({
               const meetsRight = Math.abs(span.x + span.w - (W - T)) < 1
               return (
                 <React.Fragment key={`bay-base-${span.x}`}>
+                  {p.plinthCount === 2 && (
+                    <Board
+                      x={span.x}
+                      y={floor - p.plinthHeight}
+                      z={m.backPlinthZ}
+                      w={span.w}
+                      h={p.plinthHeight}
+                      d={T}
+                      color={wood.bottom} pick={`plinth-${Math.round(span.x)}`}
+                      cam={view}
+                      faces={{ front: true, top: true, right: !meetsRight, left: !meetsLeft }}
+                    />
+                  )}
                   <Board
                     x={span.x}
                     y={floor - p.plinthHeight}
@@ -4340,6 +4987,32 @@ function PlinthBoxFront3DView({
                     cam={view}
                     faces={{ front: true }}
                   />
+                  {pedestalRails && (
+                    <>
+                      <Board
+                        x={span.x}
+                        y={sideY}
+                        z={zSide + m.sideD - Math.min(p.railWidth, m.sideD / 2)}
+                        w={span.w}
+                        h={T}
+                        d={Math.min(p.railWidth, m.sideD / 2)}
+                        color={wood.rail} pick={`rail-back-${Math.round(span.x)}`}
+                        cam={view}
+                        faces={BETWEEN_FACES}
+                      />
+                      <Board
+                        x={span.x}
+                        y={sideY}
+                        z={zSide}
+                        w={span.w}
+                        h={T}
+                        d={Math.min(p.railWidth, m.sideD / 2)}
+                        color={wood.rail} pick={`rail-front-${Math.round(span.x)}`}
+                        cam={view}
+                        faces={BETWEEN_FACES}
+                      />
+                    </>
+                  )}
                 </React.Fragment>
               )
             })}
@@ -4351,8 +5024,8 @@ function PlinthBoxFront3DView({
             cam={view}
             shelfColor={wood.shelf}
             sideColor={wood.side}
-            fixedZ={zShelfFront}
-            fixedD={shelfDepth}
+            fixedZ={m.sliding ? zPartition : zSide}
+            fixedD={m.sliding ? m.partitionD : m.sideD}
             adjZ={zShelfFront}
             adjD={shelfDepth}
             pinMark={shelfPinMark(vbH)}
@@ -4383,7 +5056,7 @@ function PlinthBoxFront3DView({
                   clearanceBottom={m.sliding ? SLIDING_DRAWER_FROM_BOTTOM_MM : 0}
                   opening={{ x0, x1, includeFull, zoneId }}
                   seatPageZ={m.sliding ? zPartition : zSide}
-                  seatShelfZ={zShelfFront}
+                  seatShelfZ={m.sliding ? zPartition : zSide}
                   hangFromTop={kneeInner}
                 />
                 {showFronts && (
@@ -4403,7 +5076,7 @@ function PlinthBoxFront3DView({
                     insetFronts={m.sliding}
                     innerDrawerFronts={p.innerDrawerFronts === true}
                     pageFrontZ={m.sliding ? zPartition : zSide}
-                    shelfFrontZ={zShelfFront}
+                    shelfFrontZ={m.sliding ? zPartition : zSide}
                     insetFrontZ={
                       m.sliding
                         ? zPartition
@@ -4684,7 +5357,7 @@ function PlinthBoxFront3DView({
           insetFronts={m.sliding}
           innerDrawerFronts={p.innerDrawerFronts === true}
           pageFrontZ={m.sliding ? zPartition : zSide}
-          shelfFrontZ={zShelfFront}
+          shelfFrontZ={m.sliding ? zPartition : zSide}
           insetFrontZ={m.sliding ? zPartition : undefined}
           innerDoors={p.innerDoors === true}
           layer="overlay"
@@ -4699,6 +5372,7 @@ function PlinthBoxFront3DView({
       <>
       <InteriorHeightDimLines
         layout={layout}
+        innerH={m.innerH}
         innerFloorY={innerFloorY}
         T={T}
         fontSize={small}
@@ -4741,6 +5415,27 @@ function PlinthBoxFront3DView({
           shelves={shelfSeats(layout, T, innerFloorY, zShelfFront)}
         />
       )}
+      {subBayRows(layout).map((row) => {
+        // Just under the board above the short dividers: how wide each small opening is, so the
+        // dividers that carry the drawer slides can be set out from the sides.
+        const lineY = innerFloorY - row.y1 + small * 1.05
+        return (
+          <PartitionDimLines
+            key={`sub-bays-${row.y1}`}
+            partitions={[]}
+            leftovers={row.spans}
+            cam={view}
+            innerLeft={T}
+            insideY={lineY}
+            outsideY={lineY}
+            anchorY={lineY}
+            z={zSide}
+            leftoverZ={zSide}
+            fontSize={small}
+            obstacles={widthAvoid}
+          />
+        )
+      })}
       {showOpeningDims && openingHeights.length > 0 && (
         <RemainingHeightDimLines
           spans={openingHeights}
@@ -4846,6 +5541,7 @@ function PlinthBoxFront3DView({
           z1={zSide}
         />
       )}
+      {supportH > 0 && (
       <g stroke={DRAW_DIM} fill={DRAW_DIM}>
         <line
           x1={supportLineX - supportTick}
@@ -4872,6 +5568,7 @@ function PlinthBoxFront3DView({
         />
         <WorldDim label={mm(supportH)} x0={-28} y0={floor - supportH} z0={legZ} x1={-28} y1={floor} z1={legZ} />
       </g>
+      )}
 
       {showDimLines && (
         <g>

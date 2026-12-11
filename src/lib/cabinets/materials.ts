@@ -1,4 +1,4 @@
-import type { BoardKind, Sheet } from '@/types'
+import type { BoardKind, PackingResult, Sheet } from '@/types'
 import { exactMm, formatMm } from '../utils'
 import type { RuleBlock, RuleSection } from './rule-text'
 import { KERF } from '@/lib/packing/types'
@@ -45,6 +45,20 @@ export const EDGING_MINUTES_PER_SHEET = 30
  */
 /** Фуга at the top of a door (and of the topmost front in a stack), mm. */
 export const DOOR_CLEARANCE_TOP = 3
+/** Kitchen base: фуга from the underside of the worktop to the top of the door, mm (default). */
+export const KITCHEN_BASE_DOOR_TOP_GAP = 5
+
+/** Kitchen base фуга under the worktop, from saved params. Older saves get the default. */
+export function kitchenBaseDoorTopGap(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : raw == null || raw === '' ? NaN : Number(raw)
+  if (!Number.isFinite(n) || n < 0) return KITCHEN_BASE_DOOR_TOP_GAP
+  return Math.min(50, Math.round(n * 10) / 10)
+}
+
+/** How much lower than the usual top фуга the fronts of a kitchen base start, mm. */
+export function kitchenBaseFrontTopExtra(raw: unknown): number {
+  return kitchenBaseDoorTopGap(raw) - DOOR_CLEARANCE_TOP
+}
 /** Фуга at the bottom of a door, mm. Door sits at 0 on the opening. */
 export const DOOR_CLEARANCE_BOTTOM = 0
 /** Total side фуга subtracted from each door's share of the width, mm. */
@@ -139,6 +153,27 @@ export function billedSheetCount(
   if (!billWholeSheets) return frac
   const rounded = Math.round(frac * 1e6) / 1e6
   return Math.max(1, Math.ceil(rounded - 1e-9))
+}
+
+/** The cut wastes some board: without a cutting plan, this much more than the bare area is bought. */
+export const SHEET_WASTE_RESERVE = 0.15
+
+/** Sheets of one colour that the cutting plan used, or null when there is no plan. */
+export function plannedSheetCount(plan: PackingResult | null | undefined, finishId?: string | null): number | null {
+  if (!plan || plan.sheets.length === 0) return null
+  const count = finishId === null ? plan.sheets.length : plan.sheets.filter((sheet) => (sheet.finishId ?? undefined) === finishId).length
+  return count > 0 ? count : null
+}
+
+/**
+ * Whole sheets to buy, the same in the deposit and the shopping list: as many as the cutting plan
+ * used, or without a plan the area with 15% for the cut, rounded up.
+ */
+export function sheetsToBuy(usedAreaM2: number, sheetWidth: number, sheetHeight: number, planned: number | null): number {
+  if (planned != null && planned > 0) return planned
+  const frac = sheetFraction(usedAreaM2, sheetWidth, sheetHeight)
+  if (!(frac > 0)) return 0
+  return Math.max(1, Math.ceil(Math.round(frac * (1 + SHEET_WASTE_RESERVE) * 1e6) / 1e6 - 1e-9))
 }
 
 /** Price of used board as a fraction of one full sheet, or of whole bought sheets. */
@@ -250,6 +285,9 @@ export function hardboardCutSize(
   }
 }
 
+/** The back stops this far from each outer edge of the cabinet and from the middle of a joint. */
+export const BACK_EDGE_GAP_MM = 1
+
 /** Nails along the back, every 12 cm. */
 export const BACK_NAIL_SPACING_MM = 120
 /** One hardboard piece stays at most this wide when a divider can take the joint. */
@@ -318,7 +356,12 @@ export function planHardboardBack(input: {
     const pieceW =
       index === spans.length - 1 ? Math.max(0, exactMm(width - used)) : exactMm(span.x1 - span.x0)
     if (index < spans.length - 1) used += pieceW
-    pieces.push({ width: pieceW, height })
+    // The back is nailed over the sides, the top and the bottom, 1 mm in from every edge; where two
+    // pieces meet on a divider each stops 1 mm short of its middle.
+    pieces.push({
+      width: Math.max(1, exactMm(pieceW - 2 * BACK_EDGE_GAP_MM)),
+      height: Math.max(1, exactMm(height - 2 * BACK_EDGE_GAP_MM)),
+    })
   })
   let straightNails = 0
   let jointNails = 0
@@ -400,6 +443,8 @@ export function doorCutRuleNote(opts?: {
   withDrawerGaps?: boolean
   subtractEdge?: boolean
   insetFront?: boolean
+  /** Фуга above the top front when it is not the usual 3 mm (5 mm under a kitchen worktop). */
+  topGap?: number
 }): string {
   const stacked = opts?.withDrawerGaps
     ? `${DRAWER_DOOR_GAP} мм между челата, `
@@ -411,7 +456,7 @@ export function doorCutRuleNote(opts?: {
       ? 'готов размер (само фуги, без махане на кант)'
       : `кант ${DOOR_EDGE_MM} мм от 4 страни`
   return (
-    `фуга ${DOOR_CLEARANCE_TOP} мм отгоре` +
+    `фуга ${opts?.topGap ?? DOOR_CLEARANCE_TOP} мм отгоре` +
     (DOOR_CLEARANCE_BOTTOM > 0 ? `, ${DOOR_CLEARANCE_BOTTOM} мм отдолу` : ', долу на 0') +
     `, ${stacked}странично ${gap} мм общо (${each} мм отляво и отдясно), ${edgeBit}`
   )
@@ -492,6 +537,38 @@ export function equalDrawerFrontHeights(
   const base = Math.floor(available / n)
   const rem = available - base * n
   return Array.from({ length: n }, (_, i) => base + (i < rem ? 1 : 0))
+}
+
+/** A drawer front is never made lower than this when the others are spread out. */
+export const MIN_SPREAD_DRAWER_FRONT_MM = 40
+
+/**
+ * The fronts the person fixed keep their height; the opening that is left (after the top фуга,
+ * the gaps between fronts and the bottom one) is shared out equally among the others, integer mm,
+ * the spare millimetres to the topmost. Null when nothing is free to change, or the fixed fronts
+ * leave too little for the others.
+ */
+export function fillDrawerFrontHeights(
+  frontHeight: number,
+  heights: number[],
+  locked: boolean[],
+  clearanceBottom = DOOR_CLEARANCE_BOTTOM,
+): number[] | null {
+  const n = heights.length
+  if (n < 1) return []
+  const free = heights.map((_, i) => i).filter((i) => !locked[i])
+  if (free.length === 0) return null
+  const fixed = heights.reduce((sum, h, i) => sum + (locked[i] ? h : 0), 0)
+  const left = drawerFrontFillMm(frontHeight, n, clearanceBottom) - fixed
+  const base = Math.floor(left / free.length)
+  if (base < MIN_SPREAD_DRAWER_FRONT_MM) return null
+  let spare = left - base * free.length
+  return heights.map((h, i) => {
+    if (locked[i]) return h
+    const extra = spare > 0 ? 1 : 0
+    spare -= extra
+    return base + extra
+  })
 }
 
 export function drawerFrontsAreEven(
@@ -696,7 +773,7 @@ export function drawerRuleSection(): RuleSection {
           `При плавно прибиране вътрешните страници са с ${SOFT_INNER_RAIL_HEIGHT_DROP} мм по-ниски, а дължината е водачът минус ${SOFT_SLIDE_OUTER_RAIL_SHORTEN} мм.` +
             (soft ? ` Същият пример: страница ${formatMm(soft.outer.height)} × ${formatMm(soft.outer.width)} мм, вътре ${formatMm(soft.inner.height)} × ${formatMm(soft.inner.width)} мм.` : ''),
           `Отстъп от страницата на шкафа: ${formatMm(ROLLER_SLIDE_SIDE_GAP)} мм от всяка страна при ролкови, ${SOFT_SLIDE_SIDE_GAP} мм при плавно.`,
-          `${SLIDES_PER_DRAWER} водача на чекмедже.`,
+          `${SLIDES_PER_DRAWER} водача на чекмедже: в списъците 1 бр. = 1 чифт.`,
           `Винтчета при ролкови: ${SCREWS_35X20_PER_DRAWER_NORMAL} бр. 3,5×20 на чекмедже. При плавно: ${SCREWS_4X16_PER_DRAWER_SOFT} бр. 4×16 и ${SCREWS_35X16_PER_DRAWER_SOFT} бр. 3,5×16.`,
           `${HANDLES_PER_DRAWER} дръжка на чекмедже и ${HANDLES_PER_DOOR} на врата, ако дръжките са включени.`,
         ].filter((line) => line !== ''),
