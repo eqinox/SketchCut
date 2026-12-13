@@ -31,6 +31,7 @@ import {
   spanDoorHingeLines,
   withAttachments,
   type AttachedCabinet,
+  paramsWithSpanHinges,
 } from '@/lib/cabinets/compose'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import { billSpanDoorHandles } from '@/lib/cabinets/fronts'
@@ -1912,6 +1913,16 @@ function CabinetDialogForm({
   const [handleSku, setHandleSku] = useState<PullSku>(initialFittings.handleSku ?? 'normal')
   const [handleOverrides, setHandleOverrides] = useState<Record<string, PullSku>>(initialFittings.handleOverrides ?? {})
   const [slideKind, setSlideKind] = useState<SlideKind>(parseSlideKind(initialFittings.slideKind))
+  // The main cabinet of a combination carries the doors over both boxes, even opened on its own.
+  const carriesSpanDoors = useMemo(
+    () => !!editing && Array.isArray(paramsWithSpanHinges(editing, projectCabinets).spanDoorHingeLines),
+    [editing, projectCabinets],
+  )
+  // This cabinet's own hinges; empty keeps the choice in Настройки.
+  const [hingeKind, setHingeKind] = useState<'' | 'soft' | 'normal'>(() => {
+    const kind = editing?.params.hingeKind
+    return kind === 'soft' || kind === 'normal' ? kind : ''
+  })
   /** How hard it is to measure where the drawer fronts come: sets the time for marking the slides. */
   const [drawerMeasureLevel, setDrawerMeasureLevel] = useState<DrawerMeasureLevel>(
     parseDrawerMeasureLevel((editing?.params as Record<string, unknown> | undefined)?.drawerMeasureLevel),
@@ -2308,12 +2319,14 @@ function CabinetDialogForm({
       ...builtParams,
       ...(shelfPinColorId !== DEFAULT_SHELF_PIN_COLOR ? { shelfPinColor: shelfPinColorId } : {}),
       ...(spanHingeLines.length > 0 ? { spanDoorHingeLines: spanHingeLines } : {}),
+      // Added after the type's own check of the settings, which keeps only what it knows.
+      ...(hingeKind ? { hingeKind } : {}),
       ...(Object.keys(pieceFinishes).length > 0 ? { pieceFinishes } : {}),
       ...(carcassFinishId ? { carcassFinishId } : {}),
       ...(frontFinishId ? { frontFinishId } : {}),
       ...(stampAttached && attached.length > 0 ? { attached } : {}),
     }),
-    [builtParams, shelfPinColorId, spanHingeLines, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
+    [builtParams, shelfPinColorId, spanHingeLines, hingeKind, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
   )
 
   const qty = Math.max(1, parseInt(quantity, 10) || 1)
@@ -7048,6 +7061,44 @@ function CabinetDialogForm({
                 cutFromOneBoard,
                 adjacentCombine,
               )}
+            </p>
+          </FormSection>
+        )}
+
+        {(counts.doorCount > 0 || spanHingeLines.length > 0 || carriesSpanDoors) && (
+          <FormSection
+            defaultOpen={false}
+            title="Панти"
+            summary={
+              hingeKind === 'soft'
+                ? 'Плавно прибиране'
+                : hingeKind === 'normal'
+                  ? 'Нормални'
+                  : `Както в Настройки: ${settings.hardware.useNormalHinge ? 'нормални' : 'плавно прибиране'}`
+            }
+          >
+            <div className="mt-1 flex flex-wrap gap-2">
+              {(
+                [
+                  ['', `Както в Настройки (${settings.hardware.useNormalHinge ? 'нормални' : 'плавно'})`],
+                  ['soft', 'Плавно прибиране'],
+                  ['normal', 'Нормални'],
+                ] as const
+              ).map(([kind, label]) => (
+                <Button
+                  key={kind || 'settings'}
+                  type="button"
+                  size="sm"
+                  variant={hingeKind === kind ? 'default' : 'outline'}
+                  onClick={() => setHingeKind(kind)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+              Само за този шкаф (и общите врати, ако е главният в комбинация). Цената на пантата е от Настройки.
+              С плавно прибиране вратата в 3D довлиза меко, нормалната затваря направо.
             </p>
           </FormSection>
         )}

@@ -1,3 +1,4 @@
+import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CabinetPreview } from '@/components/CabinetPreview'
 import { Board, DecorSheetContext, createDrawCam } from '@/lib/cabinets/draw-3d'
@@ -102,10 +103,13 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
       const key = spanDoorKey(index, leaf)
       const chosen = hinges[key]
       const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
+      // Each leaf is cut 3 mm narrower than its share: 1.5 mm of fuga on each side, so two leaves
+      // (and the mirrors on them) stand 3 mm apart.
       const x = box.x + leaf * leafW
-      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
+      const w = leafW - 2 * DOOR_SIDE_GAP_EACH
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
       const sku = glass && mirrorLeavesNoPull(mirror) ? 'none' : handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`)
-      doors.push({ x, y: box.y, w: leafW, h: box.h, at, sku, glass })
+      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, at, sku, glass })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
@@ -166,7 +170,7 @@ function NeighborCapture({
                 color={group.doorColor}
                 cam={createDrawCam({ ox: 0, oy: 0 })}
                 faces={{ front: true, top: true, right: true }}
-                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
+                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x - DOOR_SIDE_GAP_EACH)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
               />,
               ...(door.glass
                 ? [

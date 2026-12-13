@@ -1,3 +1,6 @@
+import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
+import { SoftHingesContext, softHinges } from '@/lib/cabinets/soft-hinges'
+import { loadSettings } from '@/lib/settings'
 import { useCallback, useContext, useState, type CSSProperties, type ReactNode } from 'react'
 import { CabinetPreview, DrawFrameContext, FRONT_FILL, GroupedPreviewContext } from '@/components/CabinetPreview'
 import { CapturedModel } from '@/components/CabinetModel'
@@ -142,7 +145,8 @@ function SpanLeaf({
 }) {
   const cam = createDrawCam({ ox, oy })
   const pulls = useContext(PullChoiceContext)
-  const pullKey = `span:${Math.round(x)}:${Math.round(y)}`
+  // The key is the leaf's share, before its fuga: the same key the room and the price use.
+  const pullKey = `span:${Math.round(x - DOOR_SIDE_GAP_EACH)}:${Math.round(y)}`
   const sku = pulls?.skuFor(pullKey) ?? 'none'
   // In 3D every door is the hinged door, so it opens on a click and carries its mirror.
   if (open || model) {
@@ -281,8 +285,11 @@ export function CabinetGroupView({
       // The handle sits away from the hinges; a middle door keeps its centred handle unless turned.
       const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
       const hinge = chosen ?? usualHingeSide(leaf, leaves, true)
-      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
-      spans.push({ x: box.x + leaf * leafW, y: box.y, w: leafW, h: box.h, at, hinge, glass, noPull: mirrorLeavesNoPull(mirror), id: key })
+      // Each leaf is cut 3 mm narrower than its share: 1.5 mm of fuga on each side, so two leaves
+      // (and the mirrors on them) stand 3 mm apart.
+      const w = leafW - 2 * DOOR_SIDE_GAP_EACH
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
+      spans.push({ x: box.x + leaf * leafW + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, at, hinge, glass, noPull: mirrorLeavesNoPull(mirror), id: key })
     }
   })
   const hostHidesDoors = spans.length > 0
@@ -351,6 +358,8 @@ export function CabinetGroupView({
       ))}
       {model && (
         <PullChoiceContext.Provider value={pullChoiceFrom(host.params)}>
+          {/* The doors over both boxes hang on the main cabinet's hinges: soft or plain, as it says. */}
+          <SoftHingesContext.Provider value={softHinges(host.params, loadSettings().useNormalHinge)}>
           <DecorTextureProvider entries={doorDecor}>
             {spans.map((door) => (
               <SpanLeaf
@@ -372,6 +381,7 @@ export function CabinetGroupView({
               />
             ))}
           </DecorTextureProvider>
+          </SoftHingesContext.Provider>
         </PullChoiceContext.Provider>
       )}
     </>

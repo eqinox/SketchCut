@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Blinds,
   ChevronDown,
-  DoorClosed,
-  DoorOpen,
   FileText,
   Footprints,
   GripHorizontal,
@@ -44,11 +42,9 @@ import { colorsInUse, PLAIN_BOARD, type ColorUse } from '@/lib/project-colors'
 import { applyVariant, variantFinishIds, variantMatches } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from '@/lib/room-share'
-import type { RoomStudio } from '@/lib/view3d/room-photo'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { cn } from '@/lib/utils'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
-import { PhotoShotButton } from '@/components/PhotoShot'
 import { ShoppingListView } from '@/components/ShoppingListView'
 import { PullBadge, PullCatalog } from '@/components/PullPicker'
 import { OfferView } from '@/components/OfferView'
@@ -204,7 +200,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     return [...share.finishes, ...extraFinishes.filter((finish) => !known.has(finish.id))]
   }, [share.finishes, extraFinishes])
 
-  const [studio, setStudio] = useState<RoomStudio | null>(null)
   const [walk, setWalk] = useState(true)
   const [lampOn, setLampOn] = useState(true)
   // A new quality builds the 3D room again from the start.
@@ -214,7 +209,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const [blindsDown, setBlindsDown] = useState(true)
   const [panel, setPanel] = useState<Panel>(null)
   const [openGroup, setOpenGroup] = useState<string | null>(null)
-  const [anyOpen, setAnyOpen] = useState(false)
   const [full, setFull] = useState(false)
   // The welcome card that invites the client to try other colours: once per link on this device
   // (the preview shows it every time, so the owner sees what the client will see).
@@ -237,26 +231,13 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const boardPrice = (finishId: string) =>
     pricing ? sheetForFinish(pricing.sheets, finishId, [...(pricing.hardware?.boardFinishes ?? []), ...finishes]).priceEur : null
 
-  // Whether any door is open, for the one button that opens or shuts them all.
-  useEffect(() => {
-    if (!studio) return
-    const read = () => setAnyOpen(studio.fronts().some((front) => front.open))
-    read()
-    return studio.subscribe(read)
-  }, [studio])
-
   useEffect(() => {
     const onChange = () => setFull(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
   }, [])
 
-  const toggleAll = () => {
-    if (!studio) return
-    studio.setAllFronts(!anyOpen)
-  }
-
-  // Quick keys on a computer: L lamp, N day or night, O doors. Esc closes an open panel.
+  // Quick keys on a computer: L lamp, N day or night. Esc closes an open panel.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -264,7 +245,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (event.code === 'KeyL') setLampOn((on) => !on)
       else if (event.code === 'KeyN') setNight((on) => !on)
-      else if (event.code === 'KeyO') toggleAll()
       else if (event.key === 'Escape' && !document.pointerLockElement && !walkJustUnlocked()) setPanel(null)
     }
     window.addEventListener('keydown', onKey)
@@ -368,7 +348,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         open={menu === 'settings'}
         onOpenChange={(open) => setMenu(open ? 'settings' : null)}
         label="Настройки"
-        title="Лампа, ден или нощ, щори, снимка, графика"
+        title="Лампа, ден или нощ, щори, графика"
         icon={<Settings2 className="h-4 w-4" />}
       >
         <BarButton wide on={lampOn} label="Лампа" title="Лампата на тавана (L)" onClick={() => setLampOn((on) => !on)}>
@@ -386,7 +366,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         >
           <Blinds className="h-4 w-4" />
         </BarButton>
-        <PhotoShotButton getStudio={() => studio} className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm" />
         <GraphicsQualityButton className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] whitespace-nowrap text-white hover:bg-white/15 disabled:opacity-60 md:px-2.5 md:py-2 md:text-sm" />
       </BarMenu>
       <BarMenu
@@ -394,7 +373,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         onOpenChange={(open) => setMenu(open ? 'changes' : null)}
         label="Смени"
         alignRight
-        title="Варианти, цветове, дръжки, врати и чекмеджета"
+        title="Варианти, цветове, дръжки, панти и водачи"
         icon={<Palette className="h-4 w-4" />}
         on={panel === 'variants' || panel === 'colors' || panel === 'handles' || panel === 'shopping'}
         glow={!triedColors && (variants.length > 0 || groups.length > 0) && !panel}
@@ -429,15 +408,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         )}
         <BarButton wide on={panel === 'handles'} label="Дръжки" onClick={() => openPanel('handles')}>
           <GripHorizontal className="h-4 w-4" />
-        </BarButton>
-        <BarButton
-          wide
-          on={anyOpen}
-          label={anyOpen ? 'Затвори всички' : 'Отвори всички'}
-          title="Всички врати и чекмеджета (O). Всяка врата се отваря и с клик или докосване."
-          onClick={toggleAll}
-        >
-          {anyOpen ? <DoorOpen className="h-4 w-4" /> : <DoorClosed className="h-4 w-4" />}
         </BarButton>
         {share.shopping && (
           <BarButton
@@ -688,7 +658,6 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           heightClass="h-full"
           lighting={{ lamp: lampOn, night, blinds: blindsDown }}
           walk={walk}
-          onStudio={setStudio}
           sizes={false}
           photoButton={false}
         />

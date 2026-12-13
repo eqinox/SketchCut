@@ -3,6 +3,7 @@ import { CabinetPreview } from '@/components/CabinetPreview'
 import { HINGE_OPEN_3D_DEG } from '@/lib/cabinets/draw-3d'
 import { softHinges } from '@/lib/cabinets/soft-hinges'
 import { loadSettings } from '@/lib/settings'
+import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
 import { hingeOffsetsFromTop } from '@/lib/cabinets/hardware'
 import {
   DrawPlaceContext,
@@ -157,7 +158,7 @@ function SpanDoor({
   door,
   color,
 }: {
-  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean }
+  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number }
   color: string
 }) {
   const glass = door.glass
@@ -175,7 +176,7 @@ function SpanDoor({
     openDeg: HINGE_OPEN_3D_DEG,
     color,
     hingeFromTop: hingeOffsetsFromTop(door.h),
-    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.x)}:${Math.round(door.y)}`, sku },
+    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.pullX)}:${Math.round(door.y)}`, sku },
     ...(glass ? { mirror: { x: glass.x, y: glass.y, width: glass.width, height: glass.height } } : {}),
     ...(door.soft ? { soft: true } : {}),
   })
@@ -205,7 +206,7 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
   const handles = pullChoiceFrom(host.params)
   const mirror = parseMirrorSpec(host.params.doorMirror)
   const hinges = parseDoorHinges(host.params.doorHinges)
-  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean }[] = []
+  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number }[] = []
   const soft = softHinges(host.params, loadSettings().useNormalHinge)
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest)
@@ -215,9 +216,12 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
     for (let leaf = 0; leaf < leaves; leaf++) {
       const key = spanDoorKey(index, leaf)
       const hinge = hinges[key] ?? usualHingeSide(leaf, leaves, true)
+      // Each leaf is cut 3 mm narrower than its share: 1.5 mm of fuga on each side, so two leaves
+      // (and the mirrors on them) stand 3 mm apart.
       const x = box.x + leaf * leafW
-      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(leafW, box.h, mirror) : null
-      doors.push({ x, y: box.y, w: leafW, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror), soft })
+      const w = leafW - 2 * DOOR_SIDE_GAP_EACH
+      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
+      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror), soft, pullX: x })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
