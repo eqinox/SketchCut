@@ -29,9 +29,11 @@ export type ClientOptions = {
   showShoppingList?: boolean
   /** An offer: materials, deposit, work, total and lead time. */
   showOffer?: boolean
+  /** Each cabinet's price, written over it in the 3D room. */
+  showCabinetPrices?: boolean
 }
 
-export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false, showShoppingList: false, showOffer: false }
+export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false, showShoppingList: false, showOffer: false, showCabinetPrices: false }
 
 /** What the price is worked out from. Sent with the link only when a price is shown. */
 export type SharePricing = {
@@ -141,9 +143,9 @@ export function buildRoomShare(
     }
   }
   let pricing: SharePricing | undefined
-  if (owner && (client.showPrice || client.showBoardPrice)) {
+  if (owner && (client.showPrice || client.showBoardPrice || client.showCabinetPrices)) {
     pricing = { sheets: owner.sheets.map((sheet) => ({ ...sheet })) }
-    if (client.showPrice) {
+    if (client.showPrice || client.showCabinetPrices) {
       pricing.hardware = {
         ...owner.hardware,
         // Only the colours, not their photos: the link stays small.
@@ -282,6 +284,7 @@ function parseClientOptions(raw: unknown): ClientOptions {
     showBoardPrice: row.showBoardPrice === true,
     showShoppingList: row.showShoppingList === true,
     showOffer: row.showOffer === true,
+    showCabinetPrices: row.showCabinetPrices === true,
   }
 }
 
@@ -317,7 +320,7 @@ export function parseRoomShare(raw: unknown): RoomShare | null {
     cabinets,
     finishes: parseBoardFinishes(row.finishes),
     client,
-    pricing: client.showPrice || client.showBoardPrice ? parsePricing(row.pricing) : undefined,
+    pricing: client.showPrice || client.showBoardPrice || client.showCabinetPrices ? parsePricing(row.pricing) : undefined,
     shopping: client.showShoppingList ? parseShoppingList(row.shopping) : undefined,
     offer: client.showOffer ? parseOffer(row.offer) : undefined,
   }

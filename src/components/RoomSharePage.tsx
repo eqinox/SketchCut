@@ -41,6 +41,7 @@ import {
 import { colorsInUse, PLAIN_BOARD, type ColorUse } from '@/lib/project-colors'
 import { applyVariant, variantFinishIds, variantMatches } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
+import { cabinetSharePrices } from '@/lib/cabinet-share-prices'
 import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from '@/lib/room-share'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { cn } from '@/lib/utils'
@@ -228,6 +229,20 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const showBoardPrice = share.client.showBoardPrice && !!pricing
   const basePrice = useMemo(() => priceFor(base, canPrice ? pricing : undefined), [base, canPrice, pricing])
   const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined), [cabinets, canPrice, pricing])
+  // Each cabinet's share of the total, over it in the 3D room, when the workshop allows it.
+  const canCabinetPrice = share.client.showCabinetPrices === true && !!pricing?.hardware && !!pricing.assemblyTime
+  const priceTags = useMemo(() => {
+    if (!canCabinetPrice) return undefined
+    const placedIds = share.room.pieces.map((piece) => piece.cabinetId)
+    const each = cabinetSharePrices(placedIds, cabinets, (list) => priceFor(list, pricing))
+    const tags: Record<string, string> = {}
+    for (const [id, { eur, copies }] of each) {
+      const cabinet = cabinets.find((row) => row.id === id)
+      const money = copies > 1 ? `${copies} × ${formatEur(eur)}` : formatEur(eur)
+      tags[id] = cabinet ? `${cabinet.name} · ${money}` : money
+    }
+    return tags
+  }, [canCabinetPrice, share.room.pieces, cabinets, pricing])
   const boardPrice = (finishId: string) =>
     pricing ? sheetForFinish(pricing.sheets, finishId, [...(pricing.hardware?.boardFinishes ?? []), ...finishes]).priceEur : null
 
@@ -660,6 +675,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           walk={walk}
           sizes={false}
           photoButton={false}
+          tags={priceTags}
         />
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:flex-nowrap">
           {bar}

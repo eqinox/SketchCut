@@ -101,6 +101,8 @@ export type RoomPlacement = {
    * `detail`: every size from the drawing, for the cabinet being edited. `none`: nothing.
    */
   dims?: 'outer' | 'detail' | 'none'
+  /** A short note written over the cabinet, such as its price for the client. */
+  tag?: string
 }
 
 export type RoomFront = {
@@ -1546,6 +1548,18 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (piece.size && turn === 0) pz = piece.y + span.d - line.max.z
     if (piece.size && turn === 1) px = piece.x + span.w - line.max.x
     stand.position.set(px, piece.lift + 1 - bounds.min.y, pz)
+    if (piece.tag && !outer.isEmpty()) {
+      const el = document.createElement('div')
+      el.textContent = piece.tag
+      el.style.cssText =
+        'color:#fff;background:rgba(23,23,23,.86);font:600 12px/1.25 system-ui,sans-serif;padding:3px 8px;' +
+        'border-radius:999px;white-space:nowrap;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.35)'
+      const tag = new CSS2DObject(el)
+      const mid = outer.getCenter(new Vector3())
+      tag.position.set(mid.x, outer.max.y + 90, mid.z)
+      stand.add(tag)
+      bin.push({ dispose: () => el.remove() })
+    }
     const dims = piece.dims ?? 'outer'
     if (dims === 'detail') {
       addDimensions(root, solids, bin)

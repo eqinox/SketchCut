@@ -51,6 +51,7 @@ export function RoomLink({
   const [showBoardPrice, setShowBoardPrice] = useState(false)
   const [showShoppingList, setShowShoppingList] = useState(false)
   const [showOffer, setShowOffer] = useState(false)
+  const [showCabinetPrices, setShowCabinetPrices] = useState(false)
   const [daysOpen, setDaysOpen] = useState(false)
   const placed = room.pieces.length > 0
 
@@ -60,7 +61,7 @@ export function RoomLink({
     setNote('')
     setUrl('')
     try {
-      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer }, pricing)
+      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer, showCabinetPrices }, pricing)
       const result = await publishRoomShare(userId, share)
       setUrl(result.url)
       try {
@@ -80,7 +81,7 @@ export function RoomLink({
   const preview = () => {
     if (!placed) return
     try {
-      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer }, pricing))
+      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer, showCabinetPrices }, pricing))
       window.open(address, '_blank', 'noopener')
     } catch {
       setNote('Прегледът не се отвори.')
@@ -123,6 +124,16 @@ export function RoomLink({
             onChange={(event) => setShowBoardPrice(event.target.checked)}
           />
           Клиентът вижда цената на плочата, когато сменя цвета
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            className="h-4 w-4"
+            checked={showCabinetPrices}
+            disabled={!pricing}
+            onChange={(event) => setShowCabinetPrices(event.target.checked)}
+          />
+          Клиентът вижда цената на всеки шкаф над него в 3D
         </label>
         <label className="flex items-center gap-2">
           <input

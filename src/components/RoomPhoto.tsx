@@ -265,7 +265,10 @@ export function RoomPhoto({
   onSelectOpening,
   editOpenings = false,
   photoButton = true,
+  tags,
 }: {
+  /** A note over each cabinet, by cabinet id (the client's link: its price). */
+  tags?: Readonly<Record<string, string>>
   /** The „Снимка“ button over the picture. Off where the page has its own. */
   photoButton?: boolean
   room: RoomPlan
@@ -455,11 +458,12 @@ export function RoomPhoto({
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
           dims: sizes ? ('outer' as const) : ('none' as const),
+          ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
         }
       }),
       sheets,
     )
-  }, [room, placed, packs, sheets, sizes])
+  }, [room, placed, packs, sheets, sizes, tags])
 
   useEffect(() => {
     const studio = studioRef.current
