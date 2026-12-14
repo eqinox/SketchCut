@@ -1157,7 +1157,19 @@ type HeightDimPlace = {
   offsetMm: number
   originZ: number
   endZ: number
+  /**
+   * Depth whose height the end takes, when it is not where the line stands: a top that covers
+   * the sides sticks out in front, and the size starts at its front edge.
+   */
+  originYZ?: number
+  endYZ?: number
   inside?: boolean
+}
+
+/** Where one end of a height size is drawn: on its line, at the height of the board it reaches. */
+function heightDimEnd(cam: ReturnType<typeof createDrawCam>, x: number, y: number, z: number, yz?: number) {
+  const at = cam.proj(x, y, z)
+  return yz == null ? at : { x: at.x, y: cam.proj(x, y, yz).y }
 }
 
 /** A middle shelf is stored with offset 0 so it stays centered. The line shows the real gap. */
@@ -1168,7 +1180,14 @@ function fixedShelfDimMm(s: InteriorLayout['shelves'][number]): number {
 
 function heightDimSpecs(
   layout: InteriorLayout,
-  opts: { originZ: number; shelfZ: number; railZ: number; shiftRightColumns?: Set<number> },
+  opts: {
+    originZ: number
+    shelfZ: number
+    railZ: number
+    shiftRightColumns?: Set<number>
+    /** Underside of a top that covers the sides (inner-floor height) and the depth of its front. */
+    top?: { y: number; z: number }
+  },
 ): HeightDimPlace[] {
   const dims: HeightDimPlace[] = []
   layout.shelves.forEach((s, i) => {
@@ -1224,6 +1243,13 @@ function heightDimSpecs(
         })
       }
     })
+  }
+  const top = opts.top
+  if (top) {
+    for (const d of dims) {
+      if (Math.abs(d.y0 - top.y) < 0.5) d.originYZ = top.z
+      if (Math.abs(d.y1 - top.y) < 0.5) d.endYZ = top.z
+    }
   }
   // The same size at the same height in another column is written once: the left one says it.
   return dims.filter(
@@ -1287,6 +1313,7 @@ function InteriorHeightDimLines({
   shelfZ = 0,
   railZ = 0,
   innerH,
+  topFace,
 }: {
   layout: InteriorLayout
   innerFloorY: number
@@ -1296,6 +1323,8 @@ function InteriorHeightDimLines({
   originZ?: number
   shelfZ?: number
   railZ?: number
+  /** A top that covers the sides: sizes from it start at its front edge. */
+  topFace?: { y: number; z: number }
   /** Inner height of the carcass: a divider with no other height beside it gets its own. */
   innerH?: number
 }) {
@@ -1306,6 +1335,7 @@ function InteriorHeightDimLines({
     shelfZ,
     railZ,
     shiftRightColumns: columnsWithDrawers(layout),
+    top: topFace,
   })
   // A divider tells its height only when nothing in the openings beside it already does.
   const dividerDims: HeightDimPlace[] = []
@@ -1333,8 +1363,8 @@ function InteriorHeightDimLines({
     <>
       {specs.map((d) => {
         const worldX = xs.get(d.id) ?? worldX0
-        const a = cam.proj(worldX, innerFloorY - d.y0, d.originZ)
-        const b = cam.proj(worldX, innerFloorY - d.y1, d.endZ)
+        const a = heightDimEnd(cam, worldX, innerFloorY - d.y0, d.originZ, d.originYZ)
+        const b = heightDimEnd(cam, worldX, innerFloorY - d.y1, d.endZ, d.endYZ)
         const labelFont = d.id.startsWith('rail-') ? Math.max(18, fontSize * 0.58) : fontSize
         return (
           <g key={d.id} stroke={DRAW_DIM} fill={DRAW_DIM}>
@@ -1665,6 +1695,7 @@ function heightDimBoxes(
   originZ = 0,
   shelfZ = 0,
   railZ = 0,
+  topFace?: { y: number; z: number },
 ): DimBox[] {
   const worldX0 = T + Math.max(28, fontSize * 0.32)
   const specs = heightDimSpecs(layout, {
@@ -1672,12 +1703,13 @@ function heightDimBoxes(
     shelfZ,
     railZ,
     shiftRightColumns: columnsWithDrawers(layout),
+    top: topFace,
   })
   const xs = placeHeightDimX(specs, layout.columns, worldX0, fontSize)
   return specs.map((d) => {
     const worldX = xs.get(d.id) ?? worldX0
-    const a = cam.proj(worldX, innerFloorY - d.y0, d.originZ)
-    const b = cam.proj(worldX, innerFloorY - d.y1, d.endZ)
+    const a = heightDimEnd(cam, worldX, innerFloorY - d.y0, d.originZ, d.originYZ)
+    const b = heightDimEnd(cam, worldX, innerFloorY - d.y1, d.endZ, d.endYZ)
     const labelFont = d.id.startsWith('rail-') ? Math.max(18, fontSize * 0.58) : fontSize
     return dimLabelBox((a.x + b.x) / 2, (a.y + b.y) / 2, mm(d.offsetMm), labelFont, true)
   })
@@ -4530,7 +4562,7 @@ function PlinthBoxFront3DView({
     ? view.proj(T + m.innerW * 0.55, bottomY - 8, zSide + SLIDING_LOWER_TRACK_INSET_MM / 2)
     : null
   const widthAvoidBase = [
-    ...heightDimBoxes(layout, innerFloorY, T, small, view, shelfDimZ, shelfDimZ, zSide),
+    ...heightDimBoxes(layout, innerFloorY, T, small, view, shelfDimZ, shelfDimZ, zSide, coveringTop ? { y: m.innerH, z: 0 } : undefined),
     ...(showOpeningDims
       ? openingHeights.map((s) => {
           const x = T + (s.x0 + s.x1) / 2
@@ -4905,6 +4937,12 @@ function PlinthBoxFront3DView({
                 cam={view}
                 faces={{ front: true }}
               />
+              {/* The bottom's back edge, across to the right side: the top face is drawn without lines. */}
+              {(() => {
+                const a = view.proj(span.x, bottomY, zSide + m.bottomD)
+                const b = view.proj(span.x + span.w, bottomY, zSide + m.bottomD)
+                return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={DRAW_STROKE} strokeWidth={1.1} />
+              })()}
             </React.Fragment>
           ))}
         </>
@@ -5382,6 +5420,7 @@ function PlinthBoxFront3DView({
         originZ={m.sliding ? zShelfFront : zSide}
         shelfZ={m.sliding ? zShelfFront : zSide}
         railZ={zSide}
+        topFace={coveringTop ? { y: m.innerH, z: 0 } : undefined}
       />
       {(layout.partitions.length > 0 || doorWidthSpans.length > 0) && (
         <PartitionDimLines
