@@ -40,8 +40,7 @@ import {
 } from '@/lib/kronospan-color'
 import { colorsInUse, PLAIN_BOARD, type ColorUse } from '@/lib/project-colors'
 import { applyVariant, variantFinishIds, variantMatches } from '@/lib/color-variants'
-import { projectPriceEur } from '@/lib/project-price'
-import { cabinetSharePrices } from '@/lib/cabinet-share-prices'
+import { cabinetPricesEur, projectPriceEur } from '@/lib/project-price'
 import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from '@/lib/room-share'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { cn } from '@/lib/utils'
@@ -229,17 +228,23 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const showBoardPrice = share.client.showBoardPrice && !!pricing
   const basePrice = useMemo(() => priceFor(base, canPrice ? pricing : undefined), [base, canPrice, pricing])
   const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined), [cabinets, canPrice, pricing])
-  // Each cabinet's share of the total, over it in the 3D room, when the workshop allows it.
+  // Each cabinet's own price for one copy (as under „По шкафове“), over it in the 3D room, when the workshop allows it.
   const canCabinetPrice = share.client.showCabinetPrices === true && !!pricing?.hardware && !!pricing.assemblyTime
   const priceTags = useMemo(() => {
     if (!canCabinetPrice) return undefined
-    const placedIds = share.room.pieces.map((piece) => piece.cabinetId)
-    const each = cabinetSharePrices(placedIds, cabinets, (list) => priceFor(list, pricing))
+    if (!pricing?.hardware || !pricing.assemblyTime) return undefined
+    const each = cabinetPricesEur(
+      cabinets,
+      pricing.sheets,
+      { hardware: pricing.hardware, assemblyTime: pricing.assemblyTime },
+      pricing.dailyRateEur ?? 0,
+    )
     const tags: Record<string, string> = {}
-    for (const [id, { eur, copies }] of each) {
-      const cabinet = cabinets.find((row) => row.id === id)
-      const money = copies > 1 ? `${copies} × ${formatEur(eur)}` : formatEur(eur)
-      tags[id] = cabinet ? `${cabinet.name} · ${money}` : money
+    for (const piece of share.room.pieces) {
+      const eur = each.get(piece.cabinetId)
+      if (eur == null) continue
+      const cabinet = cabinets.find((row) => row.id === piece.cabinetId)
+      tags[piece.cabinetId] = cabinet ? `${cabinet.name} · ${formatEur(eur)}` : formatEur(eur)
     }
     return tags
   }, [canCabinetPrice, share.room.pieces, cabinets, pricing])
