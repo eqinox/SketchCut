@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
 import { Box, ChevronDown, ChevronUp, ClipboardCopy, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
+import { CabinetDrawingsPrint } from '@/components/CabinetDrawingsPrint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -768,6 +769,7 @@ export function CabinetsPanel({
               {copiedPrice ? 'Копирано' : 'Копирай за Claude'}
             </Button>
           )}
+          <CabinetDrawingsPrint cabinets={cabinets} finishes={settings?.hardware.boardFinishes} />
         </div>
       )}
 
