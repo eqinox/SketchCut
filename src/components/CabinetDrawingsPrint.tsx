@@ -42,8 +42,10 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
               const copy = svg.cloneNode(true) as SVGSVGElement
               copy.style.height = 'auto'
               copy.style.width = '100%'
-              const label = svg.getAttribute('aria-label') ?? ''
-              return `<figure>${label ? `<figcaption>${escapeHtml(label)}</figcaption>` : ''}${copy.outerHTML}</figure>`
+              copy.style.background = '#ffffff'
+              // The card's own title: „3D Изглед отпред“, „Чекмедже, чело 143 / 142 мм · 4 бр.“…
+              const label = svg.closest('[data-drawing-title]')?.getAttribute('data-drawing-title') ?? svg.getAttribute('aria-label') ?? ''
+              return `<figure class="pencil-drawing">${label ? `<figcaption>${escapeHtml(label)}</figcaption>` : ''}${copy.outerHTML}</figure>`
             })
             .join('')
           const size = (() => {
@@ -82,6 +84,11 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
     figure { break-inside: avoid; page-break-inside: avoid; margin-bottom: 10px; }
     figcaption { font-size: 12px; color: #555; margin-bottom: 2px; }
     svg { display: block; width: 100%; height: auto; max-height: 24cm; }
+    /* Black pencil on white paper, the same as „Чертеж“ in the app: every fill white, every line and number black. */
+    .pencil-drawing :is(polygon, path, rect, circle, ellipse, polyline, g)[fill]:not([fill='none']):not([fill='#111111']) { fill: #ffffff !important; }
+    .pencil-drawing :is(polygon, path, rect, circle, ellipse, line, polyline, g)[stroke]:not([stroke='none']):not([stroke='#ffffff']) { stroke: #000000 !important; }
+    .pencil-drawing text { fill: #000000 !important; }
+    .pencil-drawing image { display: none; }
     @page { size: A4; margin: 10mm; }
     @media print { body { padding: 0; } .top { display: none; } }
   </style>

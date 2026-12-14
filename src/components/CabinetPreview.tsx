@@ -1115,7 +1115,7 @@ function uniqueDrawerViews(
     slideLength: number
   },
   layout: InteriorLayout,
-): { frontHeight: number; box: DrawerBoxRails; count: number; label: string }[] {
+): { frontHeight: number; frontHeights: number[]; box: DrawerBoxRails; count: number; label: string }[] {
   return uniqueDrawerBoxes(layout, {
     width: p.width,
     thickness: p.thickness,
@@ -1125,14 +1125,16 @@ function uniqueDrawerViews(
 }
 
 function drawerViewTitle(
-  view: { frontHeight: number; count: number; label: string },
+  view: { frontHeight: number; frontHeights?: number[]; count: number; label: string },
   total: number,
 ): string {
   const zone =
     view.label && view.label !== 'Цял шкаф' && view.label !== 'Шкаф' ? ` · ${view.label}` : ''
-  const count = view.count > 1 ? ` ×${view.count}` : ''
+  const count = view.count > 1 ? ` · ${view.count} бр.` : ''
   if (total === 1) return `Чекмедже${count}${zone}`
-  return `Чекмедже ${view.frontHeight} мм${count}${zone}`
+  // Fronts 1 mm apart make the same box: one drawing, both heights.
+  const heights = (view.frontHeights?.length ? view.frontHeights : [view.frontHeight]).join(' / ')
+  return `Чекмедже, чело ${heights} мм${count}${zone}`
 }
 
 function shelfMeasureEndY(s: { toFace?: 'top' | 'bottom'; yTop: number; yBottom: number; endY: number }) {
@@ -3016,7 +3018,7 @@ function ExtraDrawings({ children }: { children: ReactNode }) {
 
 function ViewCard({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col rounded-md border border-neutral-300 bg-white p-2">
+    <div className="flex flex-col rounded-md border border-neutral-300 bg-white p-2" data-drawing-title={title}>
       <p className="mb-1 text-center text-[11px] font-medium text-neutral-700">{title}</p>
       <div className="flex flex-1 items-center justify-center overflow-hidden bg-white">{children}</div>
     </div>

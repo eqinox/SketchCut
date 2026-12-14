@@ -3140,9 +3140,9 @@ export function drawerOpenings(
 export function uniqueDrawerBoxes(
   layout: InteriorLayout,
   opts: { width: number; thickness: number; slideLength: number; slideKind: SlideKind },
-): { frontHeight: number; box: DrawerBoxRails; count: number; label: string }[] {
+): { frontHeight: number; frontHeights: number[]; box: DrawerBoxRails; count: number; label: string }[] {
   const soft = isSoftCloseSlide(opts.slideKind)
-  const byKey = new Map<string, { frontHeight: number; box: DrawerBoxRails; count: number; labels: string[] }>()
+  const byKey = new Map<string, { frontHeight: number; frontHeights: number[]; box: DrawerBoxRails; count: number; labels: string[] }>()
   for (const opening of drawerOpenings(layout, opts.width, opts.thickness)) {
     const box = drawerBoxRails(
       opts.width,
@@ -3153,15 +3153,20 @@ export function uniqueDrawerBoxes(
       opening.innerCarcassW,
     )
     if (!box) continue
-    const key = `${opening.frontHeight}:${Math.round(box.drawerOuterW * 10)}`
+    // The same box is the same drawer, whatever its front: a front 1 mm lower gives the same rails.
+    const key = [box.drawerOuterW, box.outer.width, box.outer.height, box.inner.width, box.inner.height]
+      .map((mm) => Math.round(mm * 10))
+      .join(':')
     const existing = byKey.get(key)
     if (existing) {
       existing.count += 1
+      if (!existing.frontHeights.includes(opening.frontHeight)) existing.frontHeights.push(opening.frontHeight)
       if (!existing.labels.includes(opening.label)) existing.labels.push(opening.label)
       continue
     }
     byKey.set(key, {
       frontHeight: opening.frontHeight,
+      frontHeights: [opening.frontHeight],
       box,
       count: 1,
       labels: [opening.label],
@@ -3169,6 +3174,7 @@ export function uniqueDrawerBoxes(
   }
   return [...byKey.values()].map((v) => ({
     frontHeight: v.frontHeight,
+    frontHeights: [...v.frontHeights].sort((a, b) => b - a),
     box: v.box,
     count: v.count,
     label: v.labels.length === 1 ? v.labels[0]! : v.labels.join(', '),

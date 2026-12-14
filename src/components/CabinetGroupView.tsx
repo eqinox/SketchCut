@@ -1,3 +1,4 @@
+import { cn } from '@/lib/utils'
 import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
 import { SoftHingesContext, softHinges } from '@/lib/cabinets/soft-hinges'
 import { loadSettings } from '@/lib/settings'
@@ -402,7 +403,8 @@ export function CabinetGroupView({
           <CapturedModel>{pictures}</CapturedModel>
         ) : (
           <div
-            className="relative w-full"
+            // The drawing is black pencil on white paper, the doors across the cabinets too.
+            className={cn('relative w-full', drawStyle === 'line' && 'pencil-drawing')}
             style={
               stage
                 ? { aspectRatio: `${stage.width + padL} / ${stage.height + padB}`, background: DRAW_PAPER }
