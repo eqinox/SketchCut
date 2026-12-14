@@ -46,13 +46,14 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
               return `<figure>${label ? `<figcaption>${escapeHtml(label)}</figcaption>` : ''}${copy.outerHTML}</figure>`
             })
             .join('')
-          let size = ''
-          try {
-            const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
-            size = `${Math.round(outer.w)} × ${Math.round(outer.h + outer.feet)} × ${Math.round(outer.d)} мм`
-          } catch {
-            size = ''
-          }
+          const size = (() => {
+            try {
+              const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
+              return `${Math.round(outer.w)} × ${Math.round(outer.h + outer.feet)} × ${Math.round(outer.d)} мм`
+            } catch {
+              return ''
+            }
+          })()
           const type = getCabinetType(cabinet.typeId)?.name ?? ''
           const qty = cabinet.quantity > 1 ? ` · ${cabinet.quantity} бр.` : ''
           return `<section class="page">
