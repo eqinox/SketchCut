@@ -228,6 +228,16 @@ export function buildShoppingList(input: {
   }
 }
 
+/**
+ * What the client reads next to a row: nothing, except for a mirror, whose edge (polished) matters
+ * to them. The workshop's own list keeps every note: sizes, reserves, where it goes.
+ */
+export function clientNote(row: ShoppingRow): string | undefined {
+  if (!/^огледало/iu.test(row.name) || !row.note) return undefined
+  const polished = /полиран кант/iu.exec(row.note)
+  return polished ? 'Полиран кант' : row.note.split(/(?<=\.)\s+|\s+·\s+/u)[0]
+}
+
 /** The sum of the known prices in one section. */
 export function sectionSumEur(section: ShoppingSection): number {
   return section.rows.reduce((sum, row) => sum + (row.priceEur ?? 0), 0)

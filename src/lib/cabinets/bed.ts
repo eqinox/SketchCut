@@ -308,9 +308,9 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
       m.sideLength,
       m.topWidth,
       1,
-      band({ top: true, bottom: true, left: true, right: true }, 'mm2', { right: 'mm05' }),
-      `Не се реже от плочата. Рамка ${BED_FRAME_HEIGHT_MM} мм, ${formatMm(m.sideLength)} × ${formatMm(m.topWidth)} мм. Ляга върху вътрешните страници. Кант 2 мм: отгоре и двете страни. Кант 0.5 мм: отдолу.`,
-      { excludeFromCutting: true, billEdges: true },
+      band({}, 'mm05'),
+      `Не се реже от плочата и не се кантира: купува се готова. Рамка ${BED_FRAME_HEIGHT_MM} мм, ${formatMm(m.sideLength)} × ${formatMm(m.topWidth)} мм. Ляга върху вътрешните страници.`,
+      { excludeFromCutting: true },
     ),
   )
 

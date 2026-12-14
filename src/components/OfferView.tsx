@@ -2,7 +2,7 @@ import { CalendarDays, Printer } from 'lucide-react'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { formatDate } from '@/lib/lead-time'
 import { offerLeadTime, offerNumber, printOffer, type Offer } from '@/lib/offer'
-import { sectionSumEur } from '@/lib/shopping-list'
+import { clientNote, sectionSumEur } from '@/lib/shopping-list'
 
 /**
  * The offer as the client reads it: the furniture, the materials with their prices, the deposit,
@@ -66,7 +66,7 @@ export function OfferView({ offer, linkId }: { offer: Offer; linkId?: string }) 
               <li key={`${row.name}-${index}`} className="flex gap-2 border-b border-neutral-100 py-1">
                 <span className="min-w-0 flex-1">
                   <span className="block">{row.name}</span>
-                  {row.note && <span className="block text-xs text-neutral-500">{row.note}</span>}
+                  {clientNote(row) && <span className="block text-xs text-neutral-500">{clientNote(row)}</span>}
                 </span>
                 <span className="shrink-0 text-right whitespace-nowrap tabular-nums">{row.qty}</span>
                 <span className="w-20 shrink-0 text-right whitespace-nowrap tabular-nums">

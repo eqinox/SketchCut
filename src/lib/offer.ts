@@ -1,7 +1,7 @@
 import { addSaveBar, htmlPagePdf } from '@/lib/print-save'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { finishDate, formatDate, weeksLabel, workDaysLabel, workDaysNeeded } from '@/lib/lead-time'
-import { parseShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
+import { clientNote, parseShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
 
 /**
  * What the client gets as an offer: the furniture, everything bought for it (as the shopping list),
@@ -79,7 +79,7 @@ export function printOffer(offer: Offer, linkId?: string): void {
         ${section.rows
           .map(
             (row) => `<tr>
-              <td class="name">${escapeHtml(row.name)}${row.note ? `<div class="note">${escapeHtml(row.note)}</div>` : ''}</td>
+              <td class="name">${escapeHtml(row.name)}${clientNote(row) ? `<div class="note">${escapeHtml(clientNote(row)!)}</div>` : ''}</td>
               <td class="qty">${escapeHtml(row.qty)}</td>
               <td class="price">${row.priceEur != null ? escapeHtml(formatEur(row.priceEur)) : '—'}</td>
             </tr>`,

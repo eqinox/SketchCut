@@ -1,3 +1,4 @@
+import { mergeSamePanels } from '@/lib/cabinets/merge-panels'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_SHELF_PIN_COLOR, parseShelfPinColor, SHELF_PIN_COLORS, type ShelfPinColorId } from '@/lib/cabinets/shelf-pins'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
@@ -2389,6 +2390,8 @@ function CabinetDialogForm({
   }, [assemblyFilm, typeId, params, settings, projectCabinets, editingId])
 
   const estimate = result ? estimateFromPanels(result.panels) : null
+  // The list under the drawings: the same piece from two drawer columns is one row, with both counts.
+  const listedPanels = useMemo(() => (result ? mergeSamePanels(result.panels) : []), [result])
   const breakdown = result
     ? explainCabinetPrice({
         panels: result.panels,
@@ -8013,11 +8016,11 @@ function CabinetDialogForm({
                   </tr>
                 </thead>
                 <tbody>
-                  {result.panels.map((panel, idx) => {
+                  {listedPanels.map((panel, idx) => {
                     const isRed = panel.highlightColor === 'red'
                     const isOrder = isBuyoutDoorPanel(panel)
-                    const prevRed = idx > 0 && result.panels[idx - 1].highlightColor === 'red'
-                    const nextRed = idx < result.panels.length - 1 && result.panels[idx + 1].highlightColor === 'red'
+                    const prevRed = idx > 0 && listedPanels[idx - 1]!.highlightColor === 'red'
+                    const nextRed = idx < listedPanels.length - 1 && listedPanels[idx + 1]!.highlightColor === 'red'
                     const isGroupStart = isRed && !prevRed
                     const isGroupEnd = isRed && !nextRed
                     const groupEdge = (side: 'first' | 'mid' | 'last') =>

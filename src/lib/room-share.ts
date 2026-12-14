@@ -6,7 +6,7 @@ import { generateId } from '@/lib/utils'
 import { parseAssemblyTimeSettings, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { normalizeSheet } from '@/lib/cabinets/materials'
 import { parseHardwareSettings, type HardwareSettings } from '@/lib/settings'
-import { parseShoppingList, type ShoppingList } from '@/lib/shopping-list'
+import { clientNote, parseShoppingList, type ShoppingList } from '@/lib/shopping-list'
 import { parseOffer, type Offer } from '@/lib/offer'
 import type { CabinetInstance, Sheet } from '@/types'
 
@@ -187,22 +187,14 @@ function offerFor(client: ClientOptions, owner?: OwnerPricing | null): { offer?:
   return offer ? { offer: { ...offer, shopping: forClient(offer.shopping) } } : {}
 }
 
-/** The workshop's own hints (run the cutting plan, set the price in Настройки) are not for the client. */
+/** The client's copy of the list: no workshop notes (reserves, sizes, where it goes), only a mirror's edge. */
 function forClient(list: ShoppingList): ShoppingList {
   return {
     ...list,
     sections: list.sections.map((section) => ({
       ...section,
-      rows: section.rows.map((row) => {
-        if (!row.note) return row
-        const note = row.note
-          .replace(/, пусни разкроя за точния брой/u, '')
-          .split(/(?<=\.)\s+|\s+·\s+/u)
-          .filter((part) => !/Настройки|настройките/u.test(part))
-          .join(' · ')
-          .trim()
-        return { ...row, note: note || undefined }
-      }),
+      // The client sees the thing, how many and its price; the notes are the workshop's.
+      rows: section.rows.map((row) => ({ ...row, note: clientNote(row) })),
     })),
   }
 }

@@ -694,7 +694,9 @@ function DrawerSlidesOnCabinet({
           const a1 = cam.proj(x, yTopS, z1)
           const b0 = cam.proj(x, yBot, startZ)
           const b1 = cam.proj(x, yBot, z1)
-          const mid = cam.proj(x, yTopS, startZ + drawn / 2)
+          const midLow = cam.proj(x, yBot, startZ + drawn / 2)
+          // The runner's slope on the drawing, so its length is written along it.
+          const slant = Math.atan2(b1.y - b0.y, b1.x - b0.x)
           const slideFont = scaledDimFont(Math.max(32, Math.min(fittedSlide * 0.1, 56)), fontScale)
           return (
             <g key={`slide-${src.id}-${i}`}>
@@ -712,11 +714,14 @@ function DrawerSlidesOnCabinet({
                 <line x1={b0.x} y1={b0.y} x2={b1.x} y2={b1.y} />
               </g>
               {marks && i === 0 && (
+                // Along the runner itself, slanted as it goes back, a little under it so the top
+                // board does not cover it.
                 <DimText
-                  x={mid.x + 18}
-                  y={mid.y - 8}
+                  x={midLow.x - Math.sin(slant) * slideFont * 0.75}
+                  y={midLow.y + Math.cos(slant) * slideFont * 0.75}
                   label={mm(fittedSlide)}
                   fontSize={slideFont}
+                  rotate={(slant * 180) / Math.PI}
                   fill={SLIDE_STROKE_COLOR}
                 />
               )}
@@ -1354,6 +1359,13 @@ function InteriorHeightDimLines({
       dividerDims.push({ id, col: right, y0: 0, y1: top, offsetMm: top, originZ, endZ: originZ })
       dividerX.set(id, T + part.xRight + inset)
     })
+  }
+  // Every size that reaches a covering top starts at its underside, a divider's height too.
+  if (topFace) {
+    for (const d of dividerDims) {
+      if (Math.abs(d.y0 - topFace.y) < 0.5) d.originYZ = topFace.z
+      if (Math.abs(d.y1 - topFace.y) < 0.5) d.endYZ = topFace.z
+    }
   }
   const specs = [...sized, ...dividerDims]
   const xs = placeHeightDimX(sized, layout.columns, worldX0, fontSize)
@@ -2315,7 +2327,11 @@ function BayShelvesAndPartials({
   railPartitionZ?: number
   /** Depth of the panel the rail is screwed to. The bar sits in the middle of it. */
   railDepth?: number
-  between?: (x0: number, x1: number, includeFull: boolean, zoneId?: string) => ReactNode
+  /**
+   * What stands in an opening, in two passes: the runners first (`slides`), so the shelves and rails
+   * over them are drawn on top and hide what goes behind them, as on a real cabinet; then the fronts.
+   */
+  between?: (x0: number, x1: number, includeFull: boolean, zoneId?: string, layer?: 'slides' | 'fronts') => ReactNode
 }) {
   const marks = useCabinetMarks()
   const showTags = React.useContext(CompartmentTagsContext)
@@ -2510,15 +2526,23 @@ function BayShelvesAndPartials({
         const localZones = columnZones.filter((zone) => endsHere(step.x0, step.x1, zone.x1))
         return (
           <React.Fragment key={`slice-${colIndex}-${index}`}>
-            {localZones.map((zone) => drawRails(zone, `rails-${zone.id}`))}
-            {drawFixed(localShelves, `fixed-${index}`)}
-            {localZones.map((zone) => drawZone(zone, `zone-${zone.id}`))}
-            {between?.(step.x0, step.x1, col.isFirst && step.x0 <= col.x0 + 0.5)}
-            {localZones
-              .filter((zone) => zone.x0 < step.x0 - 0.5)
-              .map((zone) => (
-                <React.Fragment key={`span-front-${zone.id}`}>{between?.(zone.x0, zone.x1, false, zone.id)}</React.Fragment>
-              ))}
+            {(['slides', 'fronts'] as const).map((layer) => (
+              <React.Fragment key={layer}>
+                {layer === 'fronts' && (
+                  <>
+                    {localZones.map((zone) => drawRails(zone, `rails-${zone.id}`))}
+                    {drawFixed(localShelves, `fixed-${index}`)}
+                    {localZones.map((zone) => drawZone(zone, `zone-${zone.id}`))}
+                  </>
+                )}
+                {between?.(step.x0, step.x1, col.isFirst && step.x0 <= col.x0 + 0.5, undefined, layer)}
+                {localZones
+                  .filter((zone) => zone.x0 < step.x0 - 0.5)
+                  .map((zone) => (
+                    <React.Fragment key={`span-front-${zone.id}`}>{between?.(zone.x0, zone.x1, false, zone.id, layer)}</React.Fragment>
+                  ))}
+              </React.Fragment>
+            ))}
           </React.Fragment>
         )
       })}
@@ -3459,8 +3483,9 @@ function Front3DView({
             railSideZ={0}
             railDepth={D}
             pinMark={shelfPinMark(vbH)}
-            between={(x0, x1, includeFull, zoneId) => (
+            between={(x0, x1, includeFull, zoneId, layer) => (
               <>
+                {layer !== 'fronts' && (
                 <DrawerSlidesOnCabinet
                   layout={layout}
                   T={T}
@@ -3482,7 +3507,8 @@ function Front3DView({
                   seatPageZ={0}
                   seatShelfZ={0}
                 />
-                {showFronts && (
+                )}
+                {layer !== 'slides' && showFronts && (
                   <FrontsOnCabinet
                     layout={layout}
                     W={W}
@@ -3993,8 +4019,8 @@ function WallFront3DView({
             railSideZ={0}
             railDepth={D}
             pinMark={shelfPinMark(vbH)}
-            between={(x0, x1, includeFull, zoneId) =>
-              showFronts ? (
+            between={(x0, x1, includeFull, zoneId, layer) =>
+              showFronts && layer !== 'slides' ? (
                 <FrontsOnCabinet
                   layout={layout}
                   W={W}
@@ -5073,8 +5099,9 @@ function PlinthBoxFront3DView({
             railSideZ={m.sliding ? zPartition : zSide}
             railPartitionZ={m.sliding ? zPartition : zSide}
             railDepth={m.sliding ? m.partitionD : m.sideD}
-            between={(x0, x1, includeFull, zoneId) => (
+            between={(x0, x1, includeFull, zoneId, layer) => (
               <>
+                {layer !== 'fronts' && (
                 <DrawerSlidesOnCabinet
                   layout={layout}
                   T={T}
@@ -5099,7 +5126,30 @@ function PlinthBoxFront3DView({
                   seatShelfZ={m.sliding ? zPartition : zSide}
                   hangFromTop={kneeInner}
                 />
-                {showFronts && (
+                )}
+                {/* The rails under the top stand in front of the runners: drawn again over them,
+                    for the drawing only, so they hide the part of a runner behind them. */}
+                {layer !== 'fronts' &&
+                  pedestalRails &&
+                  bottomSpans
+                    ?.filter((span) => inThisBay(span.x, span.w))
+                    .map((span) => (
+                      <Board
+                        key={`rail-over-${Math.round(span.x)}-${Math.round(x0)}`}
+                        x={span.x}
+                        y={sideY}
+                        z={zSide}
+                        w={span.w}
+                        h={T}
+                        d={Math.min(p.railWidth, m.sideD / 2)}
+                        color={wood.rail}
+                        pick={`rail-front-${Math.round(span.x)}`}
+                        cam={view}
+                        faces={BETWEEN_FACES}
+                        capture={false}
+                      />
+                    ))}
+                {layer !== 'slides' && showFronts && (
                   <FrontsOnCabinet
                     layout={layout}
                     W={W}

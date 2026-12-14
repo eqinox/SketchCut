@@ -37,13 +37,13 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
         const box = host.querySelector(`[data-cabinet="${cabinet.id}"]`)
         if (!box) return []
         const svgs = [...box.querySelectorAll('svg[role="img"]')].filter((svg) => !svg.parentElement?.closest('svg'))
-        const figures = svgs.map((svg) =>
+        const label = `Ш${index + 1} · ${cabinet.name}`
+        const figures = svgs.map((svg) => {
           // The card's own title: „3D Изглед отпред“, „Чекмедже, чело 143 / 142 мм · 4 бр.“…
-          pencilFigure(
-            svg as SVGSVGElement,
-            svg.closest('[data-drawing-title]')?.getAttribute('data-drawing-title') ?? svg.getAttribute('aria-label') ?? '',
-          ),
-        )
+          const title = svg.closest('[data-drawing-title]')?.getAttribute('data-drawing-title') ?? svg.getAttribute('aria-label') ?? ''
+          // A drawer box is often cut and made away from its cabinet: its drawing says whose it is.
+          return pencilFigure(svg as SVGSVGElement, /^Чекмедже/i.test(title) ? `${label} · ${title}` : title)
+        })
         const size = (() => {
           try {
             const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
@@ -54,7 +54,7 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
         })()
         const type = getCabinetType(cabinet.typeId)?.name ?? ''
         const qty = cabinet.quantity > 1 ? ` · ${cabinet.quantity} бр.` : ''
-        return [{ title: `Ш${index + 1} · ${cabinet.name}`, meta: `${[type, size].filter(Boolean).join(' · ')}${qty}`, figures }]
+        return [{ title: label, meta: `${[type, size].filter(Boolean).join(' · ')}${qty}`, figures }]
       })
       const pages = sheets
         .map(
