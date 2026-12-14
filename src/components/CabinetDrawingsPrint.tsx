@@ -5,6 +5,7 @@ import { CabinetPreview } from '@/components/CabinetPreview'
 import { getCabinetType, type CabinetInstance } from '@/lib/cabinets'
 import { cabinetOuterSize, isCombinationType } from '@/lib/cabinets/compose'
 import type { BoardFinish } from '@/lib/board-finishes'
+import { drawingsPdf, pencilFigure, type DrawingSheet } from '@/lib/drawings-pdf'
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!)
@@ -32,38 +33,41 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
       const host = hostRef.current
       setDrawing(false)
       if (!win || win.closed || !host) return
-      const pages = rows
-        .map(({ cabinet, index }) => {
-          const box = host.querySelector(`[data-cabinet="${cabinet.id}"]`)
-          if (!box) return ''
-          const svgs = [...box.querySelectorAll('svg[role="img"]')].filter((svg) => !svg.parentElement?.closest('svg'))
-          const figures = svgs
-            .map((svg) => {
-              const copy = svg.cloneNode(true) as SVGSVGElement
-              copy.style.height = 'auto'
-              copy.style.width = '100%'
-              copy.style.background = '#ffffff'
-              // The card's own title: „3D Изглед отпред“, „Чекмедже, чело 143 / 142 мм · 4 бр.“…
-              const label = svg.closest('[data-drawing-title]')?.getAttribute('data-drawing-title') ?? svg.getAttribute('aria-label') ?? ''
-              return `<figure class="pencil-drawing">${label ? `<figcaption>${escapeHtml(label)}</figcaption>` : ''}${copy.outerHTML}</figure>`
-            })
-            .join('')
-          const size = (() => {
-            try {
-              const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
-              return `${Math.round(outer.w)} × ${Math.round(outer.h + outer.feet)} × ${Math.round(outer.d)} мм`
-            } catch {
-              return ''
+      const sheets: DrawingSheet[] = rows.flatMap(({ cabinet, index }) => {
+        const box = host.querySelector(`[data-cabinet="${cabinet.id}"]`)
+        if (!box) return []
+        const svgs = [...box.querySelectorAll('svg[role="img"]')].filter((svg) => !svg.parentElement?.closest('svg'))
+        const figures = svgs.map((svg) =>
+          // The card's own title: „3D Изглед отпред“, „Чекмедже, чело 143 / 142 мм · 4 бр.“…
+          pencilFigure(
+            svg as SVGSVGElement,
+            svg.closest('[data-drawing-title]')?.getAttribute('data-drawing-title') ?? svg.getAttribute('aria-label') ?? '',
+          ),
+        )
+        const size = (() => {
+          try {
+            const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
+            return `${Math.round(outer.w)} × ${Math.round(outer.h + outer.feet)} × ${Math.round(outer.d)} мм`
+          } catch {
+            return ''
+          }
+        })()
+        const type = getCabinetType(cabinet.typeId)?.name ?? ''
+        const qty = cabinet.quantity > 1 ? ` · ${cabinet.quantity} бр.` : ''
+        return [{ title: `Ш${index + 1} · ${cabinet.name}`, meta: `${[type, size].filter(Boolean).join(' · ')}${qty}`, figures }]
+      })
+      const pages = sheets
+        .map(
+          (sheet) => `<section class="page">
+            <h1>${escapeHtml(sheet.title)}</h1>
+            <p class="meta">${escapeHtml(sheet.meta)}</p>
+            ${
+              sheet.figures
+                .map((figure) => `<figure>${figure.caption ? `<figcaption>${escapeHtml(figure.caption)}</figcaption>` : ''}${figure.markup}</figure>`)
+                .join('') || '<p class="meta">Няма чертеж за този шкаф.</p>'
             }
-          })()
-          const type = getCabinetType(cabinet.typeId)?.name ?? ''
-          const qty = cabinet.quantity > 1 ? ` · ${cabinet.quantity} бр.` : ''
-          return `<section class="page">
-            <h1>Ш${index + 1} · ${escapeHtml(cabinet.name)}</h1>
-            <p class="meta">${escapeHtml([type, size].filter(Boolean).join(' · '))}${escapeHtml(qty)}</p>
-            ${figures || '<p class="meta">Няма чертеж за този шкаф.</p>'}
-          </section>`
-        })
+          </section>`,
+        )
         .join('')
       const date = new Date().toLocaleDateString('bg-BG')
       win.document.open()
@@ -77,6 +81,10 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; color: #111; background: #fff; padding: 12px; }
     .top { font-size: 12px; color: #555; margin-bottom: 8px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .bar a, .bar button { font: 600 15px system-ui, sans-serif; padding: 10px 14px; border-radius: 10px; border: 1px solid #111; background: #fff; color: #111; text-decoration: none; cursor: pointer; }
+    .bar .main { background: #111; color: #fff; }
+    .bar [aria-disabled='true'] { opacity: .45; pointer-events: none; }
     .page { break-after: page; page-break-after: always; padding-bottom: 12px; }
     .page:last-child { break-after: auto; page-break-after: auto; }
     h1 { font-size: 18px; }
@@ -84,21 +92,49 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
     figure { break-inside: avoid; page-break-inside: avoid; margin-bottom: 10px; }
     figcaption { font-size: 12px; color: #555; margin-bottom: 2px; }
     svg { display: block; width: 100%; height: auto; max-height: 24cm; }
-    /* Black pencil on white paper, the same as „Чертеж“ in the app: every fill white, every line and number black. */
-    .pencil-drawing :is(polygon, path, rect, circle, ellipse, polyline, g)[fill]:not([fill='none']):not([fill='#111111']) { fill: #ffffff !important; }
-    .pencil-drawing :is(polygon, path, rect, circle, ellipse, line, polyline, g)[stroke]:not([stroke='none']):not([stroke='#ffffff']) { stroke: #000000 !important; }
-    .pencil-drawing text { fill: #000000 !important; }
-    .pencil-drawing image { display: none; }
     @page { size: A4; margin: 10mm; }
-    @media print { body { padding: 0; } .top { display: none; } }
+    @media print { body { padding: 0; } .top, .bar { display: none; } }
   </style>
 </head>
 <body>
-  <p class="top">Чертежи на шкафовете · ${escapeHtml(date)} · За PDF: Принтирай → Запази като PDF.</p>
+  <div class="bar">
+    <a id="save" class="main" aria-disabled="true">Подготвя PDF…</a>
+    <button id="share" type="button" style="display:none">Сподели</button>
+    <button id="print" type="button">Принтирай</button>
+  </div>
+  <p class="top">Чертежи на шкафовете · ${escapeHtml(date)}. „Изтегли PDF“ го записва в Изтеглени файлове, „Сподели“ го праща във Файлове, Drive, Viber…</p>
   ${pages}
 </body>
 </html>`)
       win.document.close()
+      const doc = win.document
+      doc.getElementById('print')?.addEventListener('click', () => win.print())
+      // The real PDF file, for saving: made here, then handed to the buttons on that page.
+      const fileName = `Чертежи-шкафове-${new Date().toISOString().slice(0, 10)}.pdf`
+      void drawingsPdf(sheets)
+        .then((blob) => {
+          if (win.closed) return
+          const save = doc.getElementById('save') as HTMLAnchorElement | null
+          if (save) {
+            save.href = URL.createObjectURL(blob)
+            save.download = fileName
+            save.textContent = 'Изтегли PDF'
+            save.removeAttribute('aria-disabled')
+          }
+          const file = new File([blob], fileName, { type: 'application/pdf' })
+          const nav = win.navigator
+          const share = doc.getElementById('share')
+          if (share && nav.canShare?.({ files: [file] })) {
+            share.style.display = ''
+            share.addEventListener('click', () => {
+              void nav.share({ files: [file], title: 'Чертежи на шкафовете' }).catch(() => {})
+            })
+          }
+        })
+        .catch(() => {
+          const save = doc.getElementById('save')
+          if (save) save.textContent = 'PDF не се получи — ползвай „Принтирай“'
+        })
       win.setTimeout(() => win.print(), 400)
     }, 900)
     return () => window.clearTimeout(timer)
