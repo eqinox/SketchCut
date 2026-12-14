@@ -228,7 +228,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const showBoardPrice = share.client.showBoardPrice && !!pricing
   const basePrice = useMemo(() => priceFor(base, canPrice ? pricing : undefined), [base, canPrice, pricing])
   const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined), [cabinets, canPrice, pricing])
-  // Each cabinet's own price for one copy (as under „По шкафове“), over it in the 3D room, when the workshop allows it.
+  // Each cabinet's price for one copy, its share of the final price, over it in the 3D room, when the workshop allows it.
   const canCabinetPrice = share.client.showCabinetPrices === true && !!pricing?.hardware && !!pricing.assemblyTime
   const priceTags = useMemo(() => {
     if (!canCabinetPrice) return undefined

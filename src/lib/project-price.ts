@@ -70,9 +70,11 @@ export function projectQuote(
 }
 
 /**
- * The price of one copy of each cabinet, the same as its line under „По шкафове“ divided by how
- * many copies it has. A set of cabinets with shared doors (комбинация) gets its own doors and the
- * cabinets in it, so the number over it in the room is for the whole set.
+ * The price of one copy of each cabinet, with the final price shared out: its line under „По шкафове“
+ * divided by how many copies it has, raised by the same part as all the lines are raised to reach
+ * the final price (whole boards bought, edging rounded up). Together they give the final price.
+ * A set of cabinets with shared doors (комбинация) gets its own doors and the cabinets in it, so the
+ * number over it in the room is for the whole set.
  */
 export function cabinetPricesEur(
   cabinets: CabinetInstance[],
@@ -83,11 +85,14 @@ export function cabinetPricesEur(
   const out = new Map<string, number>()
   const quote = projectQuote(cabinets, sheets, settings, dailyRateEur)
   if (!quote) return out
+  const lines = [...quote.byCabinetEur.values()].reduce((sum, eur) => sum + eur, 0)
+  if (!(lines > 0)) return out
+  const toFinal = quote.totalEur / lines
   const one = (id: string) => {
     const cabinet = cabinets.find((row) => row.id === id)
     const all = quote.byCabinetEur.get(id)
     if (!cabinet || all == null) return null
-    return all / Math.max(1, Math.round(cabinet.quantity || 1))
+    return (all * toFinal) / Math.max(1, Math.round(cabinet.quantity || 1))
   }
   for (const cabinet of cabinets) {
     let eur = one(cabinet.id)
