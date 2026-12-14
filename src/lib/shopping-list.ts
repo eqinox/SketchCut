@@ -1,3 +1,4 @@
+import { addSaveBar, htmlPagePdf } from '@/lib/print-save'
 import { generateCabinet, getCabinetType, scaleCabinetResult, type CabinetInstance } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges } from '@/lib/cabinets/compose'
 import { edgePurchases, groupBuyoutDoors } from '@/lib/cabinets/estimate'
@@ -313,7 +314,7 @@ export function printShoppingList(
         }${list.missingPrices ? ' Редовете с „—“ нямат цена и не влизат в сбора.' : ''}</p>
       </div>`
     : ''
-  win.document.write(`<!DOCTYPE html>
+  const page = `<!DOCTYPE html>
 <html lang="bg">
 <head>
   <meta charset="UTF-8"/>
@@ -351,8 +352,12 @@ export function printShoppingList(
   ${sections}
   ${total}
 </body>
-</html>`)
+</html>`
+  win.document.write(page)
   win.document.close()
+  // The same list as a PDF file, to keep or send from a phone.
+  const fileName = `spisak-za-pazaruvane-${new Date().toISOString().slice(0, 10)}.pdf`
+  addSaveBar(win, fileName, 'Списък за пазаруване', () => htmlPagePdf(page))
   win.onload = () => {
     win.focus()
     win.print()

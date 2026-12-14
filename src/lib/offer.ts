@@ -1,3 +1,4 @@
+import { addSaveBar, htmlPagePdf } from '@/lib/print-save'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { finishDate, formatDate, weeksLabel, workDaysLabel, workDaysNeeded } from '@/lib/lead-time'
 import { parseShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
@@ -88,7 +89,7 @@ export function printOffer(offer: Offer, linkId?: string): void {
       </tbody></table>`,
     )
     .join('')
-  win.document.write(`<!DOCTYPE html>
+  const page = `<!DOCTYPE html>
 <html lang="bg">
 <head>
   <meta charset="UTF-8"/>
@@ -137,8 +138,11 @@ export function printOffer(offer: Offer, linkId?: string): void {
   <p class="small">Капарото покрива материалите: цели плочи, кант и фурнитура. Остатъкът се плаща при предаване.
   Цените на материалите са от доставчиците към датата на офертата.</p>
 </body>
-</html>`)
+</html>`
+  win.document.write(page)
   win.document.close()
+  // The same offer as a PDF file, to keep or send from a phone.
+  addSaveBar(win, `oferta-${offerNumber(offer, linkId)}.pdf`, 'Оферта', () => htmlPagePdf(page))
   win.onload = () => {
     win.focus()
     win.print()

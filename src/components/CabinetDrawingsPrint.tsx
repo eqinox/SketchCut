@@ -110,7 +110,7 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
       const doc = win.document
       doc.getElementById('print')?.addEventListener('click', () => win.print())
       // The real PDF file, for saving: made here, then handed to the buttons on that page.
-      const fileName = `Чертежи-шкафове-${new Date().toISOString().slice(0, 10)}.pdf`
+      const fileName = `chertezhi-shkafove-${new Date().toISOString().slice(0, 10)}.pdf`
       void drawingsPdf(sheets)
         .then((blob) => {
           if (win.closed) return
