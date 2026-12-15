@@ -222,15 +222,16 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
   if (error) notes.push(error)
 
   const supportEach = Math.round(m.supportWidth)
-  const innerNote = `Кант 0.5 мм: само горната. ${formatMm(m.sideLength)} × ${formatMm(m.innerHeight)} мм. С ${BED_INNER_DROP_MM} мм по-ниска от външната, за да легне рамката.`
+  const innerNote = `Кант 0.5 мм: горе и долу. ${formatMm(m.sideLength)} × ${formatMm(m.innerHeight)} мм. С ${BED_INNER_DROP_MM} мм по-ниска от външната, за да легне рамката.`
   const panels: GeneratedPanel[] = [
     panel(
       'Дъно',
-      m.length,
       m.width,
+      m.sideHeight,
       1,
-      band({ top: true, bottom: true, left: true, right: true }, 'mm2', { right: 'mm05' }),
-      `Кант 2 мм: двете дълги страни и горният къс край. Кант 0.5 мм: долният къс край. Цялото легло ${formatMm(m.length)} × ${formatMm(m.width)} мм. Страниците влизат в него и се хващат с винтове отдолу.`,
+      // The end board at the foot, standing: its lower edge is on the floor.
+      band({ top: true, bottom: true, left: true, right: true }, 'mm2', { bottom: 'mm05' }),
+      `Кант 2 мм: горе и двата края. Кант 0.5 мм: долу (опира в пода). ${formatMm(m.width)} × ${formatMm(m.sideHeight)} мм, в долния край на леглото (откъм краката), отвън. Страниците влизат в него и се хващат с винтове през него.`,
       { role: 'bottom', pieceKeys: ['bottom'] },
     ),
     panel(
@@ -242,7 +243,7 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
       `Кант 2 мм: горна. Кант 0.5 мм: долна. ${formatMm(m.sideLength)} × ${formatMm(m.sideHeight)} мм. С ${T} мм по-къси от дъното във всеки край.`,
       { pieceKeys: ['side-left', 'side-right'] },
     ),
-    panel('Вътрешна страница', m.sideLength, m.innerHeight, 2, band({ top: true }, 'mm05'), innerNote, {
+    panel('Вътрешна страница', m.sideLength, m.innerHeight, 2, band({ top: true, bottom: true }, 'mm05'), innerNote, {
       pieceKeys: ['inner-left', 'inner-right'],
     }),
     panel(
@@ -250,8 +251,8 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
       m.sideLength,
       m.innerHeight,
       1,
-      band({ top: true }, 'mm05'),
-      `Кант 0.5 мм: само горната. По средата, дели леглото на лява и дясна част. ${formatMm(m.sideLength)} × ${formatMm(m.innerHeight)} мм.`,
+      band({ top: true, bottom: true }, 'mm05'),
+      `Кант 0.5 мм: горе и долу. По средата, дели леглото на лява и дясна част. ${formatMm(m.sideLength)} × ${formatMm(m.innerHeight)} мм.`,
       { pieceKeys: ['middle'] },
     ),
     panel(
@@ -259,8 +260,8 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
       supportEach,
       m.innerHeight,
       2,
-      band({ top: true }, 'mm05'),
-      `Кант 0.5 мм: само горната. ${formatMm(supportEach)} × ${formatMm(m.innerHeight)} мм. Между вътрешната страница и средната. По 4 ъгълчета.`,
+      band({ top: true, bottom: true }, 'mm05'),
+      `Кант 0.5 мм: горе и долу. ${formatMm(supportEach)} × ${formatMm(m.innerHeight)} мм. Между вътрешната страница и средната. По 4 ъгълчета.`,
       { pieceKeys: ['support-left', 'support-right'] },
     ),
     panel(
@@ -281,8 +282,8 @@ export function generateBed(raw: Record<string, unknown>, settings?: unknown): C
         m.liftLength,
         m.innerHeight,
         2,
-        band({ top: true }, 'mm05'),
-        `Кант 0.5 мм: само горната. ${formatMm(m.liftLength)} × ${formatMm(m.innerHeight)} мм. От страната на плота, хваната с винтове за вътрешната страница. Лява и дясна.`,
+        band({ top: true, bottom: true, left: true, right: true }, 'mm05'),
+        `Кант 0.5 мм: от 4 страни. ${formatMm(m.liftLength)} × ${formatMm(m.innerHeight)} мм. От страната на плота, хваната с винтове за вътрешната страница. Лява и дясна.`,
         { pieceKeys: ['lift-left', 'lift-right'] },
       ),
     )
