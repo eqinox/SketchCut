@@ -134,7 +134,7 @@ export function printOffer(offer: Offer, linkId?: string): void {
     <div><span>Изработка</span><span>${escapeHtml(formatEur(labor))}</span></div>
     <div class="sum"><span>Обща цена</span><span>${escapeHtml(formatEur(offer.totalEur))}</span></div>
   </div>
-  ${lead.finish ? `<div class="lead">Срок за изработка: до <b>${escapeHtml(formatDate(lead.finish))}</b>, при капаро днес.</div>` : ''}
+  ${lead.finish ? `<div class="lead">Срок за изработка: до <b>${escapeHtml(formatDate(lead.finish))}</b></div>` : ''}
   <p class="small">Капарото покрива материалите: цели плочи, кант и фурнитура. Остатъкът се плаща при предаване.
   Цените на материалите са от доставчиците към датата на офертата.</p>
 </body>

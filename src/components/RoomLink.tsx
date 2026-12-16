@@ -498,7 +498,7 @@ function OfferLeadTime({
       {lead && lead.days > 0 && (
         <p className="text-[var(--color-muted-foreground)]">
           Изработка: <span className="font-medium text-[var(--color-foreground)]">{lead.days} работни дни</span> ({lead.workDays}) + 1 ден резерв
-          {lead.finish ? ` · клиентът вижда срок до ${formatDate(lead.finish)} (при капаро днес)` : ''}
+          {lead.finish ? ` · клиентът вижда „Срок за изработка: до ${formatDate(lead.finish)}“` : ''}
         </p>
       )}
       <button

@@ -41,7 +41,7 @@ export function OfferView({ offer, linkId }: { offer: Offer; linkId?: string }) 
         <div className="flex gap-2 rounded-lg bg-neutral-100 p-3">
           <CalendarDays className="mt-0.5 h-5 w-5 shrink-0" />
           <p>
-            Срок за изработка: до <span className="font-semibold">{formatDate(lead.finish)}</span>, при капаро днес.
+            Срок за изработка: до <span className="font-semibold">{formatDate(lead.finish)}</span>
           </p>
         </div>
       )}
