@@ -22,6 +22,7 @@ import {
   updateCabinetAndLabel,
   rebuildCabinets,
   saveCabinetGroup,
+  switchedOffCabinetIds,
   createHardboardSheet,
   firstSheetOfKind,
   partKind,
@@ -68,6 +69,20 @@ function App() {
   const [cabinets, setCabinets] = useState<CabinetInstance[]>(initialDraft.cabinets)
   const [dailyRateEur, setDailyRateEur] = useState(initialDraft.dailyRateEur)
   const [room, setRoom] = useState<RoomPlan>(initialDraft.room)
+  // Cabinets switched off for tests: kept, but out of the cutting, price, room, list and offer.
+  const offIds = useMemo(() => switchedOffCabinetIds(cabinets), [cabinets])
+  const activeCabinets = useMemo(
+    () => (offIds.size > 0 ? cabinets.filter((cabinet) => !offIds.has(cabinet.id)) : cabinets),
+    [cabinets, offIds],
+  )
+  const activeParts = useMemo(
+    () => (offIds.size > 0 ? parts.filter((part) => !part.cabinetId || !offIds.has(part.cabinetId)) : parts),
+    [parts, offIds],
+  )
+  const roomInUse = useMemo(
+    () => (offIds.size > 0 ? { ...room, pieces: room.pieces.filter((piece) => !offIds.has(piece.cabinetId)) } : room),
+    [room, offIds],
+  )
   const [editRequest, setEditRequest] = useState<{ cabinetId: string; nonce: number } | null>(null)
   const [packingResult, setPackingResult] = useState<PackingResult | null>(null)
   // Up to six chipboard layouts, all with the fewest sheets. The chosen one is `packingResult`.
@@ -294,7 +309,7 @@ function App() {
 
   /** Show the loading sign first, let the browser draw it, then cut and scroll down to the layout. */
   const handleGenerate = () => {
-    if (parts.length === 0 || generating) return
+    if (activeParts.length === 0 || generating) return
     setGenerating(true)
     const started = Date.now()
     window.setTimeout(() => {
@@ -315,15 +330,15 @@ function App() {
 
   const generateLayout = () => {
     const stock = syncSheets(
-      ensurePackingSheets(sheets, parts, settings.boardFinishes, {
+      ensurePackingSheets(sheets, activeParts, settings.boardFinishes, {
         chipboardPriceEur: settings.chipboardPriceEur,
         hardboardPriceEur: settings.hardboardPriceEur,
       }),
-      parts,
+      activeParts,
       settings.boardFinishes,
     )
-    const chipboardParts = parts.filter((p) => partKind(p) === 'chipboard')
-    const hardboardParts = parts.filter((p) => partKind(p) === 'hardboard')
+    const chipboardParts = activeParts.filter((p) => partKind(p) === 'chipboard')
+    const hardboardParts = activeParts.filter((p) => partKind(p) === 'hardboard')
     const chipboardSheets = stock.filter((s) => sheetKind(s) === 'chipboard')
     const hardboardSheets = stock.filter((s) => sheetKind(s) === 'hardboard')
 
@@ -428,8 +443,8 @@ function App() {
   const cabinetState = { cabinets, parts, edgeBanding }
   // The whole project's price, shown in the design view next to the project colours.
   const projectPrice = useMemo(
-    () => projectPriceEur(cabinets, sheets, { hardware: settings, assemblyTime: assemblyTimeSettings }, dailyRateEur),
-    [cabinets, sheets, settings, assemblyTimeSettings, dailyRateEur],
+    () => projectPriceEur(activeCabinets, sheets, { hardware: settings, assemblyTime: assemblyTimeSettings }, dailyRateEur),
+    [activeCabinets, sheets, settings, assemblyTimeSettings, dailyRateEur],
   )
 
   const resetPacking = () => {
@@ -553,6 +568,23 @@ function App() {
     setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
     if (made) setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, { ...piece, cabinetId: made.id }] }))
+  }
+
+  /** Switches a cabinet off for a test, or back on: nothing is deleted. */
+  const handleToggleCabinet = (cabinetId: string) => {
+    remember()
+    // The flag is dropped, not set to undefined: the cloud save refuses undefined fields.
+    const next = cabinets.map((cabinet): CabinetInstance => {
+      if (cabinet.id !== cabinetId) return cabinet
+      if (!cabinet.disabled) return { ...cabinet, disabled: true }
+      const back: CabinetInstance = { ...cabinet }
+      delete back.disabled
+      return back
+    })
+    setCabinets(next)
+    resetPacking()
+    const turnedOff = next.find((cabinet) => cabinet.id === cabinetId)?.disabled
+    say(turnedOff ? 'Шкафът е изключен: не влиза в разкроя, цената и стаята' : 'Шкафът е включен отново')
   }
 
   const handleUpdateCabinet = (
@@ -789,12 +821,12 @@ function App() {
     return defaults
   }
 
-  const canGenerate = parts.length > 0
+  const canGenerate = activeParts.length > 0
 
   // The shopping list of the whole project: printed here, or sent with the client's link.
   const makeShoppingList = () =>
     buildShoppingList({
-      cabinets,
+      cabinets: activeCabinets,
       sheets,
       finishes: settings.boardFinishes,
       settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
@@ -805,7 +837,7 @@ function App() {
   // The offer for the client: total, deposit, the work's minutes, lead time and the materials.
   const makeOffer = (): Offer | null => {
     const quote = projectQuote(
-      cabinets,
+      activeCabinets,
       sheets,
       { hardware: settings, assemblyTime: assemblyTimeSettings },
       dailyRateEur,
@@ -897,14 +929,18 @@ function App() {
             chipboardPriceEur={settings.chipboardPriceEur}
             hardboardPriceEur={settings.hardboardPriceEur}
             finishes={settings.boardFinishes}
-            parts={parts}
-            cabinets={cabinets}
+            parts={activeParts}
+            cabinets={activeCabinets}
             onClearChipboard={clearChipboardSheets}
             onClearHardboard={clearHardboardSheets}
           />
           <PartsPanel
-            parts={parts}
-            onChange={handlePartsChange}
+            parts={activeParts}
+            onChange={(next) =>
+              handlePartsChange(
+                offIds.size > 0 ? [...next, ...parts.filter((part) => part.cabinetId && offIds.has(part.cabinetId))] : next,
+              )
+            }
             onClear={clearParts}
             sheets={sheets}
             finishes={settings.boardFinishes}
@@ -948,6 +984,7 @@ function App() {
           applyAdd={handleAddCabinet}
           applyUpdate={handleUpdateCabinet}
           applyRemove={handleRemoveCabinet}
+          onToggleOff={handleToggleCabinet}
           onSaveGroup={handleSaveGroup}
           onClear={clearCabinets}
           room={room}
@@ -955,13 +992,14 @@ function App() {
         />
 
         <RoomPlanView
-          room={room}
-          cabinets={cabinets}
+          room={roomInUse}
+          cabinets={activeCabinets}
           finishes={settings.boardFinishes}
           userId={user?.uid ?? null}
           onChange={(next) => {
             remember()
-            setRoom(next)
+            // The switched-off cabinets keep their place in the room for when they come back.
+            setRoom(offIds.size > 0 ? { ...next, pieces: [...next.pieces, ...room.pieces.filter((piece) => offIds.has(piece.cabinetId))] } : next)
           }}
           onUndo={past.length > 0 ? handleUndo : undefined}
           onRedo={future.length > 0 ? handleRedo : undefined}
@@ -983,7 +1021,7 @@ function App() {
             {generating ? 'Генерира…' : 'Генерирай разкрой'}
           </Button>
 
-          {parts.length > 0 && (
+          {activeParts.length > 0 && (
             <Button size="lg" variant="secondary" onClick={() => setEdgeOpen(true)}>
               Кантиране
             </Button>
@@ -1108,7 +1146,7 @@ function App() {
       <EdgeBandingDialog
         open={edgeOpen}
         onOpenChange={setEdgeOpen}
-        parts={parts}
+        parts={activeParts}
         edgeBanding={edgeBanding}
         onChange={setEdgeBanding}
       />

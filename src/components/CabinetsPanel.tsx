@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Box, ChevronDown, ChevronUp, ClipboardCopy, Copy, Link2, Pencil, Plus, Printer, Trash2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronUp, ClipboardCopy, Copy, Link2, Pencil, Plus, Power, PowerOff, Printer, Trash2 } from 'lucide-react'
 import { CabinetDrawingsPrint } from '@/components/CabinetDrawingsPrint'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,6 +26,7 @@ import {
   scaleCabinetResult,
   repriceShelfPins,
   shelfPinSpots,
+  switchedOffCabinetIds,
   type CabinetInstance,
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
@@ -50,6 +51,8 @@ interface CabinetsPanelProps {
     input: { typeId: string; params: Record<string, unknown>; quantity: number },
   ) => void
   applyRemove: (cabinetId: string) => void
+  /** Switches a cabinet off for a test, or back on. */
+  onToggleOff?: (cabinetId: string) => void
   onSaveGroup?: (group: SavedCabinetGroup) => void
   onClear?: () => void
   room: RoomPlan
@@ -76,6 +79,7 @@ export function CabinetsPanel({
   applyAdd,
   applyUpdate,
   applyRemove,
+  onToggleOff,
   onSaveGroup,
   onClear,
   room,
@@ -103,7 +107,9 @@ export function CabinetsPanel({
   const hourly = hourlyRateEur(dailyRateEur)
   // Shelf pins at a spot an earlier cabinet already marked go quicker.
   const pinSpots = new Set<string>()
-  const built = cabinets.flatMap((c) => {
+  // Switched-off cabinets stay in the list but get no price and are not counted anywhere.
+  const offIds = switchedOffCabinetIds(cabinets)
+  const built = cabinets.filter((c) => !offIds.has(c.id)).flatMap((c) => {
     try {
       const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, paramsWithSpanHinges(c, cabinets), settings, cabinets), c.quantity), pinSpots)
       for (const key of shelfPinSpots(result)) pinSpots.add(key)
@@ -220,7 +226,7 @@ export function CabinetsPanel({
         externalDoors: h.externalDoors,
       },
       sheets,
-      cabinets: cabinets.map((cabinet) => ({
+      cabinets: cabinets.filter((cabinet) => !offIds.has(cabinet.id)).map((cabinet) => ({
         name: cabinet.name,
         typeId: cabinet.typeId,
         quantity: cabinet.quantity,
@@ -535,14 +541,16 @@ export function CabinetsPanel({
                 return (
                   <li
                     key={c.id}
-                    className="rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2"
+                    className={`rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2${offIds.has(c.id) ? ' border-dashed opacity-60' : ''}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <Box className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
                           <span className="truncate text-sm font-medium">Ш{i + 1} · Комбинация</span>
+                          {offIds.has(c.id) && <OffBadge />}
                         </div>
+                        {offIds.has(c.id) && <OffNote />}
                         <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
                           {hostName}
                           {guestNames.length > 0 ? ` + ${guestNames.join(' + ')}` : ''}
@@ -595,7 +603,7 @@ export function CabinetsPanel({
               return (
                 <li
                   key={c.id}
-                  className="rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2"
+                  className={`rounded-md border border-[var(--color-border)] bg-[var(--color-background)] px-3 py-2${offIds.has(c.id) ? ' border-dashed opacity-60' : ''}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -613,7 +621,9 @@ export function CabinetsPanel({
                       {c.quantity > 1 && (
                         <span className="text-xs text-[var(--color-muted-foreground)]">× {c.quantity}</span>
                       )}
+                      {offIds.has(c.id) && <OffBadge />}
                     </div>
+                    {offIds.has(c.id) && <OffNote />}
                     {row && (
                       <p className="mt-0.5 text-xs tabular-nums">
                         <strong>{formatEur(row.price.totalEur)}</strong>
@@ -672,6 +682,19 @@ export function CabinetsPanel({
                     >
                       <Copy className="h-4 w-4" />
                     </Button>
+                    {onToggleOff && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        title={c.disabled ? 'Включи шкафа' : 'Изключи шкафа (остава, но не се ползва)'}
+                        aria-label={c.disabled ? `Включи Ш${i + 1}` : `Изключи Ш${i + 1}`}
+                        aria-pressed={!!c.disabled}
+                        onClick={() => onToggleOff(c.id)}
+                      >
+                        {c.disabled ? <Power className="h-4 w-4 text-emerald-600" /> : <PowerOff className="h-4 w-4" />}
+                      </Button>
+                    )}
                     <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
                       <Pencil className="h-4 w-4" />
                     </Button>
@@ -800,5 +823,22 @@ export function CabinetsPanel({
       />
       </div>
     </div>
+  )
+}
+
+/** „Изключен“ next to a switched-off cabinet's name. */
+function OffBadge() {
+  return (
+    <span className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-muted-foreground)]">
+      Изключен
+    </span>
+  )
+}
+
+function OffNote() {
+  return (
+    <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
+      Не влиза в разкроя, цената, стаята, списъка и офертата. Включи го пак с бутона.
+    </p>
   )
 }

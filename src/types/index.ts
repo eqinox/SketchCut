@@ -44,6 +44,11 @@ export interface CabinetInstance {
   quantity: number
   params: Record<string, unknown>
   partIds: string[]
+  /**
+   * Switched off for now: kept in the project, but left out of the cutting, the price, the room,
+   * the shopping list and the offer until switched on again.
+   */
+  disabled?: boolean
 }
 
 export type EdgeSide = 'top' | 'bottom' | 'left' | 'right'

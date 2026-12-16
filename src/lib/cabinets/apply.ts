@@ -91,6 +91,7 @@ function insertGenerated(
     quantity: cabinet.quantity,
     params: cabinet.params,
     partIds,
+    ...(cabinet.disabled ? { disabled: true } : {}),
   }
 
   const existingIdx = state.cabinets.findIndex((c) => c.id === cabinet.id)
@@ -136,6 +137,7 @@ export function updateCabinet(
       typeId: input.typeId,
       quantity: Math.max(1, Math.floor(input.quantity) || 1),
       params: input.params,
+      disabled: existing.disabled,
     },
     existing.partIds,
     settings,
@@ -292,4 +294,18 @@ export function updateCabinetAndLabel(
 
 export function removeCabinetAndLabel(state: CabinetState, cabinetId: string, settings?: unknown): CabinetState {
   return relabelCabinetParts(removeCabinet(state, cabinetId), settings)
+}
+
+/**
+ * The cabinets switched off for now, with every combination that uses one of them: they stay in the
+ * project but are left out of the cutting, the price, the room and the offer.
+ */
+export function switchedOffCabinetIds(cabinets: CabinetInstance[]): Set<string> {
+  const off = new Set(cabinets.filter((cabinet) => cabinet.disabled).map((cabinet) => cabinet.id))
+  if (off.size === 0) return off
+  for (const cabinet of cabinets) {
+    if (cabinet.typeId !== COMBINATION_TYPE) continue
+    if ([...off].some((id) => combinationReferences(cabinet.params, id))) off.add(cabinet.id)
+  }
+  return off
 }

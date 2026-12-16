@@ -275,6 +275,7 @@ export {
   removeCabinetAndLabel,
   rebuildCabinets,
   saveCabinetGroup,
+  switchedOffCabinetIds,
   type CabinetState,
   type SavedCabinetGroup,
 } from './apply'
