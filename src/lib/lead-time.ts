@@ -15,6 +15,11 @@ function weekDay(date: Date): number {
   return (date.getDay() + 6) % 7
 }
 
+/** Days nobody works on, whatever the week day: 1 January, after New Year's Eve. */
+function dayOff(date: Date): boolean {
+  return date.getMonth() === 0 && date.getDate() === 1
+}
+
 /**
  * The day the work is done, when it starts the day after the deposit and goes on only on the
  * workshop's work days.
@@ -26,7 +31,7 @@ export function finishDate(deposit: Date, days: number, workDays: number[]): Dat
   let left = days
   for (let guard = 0; guard < 3660; guard++) {
     day.setDate(day.getDate() + 1)
-    if (open.has(weekDay(day))) left -= 1
+    if (open.has(weekDay(day)) && !dayOff(day)) left -= 1
     if (left === 0) return day
   }
   return null
