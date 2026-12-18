@@ -230,15 +230,19 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined), [cabinets, canPrice, pricing])
   // Each cabinet's price for one copy, its share of the final price, over it in the 3D room, when the workshop allows it.
   const canCabinetPrice = share.client.showCabinetPrices === true && !!pricing?.hardware && !!pricing.assemblyTime
-  const priceTags = useMemo(() => {
+  const cabinetPrices = useMemo(() => {
     if (!canCabinetPrice) return undefined
     if (!pricing?.hardware || !pricing.assemblyTime) return undefined
-    const each = cabinetPricesEur(
+    return cabinetPricesEur(
       cabinets,
       pricing.sheets,
       { hardware: pricing.hardware, assemblyTime: pricing.assemblyTime },
       pricing.dailyRateEur ?? 0,
     )
+  }, [canCabinetPrice, cabinets, pricing])
+  const priceTags = useMemo(() => {
+    if (!cabinetPrices) return undefined
+    const each = cabinetPrices.each
     const tags: Record<string, string> = {}
     for (const piece of share.room.pieces) {
       const eur = each.get(piece.cabinetId)
@@ -247,7 +251,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       tags[piece.cabinetId] = cabinet ? `${cabinet.name} · ${formatEur(eur)}` : formatEur(eur)
     }
     return tags
-  }, [canCabinetPrice, share.room.pieces, cabinets, pricing])
+  }, [cabinetPrices, share.room.pieces, cabinets])
   const boardPrice = (finishId: string) =>
     pricing ? sheetForFinish(pricing.sheets, finishId, [...(pricing.hardware?.boardFinishes ?? []), ...finishes]).priceEur : null
 

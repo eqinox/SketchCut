@@ -70,9 +70,11 @@ export function projectQuote(
 }
 
 /**
- * The price of one copy of each cabinet, with the final price shared out: its line under „По шкафове“
- * divided by how many copies it has, raised by the same part as all the lines are raised to reach
- * the final price (whole boards bought, edging rounded up). Together they give the final price.
+ * The price of one copy of each cabinet, on its own: the board it really uses, its edging, fittings
+ * and work, as if it were the only cabinet. Changing one cabinet changes only its own price.
+ * What makes up the final price beyond these (whole boards bought, edging rounded up, shelf pins
+ * marked once for two cabinets) is one line for the whole project, `remainderEur`, so the cabinets
+ * and that line together give the final price.
  * A set of cabinets with shared doors (комбинация) gets its own doors and the cabinets in it, so the
  * number over it in the room is for the whole set.
  */
@@ -81,18 +83,46 @@ export function cabinetPricesEur(
   sheets: Sheet[],
   settings: { hardware: HardwareSettings; assemblyTime: AssemblyTimeSettings },
   dailyRateEur: number,
-): Map<string, number> {
-  const out = new Map<string, number>()
+): { each: Map<string, number>; remainderEur: number } {
+  const each = new Map<string, number>()
   const quote = projectQuote(cabinets, sheets, settings, dailyRateEur)
-  if (!quote) return out
-  const lines = [...quote.byCabinetEur.values()].reduce((sum, eur) => sum + eur, 0)
-  if (!(lines > 0)) return out
-  const toFinal = quote.totalEur / lines
+  if (!quote) return { each, remainderEur: 0 }
+  // Every cabinet priced alone: no shelf pins shared with an earlier cabinet.
+  const ids: string[] = []
+  const rows = cabinets.flatMap((cabinet) => {
+    try {
+      const result = repriceShelfPins(
+        scaleCabinetResult(generateCabinet(cabinet.typeId, paramsWithSpanHinges(cabinet, cabinets), settings, cabinets), cabinet.quantity),
+        new Set<string>(),
+      )
+      ids.push(cabinet.id)
+      return [
+        {
+          label: cabinet.name,
+          panels: result.panels,
+          hardware: result.hardware,
+          assemblyMinutes: result.labor.assemblyMinutes,
+          assemblySteps: result.labor.assemblySteps,
+        },
+      ]
+    } catch {
+      return []
+    }
+  })
+  const lines = explainCabinetsPrice(rows, dailyRateEur, sheets, settings.hardware).sections.find(
+    (section) => section.id === 'cabinets',
+  )?.lines ?? []
+  const own = new Map<string, number>()
+  ids.forEach((id, index) => {
+    const amount = lines[index]?.amountEur
+    if (typeof amount === 'number') own.set(id, amount)
+  })
+  const sum = [...own.values()].reduce((total, eur) => total + eur, 0)
   const one = (id: string) => {
     const cabinet = cabinets.find((row) => row.id === id)
-    const all = quote.byCabinetEur.get(id)
+    const all = own.get(id)
     if (!cabinet || all == null) return null
-    return (all * toFinal) / Math.max(1, Math.round(cabinet.quantity || 1))
+    return all / Math.max(1, Math.round(cabinet.quantity || 1))
   }
   for (const cabinet of cabinets) {
     let eur = one(cabinet.id)
@@ -103,7 +133,7 @@ export function cabinetPricesEur(
         eur += one(memberId) ?? 0
       }
     }
-    out.set(cabinet.id, eur)
+    each.set(cabinet.id, eur)
   }
-  return out
+  return { each, remainderEur: quote.totalEur - sum }
 }
