@@ -48,7 +48,7 @@ import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { ShoppingListView } from '@/components/ShoppingListView'
 import { PullBadge, PullCatalog } from '@/components/PullPicker'
 import { OfferView } from '@/components/OfferView'
-import { generateCabinet } from '@/lib/cabinets'
+import { generateCabinet, getCabinetType } from '@/lib/cabinets'
 import { pullName } from '@/lib/cabinets/pulls'
 import type { Motion } from '@/lib/client-room'
 import { useGraphicsQuality } from '@/lib/view3d/quality'
@@ -248,7 +248,9 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       const eur = each.get(piece.cabinetId)
       if (eur == null) continue
       const cabinet = cabinets.find((row) => row.id === piece.cabinetId)
-      tags[piece.cabinetId] = cabinet ? `${cabinet.name} · ${formatEur(eur)}` : formatEur(eur)
+      // Only the kind of cabinet for the client („Нощно шкафче“), not its width.
+      const name = cabinet ? (isCombinationType(cabinet.typeId) ? 'Комбинация' : (getCabinetType(cabinet.typeId)?.name ?? cabinet.name)) : ''
+      tags[piece.cabinetId] = name ? `${name} · ${formatEur(eur)}` : formatEur(eur)
     }
     return tags
   }, [cabinetPrices, share.room.pieces, cabinets])
