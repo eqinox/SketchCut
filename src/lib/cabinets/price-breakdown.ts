@@ -48,6 +48,7 @@ import {
   panelsAreaM2,
   panelEdgeMeters,
   groupBuyoutDoors,
+  EDGE_RESERVE,
   edgePurchases,
 } from './estimate'
 import { formatMm } from '../utils'
@@ -271,17 +272,21 @@ function edgeSection(panels: GeneratedPanel[], settings: HardwareSettings, asBou
       subtotalEur: buy.mm2 * mm2Price + buy.mm05 * mm05Price,
     }
   }
-  const cost = skipCost ? 0 : edgeBandingCostEur(mm2, mm05, { mm2: mm2Price, mm05: mm05Price })
+  // One cabinet: the edge on its pieces and 10% more for trimming the ends, not rounded to rolls.
+  const withEnds = { mm2: mm2 * (1 + EDGE_RESERVE), mm05: mm05 * (1 + EDGE_RESERVE) }
+  const cost = skipCost ? 0 : edgeBandingCostEur(withEnds.mm2, withEnds.mm05, { mm2: mm2Price, mm05: mm05Price })
   if (mm2 > 0) {
     lines.push({
-      label: `Общо кант 2 мм: ${formatM(mm2)} × ${formatEur(mm2Price, 2)}/м`,
-      amountEur: skipCost ? 0 : mm2 * mm2Price,
+      label: `Общо кант 2 мм: ${formatM(withEnds.mm2)} × ${formatEur(mm2Price, 2)}/м`,
+      hint: `по детайлите ${formatM(mm2)} · +10% за окрайчване`,
+      amountEur: skipCost ? 0 : withEnds.mm2 * mm2Price,
     })
   }
   if (mm05 > 0) {
     lines.push({
-      label: `Общо кант 0.5 мм: ${formatM(mm05)} × ${formatEur(mm05Price, 2)}/м`,
-      amountEur: skipCost ? 0 : mm05 * mm05Price,
+      label: `Общо кант 0.5 мм: ${formatM(withEnds.mm05)} × ${formatEur(mm05Price, 2)}/м`,
+      hint: `по детайлите ${formatM(mm05)} · +10% за окрайчване`,
+      amountEur: skipCost ? 0 : withEnds.mm05 * mm05Price,
     })
   }
   if (lines.length === 0) {
@@ -675,6 +680,8 @@ export function explainCabinetsPrice(
     hardware: HardwareItem[]
     assemblyMinutes: number | null
     assemblySteps?: AssemblyStep[]
+    /** The price shown for the cabinet (rounded up), in place of the exact one. */
+    shownEur?: number
   }>,
   dailyRateEur: number,
   sheets: Sheet[],
@@ -685,6 +692,7 @@ export function explainCabinetsPrice(
   const hw = settings ?? DEFAULT_HARDWARE_SETTINGS
   const each = rows.map((row) => ({
     label: row.label,
+    shownEur: row.shownEur,
     explained: explainCabinetPrice({
       ...row,
       dailyRateEur,
@@ -709,14 +717,16 @@ export function explainCabinetsPrice(
       {
         id: 'cabinets',
         title: 'По шкафове',
-        intro: hw.billWholeSheets
+        intro: rows.some((row) => row.shownEur != null)
+          ? 'Цената на всеки шкаф е закръглена нагоре до 5 € и не зависи от другите шкафове. Крайната цена се смята отделно, по цели закупени плочи и кант за всички шкафове заедно.'
+          : hw.billWholeSheets
           ? 'По шкафове е делът от изразходваната плоча. ПДЧ и фазерът в общата цена са по цели закупени плочи за всички шкафове заедно.'
           : 'Крайната цена е сборът на всички шкафове по-долу, разбит по материали, кант, фурнитура и труд.',
         lines: each.map((row) => ({
           label: row.label,
-          amountEur: row.explained.totalEur,
+          amountEur: row.shownEur ?? row.explained.totalEur,
         })),
-        subtotalEur: each.reduce((s, row) => s + row.explained.totalEur, 0),
+        subtotalEur: each.reduce((s, row) => s + (row.shownEur ?? row.explained.totalEur), 0),
       },
       ...merged.sections,
     ],

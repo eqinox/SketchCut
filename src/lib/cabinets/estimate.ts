@@ -317,7 +317,8 @@ export function cabinetPrice(
   const edge = panelsEdgeMeters(panels)
   const edgeEur = skipMats
     ? 0
-    : edgeBandingCostEur(edge.mm2, edge.mm05, {
+    : // With the 10% for trimming the ends, as the edge is bought for the whole project.
+      edgeBandingCostEur(edge.mm2 * (1 + EDGE_RESERVE), edge.mm05 * (1 + EDGE_RESERVE), {
         mm2: settings.edgeMm2Eur ?? EDGE_PRICE_MM2_EUR,
         mm05: settings.edgeMm05Eur ?? EDGE_PRICE_MM05_EUR,
       })
@@ -335,6 +336,19 @@ export function cabinetPrice(
     laborEur,
     totalEur: materialEur + (laborEur ?? 0),
   }
+}
+
+/** Cabinet prices go up to the next whole 5 € (65.30 → 70). */
+export const CABINET_PRICE_STEP_EUR = 5
+
+/**
+ * The price shown for a cabinet: each copy up to the next whole 5 €. The extra goes towards the
+ * whole boards bought; the project's final price is worked out on its own and does not change.
+ */
+export function shownCabinetPriceEur(exactEur: number, quantity = 1): number {
+  const copies = Math.max(1, Math.round(quantity || 1))
+  const cents = Math.round((exactEur / copies) * 100)
+  return Math.ceil(cents / (CABINET_PRICE_STEP_EUR * 100)) * CABINET_PRICE_STEP_EUR * copies
 }
 
 export function formatEur(value: number, fractionDigits = 2): string {

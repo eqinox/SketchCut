@@ -16,6 +16,7 @@ import {
   explainCabinetPrice,
   explainCabinetsPrice,
   formatEur,
+  shownCabinetPriceEur,
   generateCabinet,
   getCabinetType,
   collectBuyoutDoorOrderList,
@@ -111,9 +112,11 @@ export function CabinetsPanel({
   const offIds = switchedOffCabinetIds(cabinets)
   const built = cabinets.filter((c) => !offIds.has(c.id)).flatMap((c) => {
     try {
-      const result = repriceShelfPins(scaleCabinetResult(generateCabinet(c.typeId, paramsWithSpanHinges(c, cabinets), settings, cabinets), c.quantity), pinSpots)
+      const alone = scaleCabinetResult(generateCabinet(c.typeId, paramsWithSpanHinges(c, cabinets), settings, cabinets), c.quantity)
+      const result = repriceShelfPins(alone, pinSpots)
       for (const key of shelfPinSpots(result)) pinSpots.add(key)
-      return [{ cabinet: c, result }]
+      // The cabinet's own price takes its work alone, so it never moves with the other cabinets.
+      return [{ cabinet: c, result, ownLabor: alone.labor }]
     } catch {
       return []
     }
@@ -128,26 +131,21 @@ export function CabinetsPanel({
     host.result = { ...host.result, panels: [...host.result.panels, ...item.result.panels] }
     item.result = { ...item.result, panels: [] }
   }
-  const priced = built.flatMap(({ cabinet: c, result }) => {
+  const priced = built.flatMap(({ cabinet: c, result, ownLabor }) => {
     try {
       const perCabinetHardware = { ...settings.hardware, billWholeSheets: false, billWholeHardboardSheets: false }
+      const price = cabinetPrice(result.hardware, ownLabor, dailyRateEur, result.panels, sheets, perCabinetHardware)
       return [
         {
           cabinet: c,
           result,
-          price: cabinetPrice(
-            result.hardware,
-            result.labor,
-            dailyRateEur,
-            result.panels,
-            sheets,
-            perCabinetHardware,
-          ),
+          price,
+          shownEur: shownCabinetPriceEur(price.totalEur, c.quantity),
           breakdown: explainCabinetPrice({
             panels: result.panels,
             hardware: result.hardware,
-            assemblyMinutes: result.labor.assemblyMinutes,
-            assemblySteps: result.labor.assemblySteps,
+            assemblyMinutes: ownLabor.assemblyMinutes,
+            assemblySteps: ownLabor.assemblySteps,
             dailyRateEur,
             sheets,
             settings: perCabinetHardware,
@@ -193,6 +191,7 @@ export function CabinetsPanel({
               hardware: row.result.hardware,
               assemblyMinutes: row.result.labor.assemblyMinutes,
               assemblySteps: row.result.labor.assemblySteps,
+              shownEur: row.shownEur,
             }
           }),
           dailyRateEur,
@@ -564,9 +563,9 @@ export function CabinetsPanel({
                           }
                           return (
                             <p className="mt-0.5 text-xs tabular-nums">
-                              <strong>{formatEur(row.price.totalEur)}</strong>
+                              <strong>{formatEur(row.shownEur)}</strong>
                               <span className="text-[var(--color-muted-foreground)]">
-                                {` (материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'}) · огледала, панти и дръжки на общите врати`}
+                                {` (точно ${formatEur(row.price.totalEur)}: материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'}) · огледала, панти и дръжки на общите врати`}
                               </span>
                             </p>
                           )
@@ -626,9 +625,9 @@ export function CabinetsPanel({
                     {offIds.has(c.id) && <OffNote />}
                     {row && (
                       <p className="mt-0.5 text-xs tabular-nums">
-                        <strong>{formatEur(row.price.totalEur)}</strong>
+                        <strong>{formatEur(row.shownEur)}</strong>
                         <span className="text-[var(--color-muted-foreground)]">
-                          {` (материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'})`}
+                          {` (точно ${formatEur(row.price.totalEur)}: материал ${formatEur(row.price.materialEur)} · труд ${row.price.laborEur != null ? formatEur(row.price.laborEur) : '—'})`}
                         </span>
                       </p>
                     )}

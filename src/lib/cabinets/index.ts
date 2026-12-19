@@ -139,6 +139,7 @@ export {
   laborMinutes,
   laborCostEur,
   cabinetPrice,
+  shownCabinetPriceEur,
   formatEur,
   formatArea,
   formatMinutes,

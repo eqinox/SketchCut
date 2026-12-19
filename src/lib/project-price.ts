@@ -5,6 +5,7 @@ import {
   repriceShelfPins,
   scaleCabinetResult,
   shelfPinSpots,
+  shownCabinetPriceEur,
   type CabinetInstance,
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination } from '@/lib/cabinets/compose'
@@ -75,6 +76,8 @@ export function projectQuote(
  * What makes up the final price beyond these (whole boards bought, edging rounded up, shelf pins
  * marked once for two cabinets) is one line for the whole project, `remainderEur`, so the cabinets
  * and that line together give the final price.
+ * Each price is rounded up to a whole 5 €; that only makes `remainderEur` smaller (it can go below
+ * zero), the final price stays the same.
  * A set of cabinets with shared doors (комбинация) gets its own doors and the cabinets in it, so the
  * number over it in the room is for the whole set.
  */
@@ -115,7 +118,8 @@ export function cabinetPricesEur(
   const own = new Map<string, number>()
   ids.forEach((id, index) => {
     const amount = lines[index]?.amountEur
-    if (typeof amount === 'number') own.set(id, amount)
+    if (typeof amount !== 'number') return
+    own.set(id, shownCabinetPriceEur(amount, cabinets.find((row) => row.id === id)?.quantity))
   })
   const sum = [...own.values()].reduce((total, eur) => total + eur, 0)
   const one = (id: string) => {
