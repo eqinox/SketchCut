@@ -30,7 +30,7 @@ import { mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from
 import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
-import { mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
+import { type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
 import { pieceSpan, type RoomPlan } from '@/lib/room'
 import {
   OPENING_NAME,
@@ -260,6 +260,7 @@ export function RoomPhoto({
   sketch = null,
   onSketch,
   onMovePiece,
+  stretch = null,
   lighting,
   walk = false,
   onStudio,
@@ -302,6 +303,8 @@ export function RoomPhoto({
   onSketch?: (rect: FloorRect) => void
   /** When set, the picked cabinet can be dragged over the floor; the drop lands here. */
   onMovePiece?: (id: string, x: number, y: number) => void
+  /** The picked cabinet's sides can be pulled to change its size. */
+  stretch?: RoomStretch | null
   /** Ceiling lamp on or off, day or night outside. Missing: lamp on, day. */
   lighting?: RoomLighting
   /** Walk round the room as in a game (W A S D and the mouse, a thumb stick on a phone). 'free': the walls do not stop it. */
@@ -469,6 +472,7 @@ export function RoomPhoto({
           d: box.d,
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
+          solid: !isWorktopType(cabinet.typeId),
           // With many cabinets the sizes would cover the picture: then only the picked one has them.
           dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
           ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
@@ -497,6 +501,26 @@ export function RoomPhoto({
   useEffect(() => {
     studioRef.current?.setKeyFly(keyFly)
   }, [keyFly, ready])
+
+  // The grips are made again only when the cabinet or its sides change, not on every render.
+  const stretchRef = useRef(stretch)
+  useEffect(() => {
+    stretchRef.current = stretch
+  }, [stretch])
+  const stretchKey = stretch ? JSON.stringify([stretch.box, stretch.sides]) : ''
+  useEffect(() => {
+    const now = stretchRef.current
+    studioRef.current?.setStretch(
+      stretchKey && now
+        ? {
+            box: now.box,
+            sides: now.sides,
+            limit: (side, by) => (stretchRef.current ?? now).limit(side, by),
+            done: (side, by) => stretchRef.current?.done(side, by),
+          }
+        : null,
+    )
+  }, [stretchKey, ready])
 
   const movable = !!onMovePiece && moveOn
   const shiftMove = !!onMovePiece
@@ -752,16 +776,8 @@ export function RoomPhoto({
   ))
 
   if (bare) {
-    // Doors, drawers and bed frames open by clicking them in 3D. In the design view a box over the
-    // picture holds the picked window, door, socket or switch, and a line says what the tool does.
-    const toolHint =
-      editOpenings && tool !== 'look'
-        ? placedByClick(tool)
-          ? `Кликни на стената, където да е ${OPENING_NAME[tool].toLowerCase()}. Задръж и дърпай, за да го нагласиш.`
-          : tool === 'bump'
-            ? 'Дръпни по стената от къде до къде да е издатината. Излиза 30 см и стига до тавана; после го смени в кутийката.'
-            : `Дръпни по стената от единия до другия ъгъл на ${tool === 'window' ? 'прозореца' : tool === 'door' ? 'вратата' : 'нишата'}.`
-        : null
+    // Doors, drawers and bed frames open by clicking them in 3D. What a tool does and the sizes of
+    // the picked window or door are in the design view's own bar and panel, off the picture.
     return (
       <div className="relative h-full">
         {failed ? (
@@ -777,23 +793,6 @@ export function RoomPhoto({
           <PhotoShotButton
             getStudio={() => studioRef.current}
             className="absolute right-2 top-2 z-10 flex items-center gap-1.5 rounded-md bg-black/60 px-2.5 py-1.5 text-sm text-white shadow hover:bg-black/75 disabled:opacity-60"
-          />
-        )}
-        {toolHint && (
-          <p className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto w-fit max-w-[90%] rounded-md bg-black/65 px-3 py-1.5 text-center text-xs text-white">
-            {toolHint}
-          </p>
-        )}
-        {editOpenings && onChange && selected && (
-          <OpeningBox
-            opening={selected}
-            room={room}
-            onPatch={patchOpening}
-            onRemove={() => {
-              onChange({ ...room, openings: openingsIn(room).filter((opening) => opening.id !== selected.id) })
-              setSelectedId(null)
-            }}
-            onClose={() => setSelectedId(null)}
           />
         )}
         {captures}
@@ -943,22 +942,17 @@ export function RoomPhoto({
 }
 
 /**
- * The picked window, door, niche, socket or switch, over the 3D picture: how far it is from each
- * wall end, from the floor and from the ceiling, to read and to type in. The same sizes are drawn
- * on the wall in orange.
+ * The picked window, door, niche, socket or switch: how far it is from each wall end, from the
+ * floor and from the ceiling, to read and to type in. The same sizes are drawn on the wall in orange.
  */
-function OpeningBox({
+export function OpeningFields({
   opening,
   room,
   onPatch,
-  onRemove,
-  onClose,
 }: {
   opening: RoomOpening
   room: RoomPlan
   onPatch: (part: Partial<RoomOpening>) => void
-  onRemove: () => void
-  onClose: () => void
 }) {
   const fixture = isFixture(opening.kind)
   const door = opening.kind === 'door'
@@ -971,32 +965,20 @@ function OpeningBox({
     </label>
   )
   return (
-    <div
-      className="absolute top-2 left-2 z-20 w-[17rem] max-w-[calc(100%-1rem)] rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-2.5 text-[var(--color-foreground)] shadow-lg"
-      // Typing and clicking here must not reach the picture underneath.
-      onPointerDown={(event) => event.stopPropagation()}
-    >
-      <div className="mb-1.5 flex items-start justify-between gap-2">
-        <div>
-          <p className="text-sm font-semibold">{OPENING_NAME[opening.kind]}</p>
-          <select
-            aria-label="Стена"
-            className="mt-0.5 h-7 rounded border border-[var(--color-border)] bg-[var(--color-card)] px-1 text-xs text-[var(--color-foreground)]"
-            value={opening.wall}
-            onChange={(event) => onPatch({ wall: event.target.value as RoomWall })}
-          >
-            {(['front', 'back', 'left', 'right'] as RoomWall[]).map((wall) => (
-              <option key={wall} value={wall}>
-                {WALL_NAME[wall]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button type="button" aria-label="Затвори" className="rounded px-1.5 text-lg leading-none text-[var(--color-muted-foreground)] hover:bg-[var(--color-muted)]" onClick={onClose}>
-          ×
-        </button>
-      </div>
-      <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">Разстояния в мм. Shift + дърпане го мести.</p>
+    <div>
+      <select
+        aria-label="Стена"
+        className="mb-2 h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 text-sm text-[var(--color-foreground)]"
+        value={opening.wall}
+        onChange={(event) => onPatch({ wall: event.target.value as RoomWall })}
+      >
+        {(['front', 'back', 'left', 'right'] as RoomWall[]).map((wall) => (
+          <option key={wall} value={wall}>
+            {WALL_NAME[wall]}
+          </option>
+        ))}
+      </select>
+      <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">Разстояния в мм.</p>
       <div className="grid grid-cols-2 gap-1.5">
         {field(limitStartLabel(opening.wall, lim.startBump), opening.along - lim.start, (gap) => onPatch({ along: lim.start + gap }))}
         {field(limitEndLabel(opening.wall, lim.endBump), lim.end - opening.along - opening.span, (gap) =>
@@ -1121,11 +1103,6 @@ function OpeningBox({
             )}
           </div>
         )}
-      </div>
-      <div className="mt-1 flex">
-        <button type="button" className="ml-auto rounded px-2 py-1 text-xs text-[var(--color-destructive)] hover:bg-[var(--color-muted)]" onClick={onRemove}>
-          Изтрий
-        </button>
       </div>
     </div>
   )

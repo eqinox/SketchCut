@@ -39,7 +39,10 @@ export function settleSpot(room: RoomPlan, want: Spot, box: Box, others: Standin
         .flatMap((o) => [o[axis] - own, o[axis] + o[size], o[axis], o[axis] + o[size] - own])
   }
   const nearest = (value: number, list: number[]) =>
-    list.reduce((best, at) => (Math.abs(at - value) < Math.abs(best - value) || best === value ? (Math.abs(at - value) <= NEIGHBOUR_PULL_MM ? at : best) : best), value)
+    list.reduce<{ at: number; gap: number }>(
+      (best, at) => (Math.abs(at - value) < best.gap ? { at, gap: Math.abs(at - value) } : best),
+      { at: value, gap: NEIGHBOUR_PULL_MM + 0.01 },
+    ).at
   const outside = !inRoom(room, want, box)
   if (outside && isFree(want, box, others)) return want
   const xs = lines('x')
@@ -70,6 +73,86 @@ export function settleSpot(room: RoomPlan, want: Spot, box: Box, others: Standin
     }
   }
   return best
+}
+
+/**
+ * How far a cabinet gets from `from` toward `want`: it stops against the first cabinet in its way
+ * and slides along it, however fast it is pulled. One it already stands in does not hold it.
+ */
+export function slideSpot(from: Spot, want: Spot, box: Box, others: Standing[]): Spot {
+  const inWay = others.filter(
+    (o) => box.lift < o.lift + o.h - 0.5 && o.lift < box.lift + box.h - 0.5 && isFree(from, box, [o]),
+  )
+  const at = { x: from.x, y: from.y }
+  let dx = want.x - from.x
+  let dy = want.y - from.y
+  for (let round = 0; round < 4 && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01); round++) {
+    // When the two boxes start and stop sharing the axis, as a part of this step.
+    const span = (pos: number, size: number, step: number, o0: number, oSize: number): [number, number] => {
+      const enter = o0 - size + 0.5
+      const leave = o0 + oSize - 0.5
+      if (Math.abs(step) < 0.01) return pos > enter && pos < leave ? [-Infinity, Infinity] : [Infinity, -Infinity]
+      const a = (enter - pos) / step
+      const b = (leave - pos) / step
+      return a < b ? [a, b] : [b, a]
+    }
+    let first = 1
+    let hit: { other: Standing; axis: 'x' | 'y' } | null = null
+    for (const other of inWay) {
+      const [x0, x1] = span(at.x, box.w, dx, other.x, other.w)
+      const [y0, y1] = span(at.y, box.d, dy, other.y, other.d)
+      const enter = Math.max(x0, y0)
+      if (enter >= Math.min(x1, y1) || enter < 0 || enter >= first) continue
+      first = enter
+      hit = { other, axis: x0 >= y0 ? 'x' : 'y' }
+    }
+    if (!hit) return { x: Math.round((at.x + dx) * 100) / 100, y: Math.round((at.y + dy) * 100) / 100 }
+    at.x += dx * first
+    at.y += dy * first
+    if (hit.axis === 'x') {
+      at.x = dx > 0 ? hit.other.x - box.w : hit.other.x + hit.other.w
+      dy *= 1 - first
+      dx = 0
+    } else {
+      at.y = dy > 0 ? hit.other.y - box.d : hit.other.y + hit.other.d
+      dx *= 1 - first
+      dy = 0
+    }
+  }
+  return at
+}
+
+/** One step of a drag: never through another cabinet, and pulled right beside one that is close. */
+export function dragSpot(room: RoomPlan, from: Spot, want: Spot, box: Box, others: Standing[]): Spot {
+  const stop = slideSpot(from, want, box, others)
+  const slid = Math.abs(stop.x - want.x) > 0.5 || Math.abs(stop.y - want.y) > 0.5
+  const clear = (at: Spot) => {
+    const out = pullToWallsAndBumps(room, at, box, box.lift, box.h, 0, false)
+    return Math.abs(out.x - at.x) <= 1 && Math.abs(out.y - at.y) <= 1
+  }
+  if (slid && !clear(stop)) return { x: from.x, y: from.y }
+  const beside = settleSpot(room, stop, box, others, 0)
+  return beside && clear(beside) ? beside : stop
+}
+
+/** Where two cabinets touch: a thin box in the room (x, y on the floor, z up). */
+export type Seam = { id: string; axis: 'x' | 'y' | 'z'; x: number; y: number; z: number; w: number; d: number; h: number }
+
+/** The cabinets this one stands right against, face to face. */
+export function seamsOf(piece: Omit<Standing, 'turn'>, others: Standing[]): Seam[] {
+  return others.flatMap((o): Seam[] => {
+    if (o.id === piece.id) return []
+    const x0 = Math.max(piece.x, o.x)
+    const y0 = Math.max(piece.y, o.y)
+    const z0 = Math.max(piece.lift, o.lift)
+    const w = Math.min(piece.x + piece.w, o.x + o.w) - x0
+    const d = Math.min(piece.y + piece.d, o.y + o.d) - y0
+    const h = Math.min(piece.lift + piece.h, o.lift + o.h) - z0
+    const touch = (mm: number) => Math.abs(mm) < 1
+    const share = (mm: number) => mm > 10
+    const axis = touch(w) && share(d) && share(h) ? 'x' : touch(d) && share(w) && share(h) ? 'y' : touch(h) && share(w) && share(d) ? 'z' : null
+    return axis ? [{ id: o.id, axis, x: x0, y: y0, z: z0, w: Math.max(0, w), d: Math.max(0, d), h: Math.max(0, h) }] : []
+  })
 }
 
 /** The back to the nearest wall, so the doors face into the room. */
@@ -165,6 +248,74 @@ export function placeResized(
     return new Map([[piece.id, spot], ...after.filter((other) => moved.has(other.id)).map((other) => [other.id, { x: other.x, y: other.y }] as const)])
   }
   return null
+}
+
+/** A side of a cabinet, named by the room: `left` is toward the left wall. */
+export type Side = 'left' | 'right' | 'front' | 'back' | 'top' | 'bottom'
+
+/** Which of the cabinet's own sizes changes when this side is pulled. */
+export function sideSize(side: Side, turn: Turn): 'w' | 'd' | 'h' {
+  if (side === 'top' || side === 'bottom') return 'h'
+  return (side === 'left' || side === 'right') === (turn % 2 === 0) ? 'w' : 'd'
+}
+
+/** A pulled side stops this close to a wall or a neighbour, right against it. */
+const STRETCH_PULL_MM = 40
+
+/**
+ * One side pulled out by `by` mm (pushed in when negative), the opposite side staying where it is.
+ * It stops at the wall, at the next cabinet and at a bump; otherwise the size goes in steps of 10 mm.
+ */
+export function stretchSide(room: RoomPlan, piece: Standing, side: Side, by: number, others: Standing[]): { by: number; box: Standing } {
+  const low = side === 'left' || side === 'front' || side === 'bottom'
+  const axes = {
+    x: { from: piece.x, size: piece.w, total: room.width },
+    y: { from: piece.y, size: piece.d, total: room.depth },
+    z: { from: piece.lift, size: piece.h, total: room.height },
+  }
+  const axis = side === 'left' || side === 'right' ? 'x' : side === 'front' || side === 'back' ? 'y' : 'z'
+  const spanOf = (p: Standing, a: 'x' | 'y' | 'z') => (a === 'x' ? [p.x, p.x + p.w] : a === 'y' ? [p.y, p.y + p.d] : [p.lift, p.lift + p.h]) as [number, number]
+  const own = axes[axis]
+  const edge = low ? own.from : own.from + own.size
+  let most = low ? own.from : own.total - edge
+  for (const other of others) {
+    const beside = (['x', 'y', 'z'] as const).every((a) => {
+      if (a === axis) return true
+      const [a0, a1] = spanOf(piece, a)
+      const [b0, b1] = spanOf(other, a)
+      return a0 < b1 - 0.5 && b0 < a1 - 0.5
+    })
+    if (!beside) continue
+    const [from, to] = spanOf(other, axis)
+    const gap = low ? edge - to : from - edge
+    if (gap > -1) most = Math.min(most, gap)
+  }
+  most = Math.max(0, most)
+  const boxAt = (grow: number): Standing => ({
+    ...piece,
+    ...(axis === 'x' ? { w: piece.w + grow, x: low ? piece.x - grow : piece.x } : {}),
+    ...(axis === 'y' ? { d: piece.d + grow, y: low ? piece.y - grow : piece.y } : {}),
+    ...(axis === 'z' ? { h: piece.h + grow, lift: low ? piece.lift - grow : piece.lift } : {}),
+  })
+  const clear = (grow: number) => {
+    const box = boxAt(grow)
+    const at = pullToWallsAndBumps(room, box, box, box.lift, box.h, 0)
+    return Math.abs(at.x - box.x) < 1 && Math.abs(at.y - box.y) < 1
+  }
+  if (by > 0 && clear(0) && !clear(most)) {
+    let free = 0
+    let taken = most
+    while (taken - free > 1) {
+      const mid = (free + taken) / 2
+      if (clear(mid)) free = mid
+      else taken = mid
+    }
+    most = Math.floor(free)
+  }
+  let grow = Math.round((own.size + by) / 10) * 10 - own.size
+  if (by > 0 && by > most - STRETCH_PULL_MM) grow = most
+  grow = Math.min(most, Math.max(grow, 50 - own.size))
+  return { by: grow, box: boxAt(grow) }
 }
 
 // ── The worktop over the base cabinets ─────────────────────────────────────────

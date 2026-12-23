@@ -46,6 +46,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { dragSpot, seamsOf, type Side, type Standing } from '@/lib/room-place'
 import { attachJoysticks } from '@/lib/view3d/joysticks'
 import { attachWalker, type WalkBox } from '@/lib/view3d/walk'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
@@ -107,6 +108,8 @@ export type RoomPlacement = {
   tag?: string
   /** A bed: how high the mattress reaches from its bottom. Nothing slides or swings in below that. */
   fullUpTo?: number
+  /** Real furniture: no other cabinet is dragged through it (a worktop only follows its cabinets). */
+  solid?: boolean
 }
 
 export type RoomFront = {
@@ -127,6 +130,17 @@ export type FloorRect = { x: number; y: number; w: number; d: number }
 export type RoomLighting = { lamp: boolean; night: boolean; blinds?: boolean }
 
 export type RoomView = { camera: [number, number, number]; target: [number, number, number]; fov: number }
+
+/** What a pull on one side comes to: how far it goes, the box it makes, and what is written on it. */
+export type StretchResult = { by: number; box: Standing; text: string; bad?: boolean }
+
+export type RoomStretch = {
+  /** The picked cabinet as it stands. */
+  box: Standing
+  sides: Side[]
+  limit: (side: Side, by: number) => StretchResult
+  done: (side: Side, by: number) => void
+}
 
 export type RoomStudio = {
   /**
@@ -186,6 +200,11 @@ export type RoomStudio = {
   showSketch(rect: FloorRect | null): void
   /** When on, the picked cabinet can be dragged over the floor with the left button. */
   setMovable(on: boolean): void
+  /**
+   * Round grips on the sides of the picked cabinet: pulled with the mouse or a finger they make it
+   * wider, taller or deeper. `limit` says how far a pull really goes. Null: no grips.
+   */
+  setStretch(stretch: RoomStretch | null): void
   /**
    * When on, Shift + drag moves any cabinet (it gets picked as it is grabbed), whether or not
    * moving is on. Without Shift the drag still turns the view.
@@ -1104,6 +1123,25 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       invalidate()
     },
   })
+  // Where „the whole room“ put the camera. While nobody has moved it since, a bigger or smaller
+  // picture shows the whole room again.
+  let wholeRoom: { eye: Vector3; target: Vector3 } | null = null
+  const showWholeRoom = () => {
+    const { width, depth } = roomSize
+    if (walkOn || !(width > 0)) return
+    userMoved = true
+    // Far enough for the back wall to fit across. The front wall is open from the outside.
+    const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect
+    const away = Math.max((width * 0.54) / across, depth * 1.25)
+    const target = new Vector3(-width / 2, roomHeight * 0.32, depth * 0.6)
+    const eye = new Vector3(-width / 2, roomHeight * 0.95, depth - away)
+    controls.maxDistance = Math.max(controls.maxDistance, eye.distanceTo(target) * 1.3)
+    camera.position.copy(eye)
+    controls.target.copy(target)
+    controls.update()
+    wholeRoom = { eye: camera.position.clone(), target }
+    invalidate(400)
+  }
   const resize = () => {
     invalidate()
     const width = host.clientWidth || 960
@@ -1113,6 +1151,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     labels.setSize(width, height)
     camera.aspect = width / Math.max(1, height)
     camera.updateProjectionMatrix()
+    if (wholeRoom && camera.position.distanceTo(wholeRoom.eye) < 5 && controls.target.distanceTo(wholeRoom.target) < 5) showWholeRoom()
   }
   const observer = new ResizeObserver(resize)
   observer.observe(host)
@@ -1374,7 +1413,93 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         /** Grabbed with Shift: a press without moving only picks it, it opens no door. */
         shift: boolean
       }
+    | { kind: 'size'; pointerId: number; side: Side; pull: (x: number, y: number) => number; by: number }
   let floorDrag: FloorDrag | null = null
+  /** The cabinets as they stand (no worktops): none goes through another. */
+  let standingSolids: Standing[] = []
+
+  // ── Grips on the sides of the picked cabinet ────────────────────────────────
+  let stretch: RoomStretch | null = null
+  const grips = new Group()
+  view.add(grips)
+  let gripBin: Disposable[] = []
+  const stretchMat = new MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.3, depthWrite: false })
+  const stretchMesh = new Mesh(new BoxGeometry(1, 1, 1), stretchMat)
+  stretchMesh.visible = false
+  stretchMesh.renderOrder = 7
+  stretchMesh.raycast = () => {}
+  view.add(stretchMesh)
+  const stretchTagEl = document.createElement('div')
+  stretchTagEl.style.cssText =
+    'color:#fff;background:#2563eb;font:700 16px/1.2 system-ui,sans-serif;padding:3px 9px;border-radius:6px;white-space:nowrap;pointer-events:none'
+  const stretchTag = new CSS2DObject(stretchTagEl)
+  stretchTag.visible = false
+  view.add(stretchTag)
+  const showStretch = (at: StretchResult | null) => {
+    stretchMesh.visible = !!at
+    stretchTag.visible = !!at
+    if (!at) return
+    const { box } = at
+    stretchMesh.scale.set(box.w + 4, box.h + 4, box.d + 4)
+    stretchMesh.position.set(box.x + box.w / 2, box.lift + box.h / 2, box.y + box.d / 2)
+    stretchTag.position.copy(stretchMesh.position)
+    const color = at.bad ? '#dc2626' : '#2563eb'
+    stretchMat.color.set(color)
+    stretchTagEl.style.background = color
+    stretchTagEl.textContent = at.text
+  }
+  const showGrips = () => {
+    for (const item of gripBin) item.dispose()
+    gripBin = []
+    grips.clear()
+    const box = stretch?.box
+    if (!stretch || !box || walkOn || drawingOn || floorDrag || box.id !== pickedId) return
+    const mid = new Vector3(box.x + box.w / 2, box.lift + box.h / 2, box.y + box.d / 2)
+    for (const side of stretch.sides) {
+      const at = mid.clone()
+      if (side === 'left') at.x = box.x
+      if (side === 'right') at.x = box.x + box.w
+      // Low on the front, so the doors and handles stay free to press.
+      if (side === 'front') at.set(mid.x, box.lift + box.h * (box.lift > 0 ? 0.3 : 0.12), box.y)
+      if (side === 'back') at.z = box.y + box.d
+      if (side === 'top') at.y = box.lift + box.h
+      if (side === 'bottom') at.y = box.lift
+      const el = document.createElement('div')
+      el.dataset.grip = side
+      el.title = 'Дръпни, за да смениш размера'
+      el.style.cssText = 'width:34px;height:34px;display:grid;place-items:center;pointer-events:auto;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none'
+      const dot = document.createElement('div')
+      dot.style.cssText =
+        'width:22px;height:22px;border-radius:50%;background:#2563eb;border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5);color:#fff;display:grid;place-items:center;font:700 13px/1 system-ui,sans-serif;pointer-events:none'
+      dot.textContent = side === 'left' || side === 'right' ? '↔' : side === 'top' || side === 'bottom' ? '↕' : '⤢'
+      el.appendChild(dot)
+      const grip = new CSS2DObject(el)
+      grip.position.copy(at)
+      grips.add(grip)
+      gripBin.push({ dispose: () => el.remove() })
+    }
+    invalidate()
+  }
+  /** How many mm along a side's own direction the pointer went, as it looks on the screen. */
+  const pullAlong = (side: Side, start: { x: number; y: number }) => {
+    const rect = renderer.domElement.getBoundingClientRect()
+    view.updateWorldMatrix(true, false)
+    const from = grips.localToWorld(gripSpot.clone())
+    const dir = new Vector3(side === 'left' ? -1 : side === 'right' ? 1 : 0, side === 'bottom' ? -1 : side === 'top' ? 1 : 0, side === 'front' ? -1 : side === 'back' ? 1 : 0)
+    const to = grips.localToWorld(gripSpot.clone().addScaledVector(dir, 100))
+    const perMm = rect.height / (2 * Math.tan((camera.fov * Math.PI) / 360) * Math.max(100, camera.position.distanceTo(from)))
+    const nearer = camera.position.distanceTo(to) < camera.position.distanceTo(from)
+    const a = from.project(camera)
+    const b = to.project(camera)
+    const sx = (((b.x - a.x) / 2) * rect.width) / 100
+    const sy = ((-(b.y - a.y) / 2) * rect.height) / 100
+    const len = Math.hypot(sx, sy)
+    // Looked at end on, the side hardly moves on the screen: then down is nearer, up is further.
+    const [ux, uy] = len < perMm * 0.05 ? [0, nearer ? 1 : -1] : [sx / len, sy / len]
+    const scale = Math.max(len, perMm * 0.35)
+    return (x: number, y: number) => ((x - start.x) * ux + (y - start.y) * uy) / scale
+  }
+  const gripSpot = new Vector3()
   let roomSize = { width: 0, depth: 0 }
 
   // ── Against the wall ────────────────────────────────────────────────────────
@@ -1480,9 +1605,47 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     line(new Vector3(midX, y, spot.y + foot.d), new Vector3(midX, y, lim.back), lim.back - spot.y - foot.d)
     if (lim.frontBump) line(new Vector3(midX, y, lim.front), new Vector3(midX, y, spot.y), spot.y - lim.front)
   }
+  // ── Where the picked cabinet stands right against another one ───────────────
+  // A green sheet in the joint, seen through the cabinets, and the word for it.
+  const seamGroup = new Group()
+  view.add(seamGroup)
+  const seamMat = new MeshBasicMaterial({ color: '#16a34a', transparent: true, opacity: 0.55, depthTest: false, depthWrite: false })
+  const seamGeo = new BoxGeometry(1, 1, 1)
+  let seamTags: HTMLElement[] = []
+  const showSeams = (piece: Omit<Standing, 'turn'> | null) => {
+    for (const el of seamTags) el.remove()
+    seamTags = []
+    seamGroup.clear()
+    if (!piece || walkOn) return
+    for (const seam of seamsOf(piece, standingSolids)) {
+      const thick = 14
+      const sheet = new Mesh(seamGeo, seamMat)
+      sheet.scale.set(Math.max(thick, seam.w), Math.max(thick, seam.h), Math.max(thick, seam.d))
+      sheet.position.set(seam.x + seam.w / 2, seam.z + seam.h / 2, seam.y + seam.d / 2)
+      sheet.renderOrder = 19
+      sheet.raycast = () => {}
+      seamGroup.add(sheet)
+      const el = document.createElement('div')
+      el.textContent = '✓ Слепени'
+      el.dataset.seam = seam.id
+      el.style.cssText =
+        'color:#fff;background:#16a34a;font:700 13px/1.2 system-ui,sans-serif;padding:2px 8px;border-radius:5px;white-space:nowrap;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4)'
+      const tag = new CSS2DObject(el)
+      // Just under the joint, clear of the grips and the sizes.
+      tag.position.set(seam.x + seam.w / 2, seam.z, seam.y)
+      tag.center.set(0.5, -0.4)
+      seamGroup.add(tag)
+      seamTags.push(el)
+    }
+  }
+  const showPieceSeams = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
+    const own = stand && standingSolids.find((piece) => piece.id === stand.userData.roomPiece)
+    showSeams(own && spot ? { ...own, x: spot.x, y: spot.y } : null)
+  }
   const markWall = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
     markWallStrip(stand, spot)
     showPieceGaps(stand, spot)
+    showPieceSeams(stand, spot)
   }
   const markWallStrip = (stand: Object3D | undefined, spot: { x: number; y: number } | undefined) => {
     const foot = stand ? footOf(stand) : null
@@ -1532,6 +1695,20 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   // Capture phase on the host, so the camera controls on the canvas never see a drag that is ours.
   const onHostDown = (event: PointerEvent) => {
     if (walkOn || event.button !== 0 || floorDrag) return
+    const gripEl = (event.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-grip]')
+    if (gripEl && stretch) {
+      event.stopPropagation()
+      event.preventDefault()
+      const side = gripEl.dataset.grip as Side
+      const grip = grips.children.find((child) => (child as CSS2DObject).element === gripEl)
+      if (!grip) return
+      gripSpot.copy(grip.position)
+      floorDrag = { kind: 'size', pointerId: event.pointerId, side, pull: pullAlong(side, { x: event.clientX, y: event.clientY }), by: 0 }
+      showGrips()
+      showStretch(stretch.limit(side, 0))
+      renderer.domElement.style.cursor = 'grabbing'
+      return
+    }
     if (drawingOn) {
       const at = floorAt(event.clientX, event.clientY)
       if (!at) return
@@ -1572,12 +1749,21 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       from: { ...from },
       shift,
     }
+    showGrips()
     renderer.domElement.style.cursor = 'grabbing'
   }
   const onFloorMove = (event: PointerEvent) => {
     const held = floorDrag
     if (!held || event.pointerId !== held.pointerId) return
     invalidate(400)
+    if (held.kind === 'size') {
+      const now = stretch?.limit(held.side, held.pull(event.clientX, event.clientY))
+      if (!now) return
+      held.by = now.by
+      showStretch(now)
+      showSeams(now.box)
+      return
+    }
     const at = floorAt(event.clientX, event.clientY)
     if (!at) return
     if (held.kind === 'sketch') {
@@ -1594,7 +1780,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const foot = footOf(held.stand)
     const loose = { x: snap10(at.x - held.grab.x), y: snap10(at.y - held.grab.y) }
     // Out of a bump the cabinet goes back the way it came, so it stops at the bump's face.
-    const { x, y } = foot ? pullToWalls(loose, foot, Number(held.stand.userData.roomLift ?? 0), held.at) : loose
+    const lift = Number(held.stand.userData.roomLift ?? 0)
+    const byWalls = foot ? pullToWalls(loose, foot, lift, held.at) : loose
+    // And another cabinet stops it: it slides along it, and stays right beside it when close.
+    const own = standingSolids.find((piece) => piece.id === held.id)
+    const { x, y } =
+      paintedRoom && own
+        ? dragSpot(paintedRoom, held.at, byWalls, own, standingSolids.filter((piece) => piece.id !== held.id))
+        : byWalls
     markWall(held.stand, { x, y })
     held.moved = Math.max(held.moved, Math.abs(x - held.from.x), Math.abs(y - held.from.y))
     held.at = { x, y }
@@ -1608,6 +1801,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (!held || event.pointerId !== held.pointerId) return
     floorDrag = null
     renderer.domElement.style.cursor = ''
+    if (held.kind === 'size') {
+      showStretch(null)
+      showGrips()
+      markPickedWall()
+      invalidate()
+      if (event.type !== 'pointercancel' && held.by !== 0) stretch?.done(held.side, held.by)
+      return
+    }
     if (held.kind === 'sketch') {
       for (const listener of sketchListeners) listener(held.rect)
       return
@@ -1616,6 +1817,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     held.stand.position.copy(held.startPos)
     markPickedWall()
     outlinePicked()
+    showGrips()
     if (held.moved >= 10) {
       for (const listener of movedListeners) listener(held.id, held.at.x, held.at.y)
       return
@@ -2704,6 +2906,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   return wakeOnCall({
     setRoom(room, placements, sheets, focusId) {
+      standingSolids = placements
+        .flatMap(({ id, x, y, w, d, lift, turn, size, solid }) => (solid && size ? [{ id, x, y, w, d, lift, turn, h: size.h }] : []))
       const { width, depth, height } = room
       roomSize = { width, depth }
       roomHeight = height
@@ -2886,6 +3090,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       markPickedWall()
       outlinePicked()
       showPickedSizes()
+      showGrips()
     },
     onPick(listener) {
       pickListeners.add(listener)
@@ -2900,21 +3105,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       sketchListeners.add(listener)
       return () => sketchListeners.delete(listener)
     },
-    showRoom() {
-      const { width, depth } = roomSize
-      if (walkOn || !(width > 0)) return
-      userMoved = true
-      // Far enough for the back wall to fit across. The front wall is open from the outside.
-      const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect
-      const away = Math.max((width * 0.54) / across, depth * 1.25)
-      const target = new Vector3(-width / 2, roomHeight * 0.32, depth * 0.6)
-      const eye = new Vector3(-width / 2, roomHeight * 0.95, depth - away)
-      controls.maxDistance = Math.max(controls.maxDistance, eye.distanceTo(target) * 1.3)
-      camera.position.copy(eye)
-      controls.target.copy(target)
-      controls.update()
-      invalidate(400)
-    },
+    showRoom: showWholeRoom,
     floorUnder(clientX, clientY) {
       const rect = renderer.domElement.getBoundingClientRect()
       if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null
@@ -2933,6 +3124,16 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     },
     setMovable(on) {
       movableOn = on
+    },
+    setStretch(next) {
+      stretch = next
+      // Taken away in the middle of a pull (undo, another cabinet): the pull stops.
+      if (!next && floorDrag?.kind === 'size') {
+        floorDrag = null
+        showStretch(null)
+        renderer.domElement.style.cursor = ''
+      }
+      showGrips()
     },
     setShiftMove(on) {
       shiftMoveOn = on
@@ -3120,9 +3321,17 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       window.removeEventListener('pointercancel', onFloorUp)
       sketchMesh.geometry.dispose()
       sketchMat.dispose()
+      stretch = null
+      showGrips()
+      stretchMesh.geometry.dispose()
+      stretchMat.dispose()
+      stretchTagEl.remove()
       wallMark.geometry.dispose()
       clearGaps()
       gapMat.dispose()
+      showSeams(null)
+      seamMat.dispose()
+      seamGeo.dispose()
       wallMat.dispose()
       pickedId = null
       outlinePicked()
