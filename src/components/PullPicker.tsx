@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronUp, ExternalLink, Search } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, ExternalLink, Search, ZoomIn } from 'lucide-react'
+import { PullZoom } from '@/components/PullZoom'
 import {
   BALKAN_KIND_LABEL,
   BALKAN_PULLS,
@@ -57,6 +58,8 @@ export function PullCatalog({
   const [color, setColor] = useState<string | null>(null)
   const [size, setSize] = useState<number | null>(null)
   const [shown, setShown] = useState(PAGE)
+  // The handle whose photo is open on the whole screen.
+  const [zoomed, setZoomed] = useState<BalkanPull | null>(null)
   const kinds = useMemo(
     () => (Object.keys(BALKAN_KIND_LABEL) as BalkanPullKind[]).filter((item) => BALKAN_PULLS.some((pull) => pull.kind === item)),
     [],
@@ -133,7 +136,7 @@ export function PullCatalog({
           const sku: PullSku = `by-${pull.code}`
           const chosen = value === sku
           return (
-            <li key={pull.code}>
+            <li key={pull.code} className="relative">
               <button
                 type="button"
                 aria-pressed={chosen}
@@ -161,10 +164,30 @@ export function PullCatalog({
                   </span>
                 )}
               </button>
+              {pull.img && (
+                <button
+                  type="button"
+                  aria-label={`Виж отблизо: ${pull.name}`}
+                  title="Виж отблизо"
+                  className="absolute top-1 left-1 rounded-full border border-neutral-300 bg-white/90 p-1.5 text-neutral-800 shadow-sm hover:bg-white"
+                  onClick={() => setZoomed(pull)}
+                >
+                  <ZoomIn className="h-4 w-4" />
+                </button>
+              )}
             </li>
           )
         })}
       </ul>
+      {zoomed && (
+        <PullZoom
+          pull={zoomed}
+          showPrice={showPrices}
+          chosen={value === `by-${zoomed.code}`}
+          onPick={() => onPick(`by-${zoomed.code}`)}
+          onClose={() => setZoomed(null)}
+        />
+      )}
       {list.length > shown && (
         <button type="button" className="rounded-md border border-neutral-300 bg-white py-2 text-sm" onClick={() => setShown((n) => n + PAGE)}>
           Покажи още ({list.length - shown})
