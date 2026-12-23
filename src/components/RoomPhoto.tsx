@@ -68,6 +68,7 @@ import { Loading3D } from '@/components/Loading3D'
 import { RoomNotices } from '@/components/RoomNotices'
 import { BED_MATTRESS_ABOVE_SIDES_MM, parseBedParams } from '@/lib/cabinets/bed'
 import { getCabinetType } from '@/lib/cabinets'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 import type { CabinetInstance } from '@/types'
 
@@ -108,7 +109,8 @@ function MemberPreview({
   )
 }
 
-function CabinetCapture({
+/** Builds a cabinet's 3D pieces off screen and hands them over. */
+export function CabinetCapture({
   cabinet,
   cabinets,
   finishes,
@@ -467,14 +469,15 @@ export function RoomPhoto({
           d: box.d,
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
-          dims: sizes ? ('outer' as const) : ('none' as const),
+          // With many cabinets the sizes would cover the picture: then only the picked one has them.
+          dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
           ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
           ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
         }
       }),
       sheets,
     )
-  }, [room, placed, packs, sheets, sizes, tags])
+  }, [room, placed, packs, sheets, sizes, tags, editOpenings])
 
   useEffect(() => {
     const studio = studioRef.current

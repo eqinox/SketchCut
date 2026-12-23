@@ -26,6 +26,7 @@ import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
 import {
   KRONOSPAN_BOARDS,
@@ -153,7 +154,7 @@ function usesText(use: ColorUse): string {
 function usualHandle(cabinets: CabinetInstance[]): PullSku | null {
   const counts = new Map<PullSku, number>()
   for (const cabinet of cabinets) {
-    if (isCombinationType(cabinet.typeId)) continue
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) continue
     const sku = pullChoiceFrom(cabinet.params).skuFor('')
     counts.set(sku, (counts.get(sku) ?? 0) + 1)
   }

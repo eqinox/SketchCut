@@ -1,3 +1,4 @@
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import type { CabinetInstance } from '@/lib/cabinets'
 import { isCombinationType } from '@/lib/cabinets/compose'
@@ -31,7 +32,7 @@ export function colorsInUse(cabinets: CabinetInstance[]): ColorUse[] {
     return use
   }
   for (const cabinet of cabinets) {
-    if (isCombinationType(cabinet.typeId)) continue
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) continue
     const carcass = idOf(cabinet.params.carcassFinishId)
     const front = idOf(cabinet.params.frontFinishId) || carcass
     row(carcass).carcass += 1

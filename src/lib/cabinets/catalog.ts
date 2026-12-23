@@ -13,6 +13,7 @@ import { boxType } from './box'
 import { bedType } from './bed'
 import { vanityType } from './vanity'
 import { wardrobeType } from './wardrobe'
+import { worktopType } from './worktop'
 import type { CabinetGeneratorResult, CabinetTypeDefinition } from './types'
 import {
   assemblyMinutesFromSteps,
@@ -31,7 +32,8 @@ import {
 export const CABINET_TYPES: CabinetTypeDefinition[] = [kitchenBaseType, kitchenWallType, nightstandType, vanityType, bedType, sectionType, boxType, wardrobeType]
 
 export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
-  return CABINET_TYPES.find((t) => t.id === id)
+  // The worktop is laid from the room, not picked as a new cabinet.
+  return id === worktopType.id ? worktopType : CABINET_TYPES.find((t) => t.id === id)
 }
 
 /**

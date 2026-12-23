@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { WORKTOP_TYPE_ID } from '@/lib/cabinets/worktop'
+import type { WorktopPlan } from '@/lib/worktops'
 import type { User } from 'firebase/auth'
 import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw, Loader2 } from 'lucide-react'
 import { buildLabel, reloadNewestVersion, takeUpdateResult } from '@/lib/app-update'
@@ -56,9 +58,9 @@ import { DbErrorBanner, type DbErrorDetails } from '@/components/DbErrorBanner'
 import type { CabinetInstance, Part, PartEdgeBanding, PackingResult, SavedProject, Sheet } from '@/types'
 import { parseRoomPlan, type RoomPiece, type RoomPlan } from '@/lib/room'
 
-const initialDraft = readInitialDraft()
-
 function App() {
+  // Read each time the app opens: coming back from the client's view must not bring an older room.
+  const [initialDraft] = useState(readInitialDraft)
   const [user, setUser] = useState<User | null>(null)
   // Only the boards the parts are cut from, and the фазер. Old unused boards fall away on load.
   const [sheets, setSheets] = useState<Sheet[]>(() =>
@@ -570,6 +572,51 @@ function App() {
     if (made) setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, { ...piece, cabinetId: made.id }] }))
   }
 
+  /** A cabinet resized in the room: its new boards and where everything stands, as one step. */
+  const handleResizeCabinet = (cabinetId: string, params: Record<string, unknown>, pieces: RoomPiece[]) => {
+    const cabinet = cabinetState.cabinets.find((item) => item.id === cabinetId)
+    if (!cabinet) return
+    remember()
+    const next = updateCabinetAndLabel(
+      cabinetState,
+      cabinetId,
+      { typeId: cabinet.typeId, params, quantity: cabinet.quantity },
+      { hardware: settings, assemblyTime: assemblyTimeSettings },
+    )
+    setCabinets(next.cabinets)
+    setParts(next.parts)
+    setEdgeBanding(next.edgeBanding)
+    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
+    resetPacking()
+    setRoom((prev) => ({ ...prev, pieces: [...pieces, ...prev.pieces.filter((piece) => offIds.has(piece.cabinetId))] }))
+  }
+
+  /** The worktops over the kitchen cabinets. Following a move, they are part of that step. */
+  const handleLayWorktops = (plan: WorktopPlan, ownStep: boolean) => {
+    if (ownStep) remember()
+    const all = { hardware: settings, assemblyTime: assemblyTimeSettings }
+    let state = cabinetState
+    for (const id of plan.remove) state = removeCabinetAndLabel(state, id, all)
+    const pieces: RoomPiece[] = []
+    for (const { cabinetId, params, piece } of plan.lay) {
+      const input = { typeId: WORKTOP_TYPE_ID, params: { ...params }, quantity: 1 }
+      if (cabinetId) {
+        state = updateCabinetAndLabel(state, cabinetId, input, all)
+        pieces.push({ ...piece, cabinetId })
+        continue
+      }
+      const before = new Set(state.cabinets.map((cabinet) => cabinet.id))
+      state = addCabinetAndLabel(state, input, all)
+      const made = state.cabinets.find((cabinet) => !before.has(cabinet.id))
+      if (made) pieces.push({ ...piece, cabinetId: made.id })
+    }
+    setCabinets(state.cabinets)
+    setParts(state.parts)
+    setEdgeBanding(state.edgeBanding)
+    const own = new Set([...plan.remove, ...pieces.map((piece) => piece.cabinetId)])
+    setRoom((prev) => ({ ...prev, pieces: [...prev.pieces.filter((piece) => !own.has(piece.cabinetId)), ...pieces] }))
+  }
+
   /** Switches a cabinet off for a test, or back on: nothing is deleted. */
   const handleToggleCabinet = (cabinetId: string) => {
     remember()
@@ -1007,6 +1054,9 @@ function App() {
           onEditCabinet={(cabinetId) => setEditRequest({ cabinetId, nonce: Date.now() })}
           onCreateCabinet={handleDrawCabinet}
           onRemoveCabinet={handleRemoveCabinet}
+          onResizeCabinet={handleResizeCabinet}
+          onLayWorktops={handleLayWorktops}
+          onWorktopPrice={(worktopEurPerM) => handleSaveSettings({ ...settings, worktopEurPerM })}
           onSwapColor={handleSwapColor}
           onApplyClientChoices={handleClientChoices}
           onShowVariant={handleShowVariant}

@@ -24,6 +24,8 @@ export type { BoardFinish }
 
 export interface HardwareSettings {
   hingeSoftCloseEur: number
+  /** Kitchen worktop, per metre of length. 0: not set yet. */
+  worktopEurPerM: number
   hingeNormalEur: number
   useNormalHinge: boolean
   /** The days of the week the workshop works on the order, Monday 0 … Sunday 6. For the offer's lead time. */
@@ -151,6 +153,7 @@ export const DEFAULT_SLIDE_SOFT_PARTIAL_EUR: PriceByLength = {
 
 export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   hingeSoftCloseEur: 0.7,
+  worktopEurPerM: 0,
   hingeNormalEur: 0.2,
   useNormalHinge: false,
   // Saturdays and Sundays: the work is done at weekends.
@@ -241,6 +244,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
   )
   return {
     hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
+    worktopEurPerM: Math.max(0, num(src, 'worktopEurPerM', d.worktopEurPerM)),
     hingeNormalEur: num(src, 'hingeNormalEur', d.hingeNormalEur),
     useNormalHinge: flag(src, 'useNormalHinge', d.useNormalHinge),
     workDays: parseWorkDays(src.workDays, d.workDays),

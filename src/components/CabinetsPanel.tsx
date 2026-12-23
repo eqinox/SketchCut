@@ -31,6 +31,7 @@ import {
   type CabinetInstance,
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
@@ -256,7 +257,7 @@ export function CabinetsPanel({
   )
   const buyoutOrderQty = buyoutOrder.reduce((s, r) => s + r.quantity, 0)
 
-  const joinable = cabinets.filter((cabinet) => !isCombinationType(cabinet.typeId))
+  const joinable = cabinets.filter((cabinet) => !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId))
 
   const openAdd = () => {
     setEditing(null)
@@ -595,6 +596,8 @@ export function CabinetsPanel({
                 )
               }
               const type = getCabinetType(c.typeId)
+              // A worktop has only its size. It is changed in the room.
+              const worktop = isWorktopType(c.typeId)
               const p = c.typeId === 'kitchen-wall' ? parseKitchenWallParams(c.params) : parseKitchenBaseParams(c.params)
               const fit = fittingsCountsFromParams(p)
               const row = priced.find((r) => r.cabinet.id === c.id)
@@ -611,12 +614,12 @@ export function CabinetsPanel({
                       <span className="truncate text-sm font-medium">
                         Ш{i + 1} · {type?.name ?? c.name}
                       </span>
-                      <CabinetSizeBadge
+                      {!worktop && <CabinetSizeBadge
                         width={p.width}
                         height={p.height}
                         depth={p.depth}
                         settings={settings.assemblyTime}
-                      />
+                      />}
                       {c.quantity > 1 && (
                         <span className="text-xs text-[var(--color-muted-foreground)]">× {c.quantity}</span>
                       )}
@@ -645,7 +648,7 @@ export function CabinetsPanel({
                       {fit.shelfCount > 0
                         ? ` · ${fit.shelfCount} ${fit.shelfCount === 1 ? 'рафт' : 'рафта'}`
                         : ''}
-                      {p.hasBack ? ' · фазер' : ''}
+                      {worktop ? ' · сменя се от стаята' : p.hasBack ? ' · фазер' : ''}
                       {fit.clothesRailCount > 0
                         ? fit.clothesRailCount === 1
                           ? ' · лост'
@@ -694,9 +697,11 @@ export function CabinetsPanel({
                         {c.disabled ? <Power className="h-4 w-4 text-emerald-600" /> : <PowerOff className="h-4 w-4" />}
                       </Button>
                     )}
-                    <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
-                      <Pencil className="h-4 w-4" />
-                    </Button>
+                    {!worktop && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"

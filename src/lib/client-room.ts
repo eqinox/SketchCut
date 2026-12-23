@@ -1,4 +1,5 @@
 import { isCombinationType } from '@/lib/cabinets/compose'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { applyVariant, type ColorVariant } from '@/lib/color-variants'
 import { parsePullSku, type PullSku } from '@/lib/cabinets/pulls'
 import { loadClientReplies, sendClientReply } from '@/lib/firebase'
@@ -58,7 +59,7 @@ export function applyClientChoices(
   if (variant) cabinets = applyVariant(cabinets, variant)
   const swaps = Object.entries(choices.colors).filter(([from, to]) => from !== to)
   return cabinets.map((cabinet) => {
-    if (isCombinationType(cabinet.typeId)) return cabinet
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) return cabinet
     let params = cabinet.params
     // First every changed colour to a mark of its own, then each mark to the new colour.
     swaps.forEach(([from], index) => {

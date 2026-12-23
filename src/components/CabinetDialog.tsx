@@ -105,7 +105,6 @@ import {
   DOOR_EDGE_BOTH,
   DRAWER_DOOR_GAP,
   DEFAULT_DRAWER_FRONT_HEIGHT,
-  DRAWER_RAIL_BELOW_FRONT,
   MAX_DRAWERS,
   MAX_SHELVES,
   MAX_CLOTHES_RAILS,
@@ -177,11 +176,8 @@ import {
   partitionOriginCaption,
   layoutInterior,
   fittingsCountsFromParams,
-  allDrawerFrontHeights,
   uniqueDrawerBoxes,
-  validateZoneFronts,
   zoneStackOpeningHeight,
-  frontStackOpeningHeight,
   columnLabel,
   shelvesForColumn,
   shelvesCoveringColumn,
@@ -194,6 +190,8 @@ import {
   type CabinetTopStyle,
   type HoodShape,
 } from '@/lib/cabinets'
+import { cabinetSizeError } from '@/lib/cabinets/resize'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishSelect } from '@/components/KronospanColors'
 import {
@@ -236,7 +234,6 @@ import {
   parseVanityParams,
   VANITY_BACK_RAIL_MM,
   VANITY_MIRROR_GAPS,
-  vanityKneeError,
   vanityMirrorArea,
   vanityOpening,
   zoneInVanityKnee,
@@ -260,7 +257,6 @@ import {
 import {
   BED_INNER_DROP_MM,
   DEFAULT_BED_PARAMS,
-  bedError,
   measureBed,
   parseBedParams,
 } from '@/lib/cabinets/bed'
@@ -2540,7 +2536,7 @@ function CabinetDialogForm({
           })(),
         })
       : null
-  const error = validate(typeId, params, layout, overlayFrontH, drawerBottomGap, {
+  const error = cabinetSizeError(typeId, params, layout, overlayFrontH, drawerBottomGap, {
     drawers: innerDrawerFronts,
     doors: innerDoors,
     innerH,
@@ -7845,7 +7841,7 @@ function CabinetDialogForm({
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
             Като добавиш още един шкаф, минаваш на комбинацията. Тя се записва отделно, без цена, и не ляга върху текущия шкаф. Промените по нея се записват върху оригиналните шкафове.
           </p>
-          {projectCabinets.filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id)).length === 0 && attached.length === 0 ? (
+          {projectCabinets.filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id)).length === 0 && attached.length === 0 ? (
             <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">Няма друг записан шкаф в проекта.</p>
           ) : (
             <>
@@ -7970,7 +7966,7 @@ function CabinetDialogForm({
                   </div>
                 )
               })}
-              {projectCabinets.some((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id)) && (
+              {projectCabinets.some((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id)) && (
                 <label className="mt-3 flex items-center gap-2 text-sm">
                   Добави
                   <select
@@ -7988,7 +7984,7 @@ function CabinetDialogForm({
                   >
                     <option value="">Избери шкаф</option>
                     {projectCabinets
-                      .filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id))
+                      .filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id))
                       .map((cabinet) => (
                         <option key={cabinet.id} value={cabinet.id}>
                           {cabinet.name}
@@ -8658,62 +8654,6 @@ function drawerWidthHint(
     )
   }
   return parts.join(' ')
-}
-
-function validate(
-  typeId: string,
-  p: {
-    width: number
-    height: number
-    depth: number
-    thickness: number
-    drawerFrontHeights: number[]
-    doorCount: number
-    doorStyle?: DoorStyle
-    useLegs?: boolean
-    legHeight?: number
-    plinthHeight?: number
-  },
-  layout: InteriorLayout,
-  frontH: number,
-  clearanceBottom = 0,
-  inset?: { drawers?: boolean; doors?: boolean; innerH?: number },
-): string | null {
-  if (typeId === 'bed') return bedError(parseBedParams(p as unknown as Record<string, unknown>))
-  if (typeId !== 'kitchen-base' && typeId !== 'kitchen-wall' && typeId !== 'nightstand' && typeId !== 'vanity' && typeId !== 'section' && typeId !== 'box' && typeId !== 'wardrobe') return null
-  if (typeId === 'vanity') {
-    const kneeErr = vanityKneeError(p as VanityParams, layout)
-    if (kneeErr) return kneeErr
-  }
-  if (p.width <= p.thickness * 2) return 'Ширината трябва да е по-голяма от двете страници.'
-  if (p.height <= p.thickness + 20) return 'Височината на корпуса е твърде малка.'
-  if (p.depth <= 0 || p.width <= 0) return 'Въведи валидни размери.'
-  if (p.thickness < 8 || p.thickness > 36) return 'Дебелината на плоскостта трябва да е между 8 и 36 мм.'
-  const minFront = DRAWER_RAIL_BELOW_FRONT + 20
-  const allDrawers = allDrawerFrontHeights(layout)
-  for (const h of allDrawers) {
-    if (h < minFront) return `Челото на чекмеджето трябва да е поне ${minFront} мм.`
-  }
-  const sliding = p.doorStyle === 'sliding' || typeId === 'wardrobe'
-  const hingedDoors = sliding ? 0 : p.doorCount
-  const zoneErr = validateZoneFronts(layout, frontH, clearanceBottom, inset)
-  if (zoneErr) return zoneErr
-  if (layout.shelves.length === 0 && layout.partitions.length === 0) {
-    const opening = frontStackOpeningHeight(frontH, inset?.innerH ?? frontH, {
-      insetDrawers: inset?.drawers,
-      insetDoors: inset?.doors,
-      hasDrawers: p.drawerFrontHeights.length > 0,
-      hasDoors: hingedDoors > 0,
-    })
-    const leftover = remainingFrontHeight(opening, p.drawerFrontHeights, hingedDoors > 0, clearanceBottom)
-    if (leftover < 0) {
-      return clearanceBottom > 0
-        ? `Челата на чекмеджетата не събират във височината (фуга ${DOOR_CLEARANCE_TOP} мм отгоре, ${clearanceBottom} мм от дъното заради релсата и ${DRAWER_DOOR_GAP} мм между тях).`
-        : `Челата на чекмеджетата не събират във височината на корпуса (фуга ${DOOR_CLEARANCE_TOP} мм отгоре и ${DRAWER_DOOR_GAP} мм между тях).`
-    }
-    if (hingedDoors > 0 && leftover < 80) return 'Останалата височина за вратата е твърде малка.'
-  }
-  return null
 }
 
 function drawerHint(

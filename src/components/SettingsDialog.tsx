@@ -137,6 +137,7 @@ export function SettingsDialog({
   signedIn = false,
 }: SettingsDialogProps) {
   const [hingeSoftClose, setHingeSoftClose] = useState('')
+  const [worktopPerM, setWorktopPerM] = useState('')
   const [hingeNormal, setHingeNormal] = useState('')
   const [useNormal, setUseNormal] = useState(false)
   const [smallScrew, setSmallScrew] = useState('')
@@ -250,6 +251,7 @@ export function SettingsDialog({
 
   const applySettings = (s: HardwareSettings) => {
     setHingeSoftClose(String(s.hingeSoftCloseEur))
+    setWorktopPerM(String(s.worktopEurPerM))
     setHingeNormal(String(s.hingeNormalEur))
     setUseNormal(s.useNormalHinge)
     setSmallScrew(String(s.smallScrew1000PackEur))
@@ -384,6 +386,7 @@ export function SettingsDialog({
     onSave({
       ...DEFAULT_HARDWARE_SETTINGS,
       hingeSoftCloseEur: parseFloat(hingeSoftClose) || DEFAULT_HARDWARE_SETTINGS.hingeSoftCloseEur,
+      worktopEurPerM: Math.max(0, parseFloat(worktopPerM) || 0),
       hingeNormalEur: parseFloat(hingeNormal) || DEFAULT_HARDWARE_SETTINGS.hingeNormalEur,
       useNormalHinge: useNormal,
       smallScrew1000PackEur: parseFloat(smallScrew) || DEFAULT_HARDWARE_SETTINGS.smallScrew1000PackEur,
@@ -602,6 +605,18 @@ export function SettingsDialog({
 
           <TabsContent value="prices" className="space-y-4 mt-4">
         <div className="space-y-4">
+          <div className="rounded-md border border-[var(--color-border)] p-4">
+            <h3 className="mb-3 font-medium">Кухненски плот</h3>
+            <Label htmlFor="worktop-per-m">Цена на метър (€/м)</Label>
+            <Input
+              id="worktop-per-m"
+              type="number"
+              step="0.01"
+              min="0"
+              value={worktopPerM}
+              onChange={(e) => setWorktopPerM(e.target.value)}
+            />
+          </div>
           <div className="rounded-md border border-[var(--color-border)] p-4">
             <h3 className="mb-3 font-medium">Панти</h3>
             <div className="space-y-3">

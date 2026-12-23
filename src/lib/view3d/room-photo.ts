@@ -100,8 +100,9 @@ export type RoomPlacement = {
   /**
    * Which sizes to write. `outer` (default): only width, height and depth.
    * `detail`: every size from the drawing, for the cabinet being edited. `none`: nothing.
+   * `picked`: the outer ones, only while the cabinet is picked.
    */
-  dims?: 'outer' | 'detail' | 'none'
+  dims?: 'outer' | 'detail' | 'none' | 'picked'
   /** A short note written over the cabinet, such as its price for the client. */
   tag?: string
   /** A bed: how high the mattress reaches from its bottom. Nothing slides or swings in below that. */
@@ -153,6 +154,8 @@ export type RoomStudio = {
   onStopped(listener: (front: FrontRef, what: KnockWhat) => void): () => void
   /** Turns the camera to these fronts and opens them one after another, to see where they stop. */
   showFronts(ids: string[]): void
+  /** Steps back so the whole room is in the picture, to place cabinets in it. */
+  showRoom(): void
   /** Brings the camera right up to a handle; again: to the next one. False when there are no handles. */
   showPull(): boolean
   /** Whether the camera is at a handle, and back to where it was before. */
@@ -177,6 +180,8 @@ export type RoomStudio = {
    */
   setDrawing(on: boolean): void
   onSketch(listener: (rect: FloorRect) => void): () => void
+  /** The floor spot a finger over the picture points at, kept in the room. Null when it is outside the picture. */
+  floorUnder(clientX: number, clientY: number): { x: number; y: number } | null
   /** Shows a drawn rectangle on the floor, or hides it. */
   showSketch(rect: FloorRect | null): void
   /** When on, the picked cabinet can be dragged over the floor with the left button. */
@@ -1287,6 +1292,13 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   let pickedAtWall = false
   let pickedBox: Box3Helper | null = null
   const pickListeners = new Set<(id: string | null) => void>()
+  /** In a room with many cabinets only the picked one has its sizes written. */
+  const showPickedSizes = () => {
+    for (const stand of furniture.children) {
+      const marks = stand.userData.sizeMarks as Object3D | undefined
+      if (marks) marks.visible = stand.userData.roomPiece === pickedId
+    }
+  }
   const outlinePicked = () => {
     if (pickedBox) {
       pickedBox.removeFromParent()
@@ -1539,6 +1551,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       pickedId = grabbed
       markPickedWall()
       outlinePicked()
+      showPickedSizes()
       for (const listener of pickListeners) listener(grabbed)
     }
     const stand = furniture.children.find((child) => child.userData.roomPiece === pickedId)
@@ -1879,10 +1892,16 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const dims = piece.dims ?? 'outer'
     if (dims === 'detail') {
       addDimensions(root, solids, bin)
-    } else if (dims === 'outer') {
+    } else if (dims === 'outer' || dims === 'picked') {
       // In the room only the outer width, height and depth are written, not every inner size.
       const span = outer.getSize(new Vector3())
-      addOverallDimensions(stand, outer, piece.size ?? { w: span.x, h: span.y, d: span.z }, bin)
+      const marks = new Group()
+      stand.add(marks)
+      addOverallDimensions(marks, outer, piece.size ?? { w: span.x, h: span.y, d: span.z }, bin)
+      if (dims === 'picked') {
+        marks.visible = piece.id === pickedId
+        stand.userData.sizeMarks = marks
+      }
     }
     const meshesIn = (object: Object3D) => {
       const out: Mesh[] = []
@@ -2794,7 +2813,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       outlinePicked()
       checkKnocks()
 
-      controls.maxDistance = span * 1.4
+      controls.maxDistance = Math.max(span * 1.4, userMoved ? controls.maxDistance : 0)
       if (!userMoved && !walkOn) {
         const focus = focusId ? placements.find((piece) => piece.id === focusId) : undefined
         const eye = new Vector3(width * 0.5, Math.min(1500, height - 200), Math.min(700, depth * 0.2))
@@ -2866,6 +2885,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       pickedId = id
       markPickedWall()
       outlinePicked()
+      showPickedSizes()
     },
     onPick(listener) {
       pickListeners.add(listener)
@@ -2879,6 +2899,34 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     onSketch(listener) {
       sketchListeners.add(listener)
       return () => sketchListeners.delete(listener)
+    },
+    showRoom() {
+      const { width, depth } = roomSize
+      if (walkOn || !(width > 0)) return
+      userMoved = true
+      // Far enough for the back wall to fit across. The front wall is open from the outside.
+      const across = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect
+      const away = Math.max((width * 0.54) / across, depth * 1.25)
+      const target = new Vector3(-width / 2, roomHeight * 0.32, depth * 0.6)
+      const eye = new Vector3(-width / 2, roomHeight * 0.95, depth - away)
+      controls.maxDistance = Math.max(controls.maxDistance, eye.distanceTo(target) * 1.3)
+      camera.position.copy(eye)
+      controls.target.copy(target)
+      controls.update()
+      invalidate(400)
+    },
+    floorUnder(clientX, clientY) {
+      const rect = renderer.domElement.getBoundingClientRect()
+      if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null
+      // On a wall: the floor right at it.
+      const wall = aimFrom(clientX, clientY) ? aimedWall() : null
+      if (wall) {
+        if (wall.wall === 'back') return { x: wall.along, y: roomSize.depth }
+        if (wall.wall === 'front') return { x: wall.along, y: 0 }
+        return { x: wall.wall === 'left' ? 0 : roomSize.width, y: wall.along }
+      }
+      const at = floorAt(clientX, clientY)
+      return at ? { x: Math.max(0, Math.min(roomSize.width, at.x)), y: Math.max(0, Math.min(roomSize.depth, at.y)) } : null
     },
     showSketch(rect) {
       showSketchRect(rect)

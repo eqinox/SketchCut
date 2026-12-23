@@ -66,6 +66,8 @@ import {
   type PanelHole,
 } from '@/lib/cabinets'
 import { BedPreview } from '@/components/BedPreview'
+import { WorktopSolid } from '@/components/WorktopSolid'
+import { isWorktopType, parseWorktopParams } from '@/lib/cabinets/worktop'
 import {
   DRAWER_FILLER_FRONT_SETBACK_MM,
   doorRowHingeLines,
@@ -935,6 +937,7 @@ function CabinetPreviewView({
       </ShowCabinetMarks.Provider>
     )
   }
+  if (isWorktopType(typeId)) return <WorktopSolid params={parseWorktopParams(params)} />
   if (typeId === 'kitchen-wall') {
     return (
       <CoveredTopContext.Provider value={coveredTop}>
@@ -3412,8 +3415,9 @@ function Front3DView({
   const legZFront = Math.min(48, Math.max(18, D * 0.08))
   const legZBack = Math.max(legZFront, D - legZFront - legD)
   const drawFeet = !hideFeet && L > 0
+  // Kept outside the sketch's own frame, so measured from the carcass top: right under the bottom.
   const legBox = (x: number, z: number, color: string): SceneSolid | null =>
-    drawFeet ? { kind: 'box', x, y: floor - L, z, w: legW, h: L, d: legD, color, assembly: 'feet' } : null
+    drawFeet ? { kind: 'box', x, y: H, z, w: legW, h: L, d: legD, color, assembly: 'feet' } : null
   useCaptureSolid(legBox(legInset, legZFront, legLeftPaint.color))
   useCaptureSolid(legBox(W - legInset - legW, legZFront, legRightPaint.color))
   useCaptureSolid(legBox(legInset, legZBack, wood.leg))

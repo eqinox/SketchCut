@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Blinds, ClipboardCopy, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2, ZoomIn } from 'lucide-react'
+import { Blinds, ClipboardCopy, Footprints, LayoutGrid, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2, ZoomIn } from 'lucide-react'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import type { RoomStudio } from '@/lib/view3d/room-photo'
@@ -14,8 +14,14 @@ import { ProjectColors } from '@/components/ProjectColors'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DraftNumber } from '@/components/DraftNumber'
-import { groupOuterSize, groupSolidBlocks } from '@/lib/cabinets/compose'
-import { CABINET_TYPES, getCabinetType } from '@/lib/cabinets'
+import { CabinetStrip, type StripItem } from '@/components/CabinetStrip'
+import { cabinetOuterSize, groupOuterSize, groupSolidBlocks, isCombinationType } from '@/lib/cabinets/compose'
+import { CABINET_TYPES, formatEur, getCabinetType } from '@/lib/cabinets'
+import { cabinetPresets } from '@/lib/cabinets/presets'
+import { cabinetSizes, resizeCabinet, type CabinetSizes } from '@/lib/cabinets/resize'
+import { isWorktopType, parseWorktopParams, WORKTOP_COLORS } from '@/lib/cabinets/worktop'
+import { dropBox, placeResized, settleSpot } from '@/lib/room-place'
+import { planWorktops, type StandingCabinet, type WorktopPlan } from '@/lib/worktops'
 import {
   DEFAULT_CEILING,
   LAMINATE_OAK,
@@ -157,6 +163,8 @@ interface Placed {
   w: number
   d: number
   h: number
+  /** A kitchen worktop: lies over the cabinets. */
+  worktop: boolean
 }
 
 function fitted(label: string, span: number): number {
@@ -259,6 +267,9 @@ export function RoomPlanView({
   onEditCabinet,
   onCreateCabinet,
   onRemoveCabinet,
+  onResizeCabinet,
+  onLayWorktops,
+  onWorktopPrice,
   onSwapColor,
   onApplyClientChoices,
   onShowVariant,
@@ -280,6 +291,12 @@ export function RoomPlanView({
   onCreateCabinet?: (input: { typeId: string; params: Record<string, unknown> }, piece: Omit<RoomPiece, 'cabinetId'>) => void
   /** Removes a cabinet from the project list (and so from cutting and price). */
   onRemoveCabinet?: (cabinetId: string) => void
+  /** A cabinet's new params and where the pieces of the room stand after that, as one step. */
+  onResizeCabinet?: (cabinetId: string, params: Record<string, unknown>, pieces: RoomPiece[]) => void
+  /** Lays, moves and takes away worktops. Not its own step when they only follow the cabinets. */
+  onLayWorktops?: (plan: WorktopPlan, ownStep: boolean) => void
+  /** Saves the worktop's price per metre in the settings. */
+  onWorktopPrice?: (eurPerMeter: number) => void
   /** Puts one board colour in place of another across the whole project. */
   onSwapColor?: (from: string, to: string) => void
   /** Puts a client's choice from the shared room (colours and handle) on the whole project. */
@@ -319,6 +336,9 @@ export function RoomPlanView({
   // On a phone the side panel sits under the picture, folded to one line until opened.
   const [panelOpen, setPanelOpen] = useState(false)
   const panelSwipe = useSwipeClose(() => setPanelOpen(false), { slideAway: false })
+  // The strip of ready cabinets under the picture, and where the one being dragged would stand.
+  const [stripOpen, setStripOpen] = useState(false)
+  const [ghost, setGhost] = useState<Sketch | null>(null)
   // The side panel shows the project's colours instead of the selected cabinet.
   const [showColors, setShowColors] = useState(false)
   // «Начертай шкаф»: a rectangle dragged on the plan, in room mm. `live` while the button is held.
@@ -479,6 +499,7 @@ export function RoomPlanView({
         w: box.w,
         d: box.d,
         h: outer.h + outer.feet,
+        worktop: isWorktopType(cabinet.typeId),
       })
     }
     return rows
@@ -510,7 +531,40 @@ export function RoomPlanView({
     onChange({ ...room, pieces })
   }, [byId, cabinets, room, onChange])
 
-  const choices = cabinets.filter((cabinet) => groupOuterSize(cabinet, cabinets))
+  const choices = cabinets.filter((cabinet) => groupOuterSize(cabinet, cabinets) && !isWorktopType(cabinet.typeId))
+
+  const standing = useMemo(
+    (): StandingCabinet[] =>
+      placed.map((row) => {
+        const cabinet = byId.get(row.piece.cabinetId)!
+        const { id, x, y, lift, turn, cabinetId } = row.piece
+        return { id, x, y, lift, turn, cabinetId, w: row.w, d: row.d, h: row.h, typeId: cabinet.typeId, params: cabinet.params }
+      }),
+    [placed, byId],
+  )
+  // The worktops follow their cabinets: moved, resized, added beside or taken away.
+  const layRef = useRef(onLayWorktops)
+  useEffect(() => {
+    layRef.current = onLayWorktops
+  }, [onLayWorktops])
+  const followed = useRef('')
+  useEffect(() => {
+    const plan = planWorktops(room, standing, false, generateId)
+    if (!plan) {
+      followed.current = ''
+      return
+    }
+    const timer = window.setTimeout(() => {
+      // Asked for already and still not so: leave it, instead of asking for ever.
+      const asked = JSON.stringify([plan.remove, plan.lay.map((item) => [item.cabinetId, item.params, item.piece.x, item.piece.y])])
+      if (asked === followed.current) return
+      followed.current = asked
+      layRef.current?.(plan, false)
+    }, 200)
+    return () => window.clearTimeout(timer)
+  }, [room, standing])
+  /** What a cabinet can bump into: everything but the worktops, which move out of the way by themselves. */
+  const solidOthers = (without?: string) => standing.filter((row) => row.id !== without && !isWorktopType(row.typeId))
 
   const setRoom = (next: RoomPlan) => {
     const clamped: RoomPlan = {
@@ -552,6 +606,7 @@ export function RoomPlanView({
     const hit = placed.some(
       (row) =>
         row.piece.id !== id &&
+        !isWorktopType(byId.get(row.piece.cabinetId)?.typeId ?? '') &&
         boxesOverlap({ x: seated.x, y: seated.y, w: box.w, d: box.d }, { x: row.piece.x, y: row.piece.y, w: row.w, d: row.d }) &&
         seated.lift < row.piece.lift + row.h &&
         row.piece.lift < seated.lift + tall,
@@ -566,6 +621,171 @@ export function RoomPlanView({
         : '',
     )
     onChange({ ...room, pieces: room.pieces.map((piece) => (piece.id === id ? seated : piece)) })
+  }
+
+  /** A cabinet dragged by hand: pulled right beside its neighbour, and off one it was let go over. */
+  const movePiece = (id: string, x: number, y: number) => {
+    const row = standing.find((item) => item.id === id)
+    if (!row) return
+    if (isWorktopType(row.typeId)) {
+      setNote('Плотът следва шкафовете под него. Мести шкафовете.')
+      return
+    }
+    const spot = settleSpot(room, { x, y }, row, solidOthers(id))
+    if (spot) patchPiece(id, spot)
+    else setNote('Там вече има мебел.')
+  }
+
+  /** The spot in the room under the finger, on the plan or in the 3D. */
+  const roomPoint = (at: { x: number; y: number }) => {
+    const box = planRef.current?.getBoundingClientRect()
+    if (box && at.x >= box.left && at.x <= box.right && at.y >= box.top && at.y <= box.bottom) {
+      const local = svgPoint({ clientX: at.x, clientY: at.y })
+      const x = local.x - INNER_X
+      const y = room.depth - (local.y - INNER_Y)
+      const slack = 400
+      if (x < -slack || y < -slack || x > room.width + slack || y > room.depth + slack) return null
+      return { x: Math.max(0, Math.min(room.width, x)), y: Math.max(0, Math.min(room.depth, y)) }
+    }
+    return roomStudio?.floorUnder(at.x, at.y) ?? null
+  }
+
+  /** Where a cabinet from the strip goes: at the finger, or (tapped) beside the last one of its kind. */
+  const spotFor = (cabinet: CabinetInstance, point: { x: number; y: number } | null) => {
+    const outer = groupOuterSize(cabinet, cabinets)
+    if (!outer) return null
+    const size = { w: outer.w, d: outer.d, h: outer.h + outer.feet }
+    if (size.h > room.height) return null
+    const lift = defaultLift(cabinet.typeId, size.h, room.height)
+    const others = solidOthers()
+    if (point) {
+      const drop = dropBox(room, point, size, lift)
+      const at = settleSpot(room, drop.at, drop.box, others, Infinity)
+      return at && { ...at, turn: drop.turn, lift, w: drop.box.w, d: drop.box.d }
+    }
+    const last = [...others].reverse().find((row) => row.typeId === cabinet.typeId)
+    const turn = last?.turn ?? 0
+    const span = pieceSpan(turn, size.w, size.d)
+    const start = !last
+      ? { x: 0, y: room.depth - span.d }
+      : turn % 2 === 0
+        ? { x: last.x + last.w, y: turn === 0 ? last.y + last.d - span.d : last.y }
+        : { x: turn === 1 ? last.x + last.w - span.w : last.x, y: last.y + last.d }
+    const at = settleSpot(room, start, { ...span, lift, h: size.h }, others, Infinity)
+    return at && { ...at, turn, lift, w: span.w, d: span.d }
+  }
+
+  const putFromStrip = (item: StripItem, point: { x: number; y: number } | null) => {
+    const spot = spotFor(item.cabinet, point)
+    if (!spot) {
+      setNote('Няма място за този шкаф в стаята.')
+      return
+    }
+    const id = generateId()
+    const piece = { id, x: Math.round(spot.x), y: Math.round(spot.y), lift: spot.lift, turn: spot.turn }
+    if (item.waiting) onChange({ ...room, pieces: [...room.pieces, { ...piece, cabinetId: item.cabinet.id }] })
+    else onCreateCabinet?.({ typeId: item.cabinet.typeId, params: structuredClone(item.cabinet.params) }, piece)
+    setNote('')
+    setSelected(id)
+    setSelectedOpening(null)
+    // It can be moved right away.
+    setMoveOn(true)
+    setPen(null)
+    setDrawCabinet(false)
+  }
+
+  const stripItems = useMemo((): StripItem[] => {
+    if (!stripOpen) return []
+    const sizeText = (cabinet: CabinetInstance) => {
+      const outer = groupOuterSize(cabinet, cabinets)
+      return outer ? `${formatMm(outer.w)}×${formatMm(outer.h + outer.feet)}×${formatMm(outer.d)}` : ''
+    }
+    const own: StripItem[] = []
+    const seen = new Set<string>()
+    const rows = cabinets
+      .map((cabinet, index) => ({
+        cabinet,
+        index,
+        waiting: room.pieces.filter((piece) => piece.cabinetId === cabinet.id).length < cabinet.quantity,
+      }))
+      .filter(({ cabinet, waiting }) => !isWorktopType(cabinet.typeId) && groupOuterSize(cabinet, cabinets) && (waiting || !isCombinationType(cabinet.typeId)))
+    // Those not in the room yet come first; the same cabinet twice is one picture.
+    for (const { cabinet, index, waiting } of [...rows.filter((row) => row.waiting), ...rows.filter((row) => !row.waiting)]) {
+      const like = JSON.stringify([cabinet.typeId, cabinet.params])
+      if (!waiting && seen.has(like)) continue
+      seen.add(like)
+      own.push({ key: cabinet.id, name: `Ш${index + 1} · ${cabinet.name || 'Шкаф'}`, size: sizeText(cabinet), group: 'От проекта', cabinet, waiting })
+    }
+    const ready = cabinetPresets().map((preset): StripItem => {
+      const cabinet: CabinetInstance = { id: `ready-${preset.id}`, typeId: preset.typeId, name: preset.name, quantity: 1, params: preset.params, partIds: [] }
+      return { key: cabinet.id, name: preset.name, size: sizeText(cabinet), group: preset.group, cabinet }
+    })
+    return [...ready, ...own]
+  }, [stripOpen, cabinets, room.pieces])
+
+  /** Width, height or depth typed for the selected cabinet. */
+  const resizeSelected = (row: Placed, to: Partial<CabinetSizes>) => {
+    const cabinet = byId.get(row.piece.cabinetId)
+    if (!cabinet || !onResizeCabinet) return
+    const result = resizeCabinet(cabinet.typeId, cabinet.params, to)
+    if ('error' in result) {
+      setNote(result.error)
+      return
+    }
+    if (isWorktopType(cabinet.typeId)) {
+      setNote('')
+      onResizeCabinet(cabinet.id, result.params, room.pieces)
+      return
+    }
+    const outer = cabinetOuterSize(cabinet.typeId, result.params)
+    const size = { w: outer.w, d: outer.d, h: outer.h + outer.feet }
+    // The same cabinet can stand in more than one place: all of them change.
+    let list = solidOthers()
+    let pieces = room.pieces
+    for (const piece of room.pieces.filter((item) => item.cabinetId === cabinet.id)) {
+      const now = list.find((item) => item.id === piece.id)
+      if (!now) continue
+      const lift = Math.max(0, Math.min(now.lift, room.height - size.h))
+      const spots = placeResized(room, { ...now, lift }, size, list.filter((item) => item.id !== piece.id))
+      if (!spots) {
+        setNote('Няма място за този размер: пречи стена или друг шкаф. Премести го и опитай пак.')
+        return
+      }
+      const span = pieceSpan(piece.turn, size.w, size.d)
+      list = list.map((item) => {
+        const at = spots.get(item.id)
+        if (!at) return item
+        return item.id === piece.id ? { ...item, ...at, ...span, h: size.h, lift } : { ...item, ...at }
+      })
+      pieces = pieces.map((item) => {
+        const at = spots.get(item.id)
+        return at ? { ...item, x: Math.round(at.x), y: Math.round(at.y), ...(item.id === piece.id ? { lift } : {}) } : item
+      })
+    }
+    setNote('')
+    onResizeCabinet(cabinet.id, result.params, pieces)
+  }
+
+  const layWorktops = () => {
+    if (!standing.some((row) => row.typeId === 'kitchen-base')) {
+      setNote('Първо сложи долни кухненски шкафове. Плотът ляга върху тях.')
+      return
+    }
+    const plan = planWorktops(room, standing, true, generateId)
+    if (!plan) {
+      setNote('Всички долни шкафове вече са с плот.')
+      return
+    }
+    setNote('')
+    onLayWorktops?.(plan, true)
+    const fresh = plan.lay.find((item) => !item.cabinetId) ?? plan.lay[0]
+    if (fresh) {
+      setSelected(fresh.piece.id)
+      setSelectedOpening(null)
+      // Its thickness, colour and price are in the panel.
+      setPanelOpen(true)
+      if (window.innerWidth < 768) setStripOpen(false)
+    }
   }
 
   const addPiece = () => {
@@ -647,7 +867,7 @@ export function RoomPlanView({
 
   const placedRef = useRef(placed)
   const roomRef = useRef(room)
-  const patchRef = useRef(patchPiece)
+  const moveRef = useRef(movePiece)
   const openings = openingsIn(room)
   const nichePast = { left: 0, right: 0, front: 0, back: 0 }
   for (const opening of openings) {
@@ -664,7 +884,7 @@ export function RoomPlanView({
   const openingsRef = useRef(openings)
   placedRef.current = placed
   roomRef.current = room
-  patchRef.current = patchPiece
+  moveRef.current = movePiece
   openingsRef.current = openings
   penRef.current = pen
 
@@ -778,11 +998,13 @@ export function RoomPlanView({
     }
     const local = svgPoint(event)
     const depth = roomRef.current.depth
-    const row = [...placedRef.current].reverse().find((item) => {
+    const under = [...placedRef.current].reverse().filter((item) => {
       const sx = INNER_X + item.piece.x
       const sy = INNER_Y + (depth - item.piece.y - item.d)
       return local.x >= sx && local.x <= sx + item.w && local.y >= sy && local.y <= sy + item.d
     })
+    // The cabinets lie under their worktop, yet they are what is picked and moved.
+    const row = under.find((item) => !item.worktop) ?? under[0]
     const opening = row
       ? undefined
       : [...openingsRef.current].reverse().find((item) => {
@@ -908,7 +1130,7 @@ export function RoomPlanView({
         x: current.piece.x,
         y: current.piece.y,
       })
-      patchRef.current(held.id, { x, y })
+      moveRef.current(held.id, x, y)
     }
     const up = (ev: globalThis.PointerEvent) => {
       if (ev.pointerId !== pointerId) return
@@ -957,11 +1179,11 @@ export function RoomPlanView({
   }
 
   const xStations = chainStations(
-    placed.map((row) => ({ a: row.piece.x, b: row.piece.x + row.w })),
+    placed.filter((row) => !row.worktop).map((row) => ({ a: row.piece.x, b: row.piece.x + row.w })),
     room.width,
   )
   const yStations = chainStations(
-    placed.map((row) => ({ a: row.piece.y, b: row.piece.y + row.d })),
+    placed.filter((row) => !row.worktop).map((row) => ({ a: row.piece.y, b: row.piece.y + row.d })),
     room.depth,
   )
 
@@ -1082,7 +1304,7 @@ export function RoomPlanView({
         <text x={INNER_X + room.width / 2} y={INNER_Y + room.depth + ROOM_WALL_MM + 70} fill="#1e293b" fontSize={64} textAnchor="middle">
           Отпред
         </text>
-        {placed.map((row) => {
+        {placed.filter((row) => !row.worktop).map((row) => {
           const sx = INNER_X + row.piece.x
           const sy = INNER_Y + (room.depth - row.piece.y - row.d)
           const on = row.piece.id === selected
@@ -1108,6 +1330,20 @@ export function RoomPlanView({
             </g>
           )
         })}
+        <WorktopMarks room={room} rows={placed} selectedId={selected} />
+        {ghost && (
+          <rect
+            pointerEvents="none"
+            x={INNER_X + ghost.x}
+            y={INNER_Y + room.depth - ghost.y - ghost.d}
+            width={ghost.w}
+            height={ghost.d}
+            fill="#fb923c"
+            fillOpacity={0.35}
+            stroke="#ea580c"
+            strokeWidth={8}
+          />
+        )}
         {sketch && (
           <g pointerEvents="none">
             <rect
@@ -1154,7 +1390,7 @@ export function RoomPlanView({
       heightClass={heightClass}
       bare={bare}
       drawing={studio && drawCabinet}
-      sketch={sketch}
+      sketch={ghost ?? sketch}
       onSketch={(rect) => {
         if (rect.w < 100 || rect.d < 100) {
           setSketch(null)
@@ -1166,7 +1402,7 @@ export function RoomPlanView({
         setSelectedOpening(null)
         setSketch({ ...rect, live: false })
       }}
-      onMovePiece={studio ? (id, x, y) => patchPiece(id, { x, y }) : undefined}
+      onMovePiece={studio ? movePiece : undefined}
       moveOn={moveOn}
       lighting={{ lamp: lampOn, night, blinds: blindsDown }}
       walk={studio && walk ? 'free' : false}
@@ -1189,10 +1425,13 @@ export function RoomPlanView({
   )
 
   const selectedRow = selected ? (placed.find((row) => row.piece.id === selected) ?? null) : null
+  const selectedCabinet = selectedRow ? (byId.get(selectedRow.piece.cabinetId) ?? null) : null
   // Delete asks first: off the room only, or out of the project too (list, cutting, price).
   const removeSelected = () => {
     if (!selected) return
-    setConfirmRemove(selected)
+    // A worktop is only in the room: it leaves the project with it.
+    if (selectedCabinet && isWorktopType(selectedCabinet.typeId)) removeEverywhere(selected)
+    else setConfirmRemove(selected)
   }
   const removeFromRoom = (pieceId: string) => {
     onChange({ ...room, pieces: room.pieces.filter((piece) => piece.id !== pieceId) })
@@ -1288,8 +1527,32 @@ export function RoomPlanView({
     }
   })
 
-  const pieceEditor = selected && (
+  const pieceEditor = selectedRow && selectedCabinet && isWorktopType(selectedCabinet.typeId) ? (
+    <WorktopEditor
+      key={selectedCabinet.id}
+      params={selectedCabinet.params}
+      eurPerMeter={pricing?.hardware.worktopEurPerM ?? 0}
+      onSize={(to) => resizeSelected(selectedRow, to)}
+      onColor={(color) => onResizeCabinet?.(selectedCabinet.id, { ...selectedCabinet.params, color }, room.pieces)}
+      onPrice={onWorktopPrice}
+      onRemove={removeSelected}
+    />
+  ) : selected && (
     <PieceEditor
+      sizes={selectedCabinet && onResizeCabinet ? cabinetSizes(selectedCabinet.typeId, selectedCabinet.params) : null}
+      sizeNote={
+        selectedCabinet
+          ? [
+              selectedCabinet.typeId === 'kitchen-base' ? 'Височината е без крачетата.' : '',
+              selectedCabinet.typeId === 'bed' ? 'Височината на леглото е в „Редактирай шкафа“.' : '',
+              selectedCabinet.quantity > 1 ? `Шкафът е в ${selectedCabinet.quantity} бр.: сменят се всички.` : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : ''
+      }
+      lockHeight={selectedCabinet?.typeId === 'bed'}
+      onSize={(to) => selectedRow && resizeSelected(selectedRow, to)}
       row={selectedRow}
       roomWidth={room.width}
       roomDepth={room.depth}
@@ -1389,6 +1652,33 @@ export function RoomPlanView({
             <Button
               type="button"
               size="sm"
+              variant={stripOpen ? 'default' : 'outline'}
+              aria-pressed={stripOpen}
+              className="order-[-1] md:order-none"
+              onClick={() => {
+                const next = !stripOpen
+                setStripOpen(next)
+                if (next) {
+                  setPanelOpen(false)
+                  setWalk(false)
+                  // Once the strip has taken its place, so the room fits in what is left.
+                  window.setTimeout(() => roomStudio?.showRoom(), 150)
+                }
+              }}
+            >
+              <LayoutGrid className="h-4 w-4" />
+              Шкафове
+            </Button>
+          )}
+          {onLayWorktops && (
+            <Button type="button" size="sm" variant="outline" title="Плот върху долните кухненски шкафове" onClick={layWorktops}>
+              Сложи плот
+            </Button>
+          )}
+          {onCreateCabinet && (
+            <Button
+              type="button"
+              size="sm"
               variant={drawCabinet ? 'default' : 'outline'}
               aria-pressed={drawCabinet}
               onClick={() => {
@@ -1423,7 +1713,7 @@ export function RoomPlanView({
             type="button"
             size="sm"
             variant="outline"
-            disabled={!selectedRow}
+            disabled={!selectedRow || isWorktopType(selectedCabinet?.typeId ?? '')}
             onClick={() => selectedRow && patchPiece(selectedRow.piece.id, turnedPlacement(selectedRow))}
           >
             Завърти
@@ -1435,7 +1725,7 @@ export function RoomPlanView({
             type="button"
             size="sm"
             variant="outline"
-            disabled={!selectedRow || !onEditCabinet}
+            disabled={!selectedRow || !onEditCabinet || isWorktopType(selectedCabinet?.typeId ?? '')}
             onClick={() => selectedRow && onEditCabinet?.(selectedRow.piece.cabinetId)}
           >
             Редактирай шкафа
@@ -1569,6 +1859,7 @@ export function RoomPlanView({
           <p className="border-b border-[var(--color-border)] px-3 py-1 text-sm text-[var(--color-destructive)]">{note}</p>
         )}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <main
             className={`grid min-h-0 min-w-0 flex-1 gap-2 p-1 md:p-2 ${
               showPlan && show3d ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'
@@ -1577,6 +1868,32 @@ export function RoomPlanView({
             {showPlan && planBox(true)}
             {show3d && <div className="min-h-0">{photo('h-full', true)}</div>}
           </main>
+          {stripOpen && (
+            <CabinetStrip
+              items={stripItems}
+              cabinets={cabinets}
+              finishes={finishes}
+              onClose={() => setStripOpen(false)}
+              onTap={(item) => putFromStrip(item, null)}
+              onDragOver={(item, at) => {
+                const point = at && roomPoint(at)
+                const spot = point && spotFor(item.cabinet, point)
+                setGhost(spot ? { x: spot.x, y: spot.y, w: spot.w, d: spot.d } : null)
+              }}
+              onDrop={(item, at) => {
+                const point = roomPoint(at)
+                if (point) putFromStrip(item, point)
+              }}
+              actions={
+                onLayWorktops && (
+                  <Button type="button" size="sm" variant="outline" onClick={layWorktops}>
+                    Сложи плот
+                  </Button>
+                )
+              }
+            />
+          )}
+          </div>
           <aside
             data-sheet
             className={`w-full shrink-0 overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-card)] px-3 pb-3 md:max-h-none md:overflow-y-auto md:w-80 md:border-t-0 md:border-l md:pt-3 ${
@@ -1589,14 +1906,18 @@ export function RoomPlanView({
               className="sticky top-0 z-10 -mx-3 mb-2 flex w-[calc(100%+1.5rem)] touch-none items-center justify-between bg-[var(--color-card)] px-3 py-2.5 text-sm font-semibold md:hidden"
               {...panelSwipe}
               aria-expanded={panelOpen}
-              onClick={() => setPanelOpen((open) => !open)}
+              onClick={() => {
+                // On a phone the panel and the strip of cabinets take turns, so the room stays in sight.
+                if (!panelOpen) setStripOpen(false)
+                setPanelOpen(!panelOpen)
+              }}
             >
               {panelOpen && <GrabLine className="absolute inset-x-0 top-1" />}
               <span>
                 {showColors
                   ? 'Цветове на проекта'
                   : selectedRow
-                    ? `Шкаф: ${selectedRow.name}`
+                    ? selectedCabinet && isWorktopType(selectedCabinet.typeId) ? selectedRow.name : `Шкаф: ${selectedRow.name}`
                     : selectedOpening
                       ? 'Отвор'
                       : sketch && !sketch.live
@@ -1630,7 +1951,7 @@ export function RoomPlanView({
               </>
             ) : selectedRow ? (
               <>
-                <h3 className="text-sm font-semibold">Шкаф</h3>
+                <h3 className="text-sm font-semibold">{selectedCabinet && isWorktopType(selectedCabinet.typeId) ? 'Плот' : 'Шкаф'}</h3>
                 {pieceEditor}
               </>
             ) : selectedOpening ? (
@@ -1733,7 +2054,7 @@ export function RoomPlanView({
             <text x={INNER_X + room.width / 2} y={INNER_Y + room.depth + ROOM_WALL_MM + 64} fill="#1e293b" fontSize={56} textAnchor="middle">
               Отпред
             </text>
-            {placed.map((row) => {
+            {placed.filter((row) => !row.worktop).map((row) => {
               const sx = INNER_X + row.piece.x
               const sy = INNER_Y + (room.depth - row.piece.y - row.d)
               return (
@@ -1746,6 +2067,7 @@ export function RoomPlanView({
                 </g>
               )
             })}
+            <WorktopMarks room={room} rows={placed} />
             <DimRun
               x={0}
               y={INNER_Y + room.depth + ROOM_WALL_MM + 150}
@@ -1928,6 +2250,29 @@ function ColorField({
   )
 }
 
+/** A worktop on the plan: only a dashed edge, so the cabinets under it stay in sight. */
+function WorktopMarks({ room, rows, selectedId }: { room: RoomPlan; rows: Placed[]; selectedId?: string | null }) {
+  return rows
+    .filter((row) => row.worktop)
+    .map((row) => {
+      const on = row.piece.id === selectedId
+      return (
+        <rect
+          key={row.piece.id}
+          pointerEvents="none"
+          x={INNER_X + row.piece.x}
+          y={INNER_Y + (room.depth - row.piece.y - row.d)}
+          width={row.w}
+          height={row.d}
+          fill="none"
+          stroke={on ? '#c2410c' : '#1e293b'}
+          strokeWidth={on ? 10 : 5}
+          strokeDasharray="36 20"
+        />
+      )
+    })
+}
+
 const FACING = ['към предната стена', 'към лявата стена', 'към задната стена', 'към дясната стена'] as const
 
 /** A rectangle drawn on the plan, in room mm: x from the left wall, y from the front wall. */
@@ -2104,8 +2449,98 @@ function FrontMark({ turn, x, y, w, h }: { turn: 0 | 1 | 2 | 3; x: number; y: nu
   )
 }
 
+/** One size with − and + beside it: 10 mm at a time, or typed. */
+function StepSize({ label, value, disabled, onChange }: { label: string; value: number; disabled?: boolean; onChange: (value: number) => void }) {
+  const button = 'h-9 w-10 shrink-0 rounded-md border border-[var(--color-input)] text-lg leading-none hover:bg-[var(--color-muted)] disabled:opacity-40'
+  return (
+    <div>
+      <Label>{label}</Label>
+      <div className="mt-1 flex items-center gap-1">
+        <button type="button" className={button} disabled={disabled} aria-label={`${label}: с 10 мм по-малко`} onClick={() => onChange(value - 10)}>
+          −
+        </button>
+        <DraftNumber className="w-20 text-center" aria-label={label} inputMode="numeric" disabled={disabled} value={value} onCommit={onChange} />
+        <button type="button" className={button} disabled={disabled} aria-label={`${label}: с 10 мм повече`} onClick={() => onChange(value + 10)}>
+          +
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The worktop: its length comes from the cabinets under it. */
+function WorktopEditor({
+  params,
+  eurPerMeter,
+  onSize,
+  onColor,
+  onPrice,
+  onRemove,
+}: {
+  params: Record<string, unknown>
+  eurPerMeter: number
+  onSize: (to: Partial<CabinetSizes>) => void
+  onColor: (color: string) => void
+  onPrice?: (eurPerMeter: number) => void
+  onRemove: () => void
+}) {
+  const top = parseWorktopParams(params)
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-3 rounded-md border border-orange-500/60 bg-orange-500/5 p-3">
+      <p className="w-full text-sm font-medium">
+        Кухненски плот · {formatMm(top.width)} × {formatMm(top.depth)} × {formatMm(top.height)} мм
+      </p>
+      <p className="w-full text-xs text-[var(--color-muted-foreground)]">Дължината идва от шкафовете отдолу. Местиш ли ги, плотът тръгва с тях.</p>
+      <StepSize label="Дълбочина" value={top.depth} onChange={(d) => onSize({ d })} />
+      <div className="w-24">
+        <Label>Дебелина</Label>
+        <DraftNumber className="mt-1" aria-label="Дебелина" inputMode="numeric" value={top.height} onCommit={(h) => onSize({ h })} />
+      </div>
+      {onPrice && (
+        <div className="w-32">
+          <Label>Цена (€/метър)</Label>
+          <DraftNumber className="mt-1" aria-label="Цена на метър" value={eurPerMeter || ''} onCommit={(n) => onPrice(Math.max(0, n))} />
+        </div>
+      )}
+      <p
+        className={`w-full rounded px-2 py-1 text-sm font-medium ${
+          eurPerMeter > 0 ? 'bg-[var(--color-muted)]' : 'bg-amber-400/25 text-amber-800 dark:text-amber-200'
+        }`}
+      >
+        {eurPerMeter > 0
+          ? `${formatMm(top.width / 1000)} м × ${formatEur(eurPerMeter)} = ${formatEur((top.width / 1000) * eurPerMeter)}`
+          : 'Плотът още е без цена и не влиза в сметката. Напиши колко струва метърът.'}
+      </p>
+      <div className="w-full">
+        <Label>Цвят</Label>
+        <div className="mt-1 flex flex-wrap gap-2">
+          {WORKTOP_COLORS.map((item) => (
+            <button
+              key={item.color}
+              type="button"
+              title={item.name}
+              aria-label={item.name}
+              aria-pressed={top.color === item.color}
+              className={`h-9 w-9 rounded-md border-2 ${top.color === item.color ? 'border-orange-500' : 'border-[var(--color-border)]'}`}
+              style={{ background: item.color }}
+              onClick={() => onColor(item.color)}
+            />
+          ))}
+        </div>
+      </div>
+      <Button type="button" variant="ghost" onClick={onRemove}>
+        Махни плота
+      </Button>
+    </div>
+  )
+}
+
 function PieceEditor({
   row,
+  sizes,
+  sizeNote,
+  lockHeight,
+  onSize,
   roomWidth,
   roomDepth,
   room,
@@ -2114,6 +2549,11 @@ function PieceEditor({
   onRemove,
 }: {
   row: Placed | null
+  /** The cabinet's own sizes, to change them here. Null: only in its form. */
+  sizes: CabinetSizes | null
+  sizeNote: string
+  lockHeight?: boolean
+  onSize: (to: Partial<CabinetSizes>) => void
   roomWidth: number
   roomDepth: number
   /** For the bumps: a bump behind the cabinet counts as the wall. */
@@ -2190,6 +2630,14 @@ function PieceEditor({
           </Button>
         )}
       </div>
+      {sizes && (
+        <div className="flex w-full flex-wrap gap-3">
+          <StepSize label="Ширина" value={sizes.w} onChange={(w) => onSize({ w })} />
+          <StepSize label="Височина" value={sizes.h} disabled={lockHeight} onChange={(h) => onSize({ h })} />
+          <StepSize label="Дълбочина" value={sizes.d} onChange={(d) => onSize({ d })} />
+          {sizeNote && <p className="w-full text-xs text-[var(--color-muted-foreground)]">{sizeNote}</p>}
+        </div>
+      )}
       {/* Each side from the wall, or from a bump that stands between (a bump is wall too). Type 18
           for a gap the drawers need to open beside it. */}
       {gapField(lim.leftBump ? `От ${lim.leftWhat} вляво` : 'От лявата стена', x - lim.left, (n) => onPatch({ x: lim.left + n }))}
