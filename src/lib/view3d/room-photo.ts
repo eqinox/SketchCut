@@ -730,6 +730,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   type PieceBody = { pieceId: string; meshes: Mesh[]; block: OBB | null; boards?: { obb: OBB; box: Box3 }[] }
   let pieceBodies: PieceBody[] = []
   let roomSolids: Solid[] = []
+  /** What stands out of the walls: sockets, switches, window sills, a room door's handle and casing. */
+  let wallThings: { solid: Solid; box: Box3 }[] | null = null
   /** Doors in the room swing as far as real 110° hinges let them, unless something is in the way. */
   const ROOM_DOOR_OPEN_DEG = 110
   /** Parts that only touch (flush with a wall, side by side) are not a collision. */
@@ -742,6 +744,30 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       const obb = meshObb(mesh, frameInverse, TOUCH_MM)
       if (obb) out.push({ obb, inside: mover.inside?.has(mesh) ?? false })
     }
+    return out
+  }
+  const wallThingsNow = () => {
+    if (wallThings) return wallThings
+    const out: { solid: Solid; box: Box3 }[] = []
+    const { width, depth } = roomSize
+    features.updateWorldMatrix(true, true)
+    features.children.forEach((mesh, index) => {
+      if (!(mesh instanceof Mesh)) return
+      const opening = paintedList.find((item) => item.id === mesh.userData.openingId)
+      if (!opening || opening.id === '__draft__') return
+      const kind = isFixture(opening.kind)
+        ? opening.kind === 'switch' ? 'switch' : 'socket'
+        : opening.kind === 'window' ? 'sill' : opening.kind === 'door' ? 'roomDoor' : null
+      if (!kind) return
+      const obb = meshObb(mesh, frameInverse, 0)
+      if (!obb) return
+      const box = new Box3()
+      addObb(box, obb)
+      // Only the part of an opening that comes out into the room, past the wall's face.
+      if (box.max.x < 2 || box.min.x > width - 2 || box.max.z < 2 || box.min.z > depth - 2) return
+      out.push({ solid: { key: `on-wall:${index}`, obb, what: { kind } }, box })
+    })
+    wallThings = out
     return out
   }
   const boardsOf = (body: PieceBody) => {
@@ -782,6 +808,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (which.others) {
       const sweep = sweepOf(mover)
       out.push(...roomSolids)
+      for (const thing of wallThingsNow()) if (sweep.intersectsBox(thing.box)) out.push(thing.solid)
       for (const body of pieceBodies) {
         if (body.pieceId === mover.pieceId) continue
         boardsOf(body).forEach((board, index) => {
@@ -1972,6 +1999,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   function paintOpenings(room: RoomPlan, openings = openingsIn(room)) {
     paintedRoom = room
     paintedList = openings
+    wallThings = null
     for (const item of featureBin) item.dispose()
     featureBin = []
     features.clear()

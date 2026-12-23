@@ -8,7 +8,7 @@ export type FrontRef = { id: string; pieceId: string; kind: 'door' | 'drawer' | 
 export type KnockWhat =
   | { kind: 'piece'; pieceId: string }
   | { kind: 'front'; front: FrontRef }
-  | { kind: 'wall' | 'floor' | 'bump' | 'radiator' | 'hinge' }
+  | { kind: 'wall' | 'floor' | 'bump' | 'radiator' | 'hinge' | 'socket' | 'switch' | 'sill' | 'roomDoor' }
 
 export type Knock = {
   front: FrontRef
@@ -38,6 +38,10 @@ function whatText(what: KnockWhat, own: string, nameOf: (pieceId: string) => str
   if (what.kind === 'floor') return 'в пода'
   if (what.kind === 'radiator') return 'в радиатора'
   if (what.kind === 'hinge') return 'в пантата'
+  if (what.kind === 'socket') return 'в контакта на стената'
+  if (what.kind === 'switch') return 'в ключа за лампата'
+  if (what.kind === 'sill') return 'в дъската под прозореца'
+  if (what.kind === 'roomDoor') return 'във вратата на стаята'
   return 'в издатината на стената'
 }
 
