@@ -20,6 +20,8 @@ import { metalMaterial, type Disposable } from '@/lib/view3d/materials'
 export function addPull(parent: Group, sku: PullSku, bin: Disposable[]): Group | null {
   if (sku === 'none') return null
   const root = new Group()
+  // So the room can bring the camera right up to a handle.
+  root.userData.pullRoot = true
   parent.add(root)
   if (sku === 'normal') addPlainBar(root, bin)
   else if (sku === 'tara-96' || sku === 'tara-160') addTara(root, sku, bin)

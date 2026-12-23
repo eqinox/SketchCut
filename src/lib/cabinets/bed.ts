@@ -132,6 +132,9 @@ export function measureBed(p: Pick<BedParams, 'mattressLength' | 'mattressWidth'
   }
 }
 
+/** The usual mattress is 20 cm and sits about 5 cm down between the sides. */
+export const BED_MATTRESS_ABOVE_SIDES_MM = 150
+
 export function bedError(p: BedParams): string | null {
   const m = measureBed(p)
   if (!(p.mattressLength >= 800) || !(p.mattressWidth >= 600)) {

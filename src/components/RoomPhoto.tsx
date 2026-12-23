@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CabinetPreview } from '@/components/CabinetPreview'
 import { HINGE_OPEN_3D_DEG } from '@/lib/cabinets/draw-3d'
@@ -64,6 +65,9 @@ import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPick
 import { Button } from '@/components/ui/button'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import { Loading3D } from '@/components/Loading3D'
+import { RoomNotices } from '@/components/RoomNotices'
+import { BED_MATTRESS_ABOVE_SIDES_MM, parseBedParams } from '@/lib/cabinets/bed'
+import { getCabinetType } from '@/lib/cabinets'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 import type { CabinetInstance } from '@/types'
 
@@ -266,9 +270,12 @@ export function RoomPhoto({
   editOpenings = false,
   photoButton = true,
   tags,
+  noticeSlot,
 }: {
   /** A note over each cabinet, by cabinet id (the client's link: its price). */
   tags?: Readonly<Record<string, string>>
+  /** Where the page puts the warnings about knocking doors and drawers. Missing: the picture's top left corner. */
+  noticeSlot?: HTMLElement | null
   /** The „Снимка“ button over the picture. Off where the page has its own. */
   photoButton?: boolean
   room: RoomPlan
@@ -342,6 +349,7 @@ export function RoomPhoto({
   onChangeRef.current = onChange
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
+  const [liveStudio, setLiveStudio] = useState<RoomStudio | null>(null)
   const [ownTool, setTool] = useState<WallTool>('look')
   // In the design view the tool comes from its menu.
   const tool: WallTool = bare && openingTool !== undefined ? (openingTool ?? 'look') : ownTool
@@ -433,11 +441,13 @@ export function RoomPhoto({
     // While developing: the copied view („Копирай за Claude“) can be put back from the console.
     if (import.meta.env.DEV) (window as unknown as { __roomStudio?: RoomStudio }).__roomStudio = studio
     setReady(true)
+    setLiveStudio(studio)
     onStudioRef.current?.(studio)
     return () => {
       onStudioRef.current?.(null)
       studio.dispose()
       studioRef.current = null
+      setLiveStudio(null)
     }
   }, [])
 
@@ -458,6 +468,7 @@ export function RoomPhoto({
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
           dims: sizes ? ('outer' as const) : ('none' as const),
+          ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
           ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
         }
       }),
@@ -716,6 +727,23 @@ export function RoomPhoto({
     onChange({ ...room, openings: next })
   }
 
+  // „Нощно шкафче“, or „Нощно шкафче 2“ when the room has more than one of that kind.
+  const pieceNames = useMemo(() => {
+    const kinds = placed.map(({ piece, cabinet }) => ({
+      id: piece.id,
+      kind: isCombinationType(cabinet.typeId) ? 'Комбинация' : (getCabinetType(cabinet.typeId)?.name ?? cabinet.name),
+    }))
+    return new Map(
+      kinds.map((row, index) => {
+        const same = kinds.filter((other) => other.kind === row.kind).length
+        const number = kinds.slice(0, index + 1).filter((other) => other.kind === row.kind).length
+        return [row.id, same > 1 ? `${row.kind} ${number}` : row.kind] as const
+      }),
+    )
+  }, [placed])
+  const nameOf = useCallback((pieceId: string) => pieceNames.get(pieceId) ?? 'шкафа', [pieceNames])
+  const notices = !failed && liveStudio ? <RoomNotices studio={liveStudio} nameOf={nameOf} /> : null
+
   const captures = placed.map(({ piece, cabinet }) => (
     <CabinetCapture key={piece.id} cabinet={cabinet} cabinets={cabinets} finishes={finishes} onSolids={onSolids} />
   ))
@@ -736,9 +764,12 @@ export function RoomPhoto({
         {failed ? (
           <p className="py-8 text-center text-sm text-neutral-600">Браузърът не пуска 3D картината.</p>
         ) : (
-          <div ref={hostRef} className={`${heightClass ?? 'h-full'} w-full overflow-hidden rounded-md bg-[#c9d3dc]`} />
+          <div ref={hostRef} className={`${heightClass ?? 'h-full'} isolate w-full overflow-hidden rounded-md bg-[#c9d3dc]`} />
         )}
         <Loading3D show={loading} />
+        {noticeSlot !== undefined
+          ? noticeSlot && createPortal(notices, noticeSlot)
+          : <div className="pointer-events-none absolute top-2 left-2 z-10">{notices}</div>}
         {photoButton && !failed && (
           <PhotoShotButton
             getStudio={() => studioRef.current}
@@ -813,9 +844,10 @@ export function RoomPhoto({
         <div className="relative rounded-sm">
           <div
             ref={hostRef}
-            className={`${heightClass ?? (tall ? 'h-[min(78vh,820px)]' : 'h-[640px]')} w-full overflow-hidden rounded-sm bg-[#c9d3dc]`}
+            className={`${heightClass ?? (tall ? 'h-[min(78vh,820px)]' : 'h-[640px]')} isolate w-full overflow-hidden rounded-sm bg-[#c9d3dc]`}
           />
           <Loading3D show={loading} />
+          <div className="pointer-events-none absolute top-2 left-2 z-10">{notices}</div>
         </div>
       )}
       <p className="mt-1 text-center text-[11px] text-neutral-500">

@@ -18,8 +18,10 @@ import {
   ShoppingCart,
   Sun,
   X,
+  ZoomIn,
 } from 'lucide-react'
 import { RoomPhoto } from '@/components/RoomPhoto'
+import { SheetBar } from '@/components/ui/sheet-bar'
 import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
@@ -43,6 +45,7 @@ import { applyVariant, variantFinishIds, variantMatches } from '@/lib/color-vari
 import { cabinetPricesEur, projectPriceEur } from '@/lib/project-price'
 import { asCabinetInstances, fetchRoomShare, loadPreview, type RoomShare } from '@/lib/room-share'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
+import type { RoomStudio } from '@/lib/view3d/room-photo'
 import { cn } from '@/lib/utils'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { ShoppingListView } from '@/components/ShoppingListView'
@@ -335,6 +338,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     if (sendState === 'sent') setSendState('idle')
     setSendOpen(true)
   }
+  const [studio, setStudio] = useState<RoomStudio | null>(null)
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null)
   const pickHandle = (sku: PullSku | null) => setChoices((now) => ({ ...now, handle: sku }))
   const pickHinges = (motion: Motion | null) => setChoices((now) => ({ ...now, hinges: motion }))
   const pickSlides = (motion: Motion | null) => setChoices((now) => ({ ...now, slides: motion }))
@@ -656,6 +661,16 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       <div className="flex flex-col gap-1.5">
         <p className="font-medium">Дръжка</p>
         <p className="text-xs text-neutral-600">Една дръжка на всички врати и чекмеджета.</p>
+        {studio && (
+          <button
+            type="button"
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-neutral-300 px-3 py-2 font-medium hover:bg-neutral-50"
+            onClick={() => studio.showPull()}
+          >
+            <ZoomIn className="h-4 w-4" />
+            Виж дръжката отблизо на мебелите
+          </button>
+        )}
         <ChoiceRow chosen={choices.handle === null} onClick={() => pickHandle(null)}>
           {usual ? (
             <span className="flex items-center gap-1">
@@ -687,10 +702,15 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           sizes={false}
           photoButton={false}
           tags={priceTags}
+          onStudio={setStudio}
+          noticeSlot={noticeSlot}
         />
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:flex-nowrap">
-          {bar}
-          {priceBox}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+          <div className="relative z-10 flex flex-wrap items-start justify-between gap-2 md:flex-nowrap">
+            {bar}
+            {priceBox}
+          </div>
+          <div ref={setNoticeSlot} />
         </div>
         {invite && groups.length > 0 && (
           <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/25 p-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-center">
@@ -767,8 +787,9 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         </div>
         {sendOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-black/30 p-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:items-center">
-            <div role="dialog" aria-modal="true" aria-labelledby="send-title" className="w-full max-w-sm rounded-2xl bg-white p-4 text-neutral-900 shadow-2xl">
-              <div className="mb-2 flex items-center justify-between">
+            <div role="dialog" aria-modal="true" aria-labelledby="send-title" data-sheet className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white px-4 pb-4 text-neutral-900 shadow-2xl">
+              <SheetBar className="-mx-4 mb-2 bg-white px-4 pt-2" lineClassName="md:hidden" onClose={() => setSendOpen(false)}>
+              <div className="flex items-center justify-between">
                 <h2 id="send-title" className="text-base font-semibold">
                   {sendState === 'sent' ? 'Изпратено' : 'Изпрати избора'}
                 </h2>
@@ -776,6 +797,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                   <X className="h-5 w-5" />
                 </button>
               </div>
+              </SheetBar>
               {sendState === 'sent' ? (
                 <>
                   <p className="text-sm text-neutral-700">Благодаря! Изборът ви е получен. Ако смените нещо, може да изпратите пак.</p>
@@ -841,15 +863,19 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       </div>
       {panel && (
         <aside
-          className="max-h-[55dvh] w-full shrink-0 overflow-y-auto border-t border-neutral-300 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l"
+          data-sheet
+          className="max-h-[55dvh] w-full shrink-0 overflow-y-auto border-t border-neutral-300 bg-white px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:max-h-none md:w-80 md:border-t-0 md:border-l"
           aria-label={PANEL_TITLE[panel]}
         >
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-base font-semibold">{PANEL_TITLE[panel]}</h2>
-            <button type="button" className="rounded p-1 hover:bg-neutral-100" aria-label="Затвори" onClick={() => setPanel(null)}>
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+          {/* Stays on top while the list scrolls; on a phone it is pulled down to close the panel. */}
+          <SheetBar className="-mx-3 mb-2 bg-white px-3 pt-2 pb-1 shadow-[0_1px_0_#e5e5e5]" lineClassName="md:hidden" onClose={() => setPanel(null)}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">{PANEL_TITLE[panel]}</h2>
+              <button type="button" className="-mr-1.5 rounded p-2 hover:bg-neutral-100" aria-label="Затвори" onClick={() => setPanel(null)}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+          </SheetBar>
           {panel === 'variants'
             ? variantsPanel
             : panel === 'colors'

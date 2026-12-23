@@ -80,7 +80,8 @@ import {
   type RoomWall,
 } from '@/lib/room-openings'
 import { buildCabinet, refreshMirrors } from '@/lib/view3d/assemble'
-import { meshObb, obbsHit, squareObb } from '@/lib/view3d/collide'
+import { addObb, meshObb, obbsHit, squareObb } from '@/lib/view3d/collide'
+import { DOOR_ENOUGH_DEG, type FrontRef, type Knock, type KnockWhat } from '@/lib/knocks'
 import type { OBB } from 'three/addons/math/OBB.js'
 import type { Disposable } from '@/lib/view3d/materials'
 
@@ -103,6 +104,8 @@ export type RoomPlacement = {
   dims?: 'outer' | 'detail' | 'none'
   /** A short note written over the cabinet, such as its price for the client. */
   tag?: string
+  /** A bed: how high the mattress reaches from its bottom. Nothing slides or swings in below that. */
+  fullUpTo?: number
 }
 
 export type RoomFront = {
@@ -143,6 +146,18 @@ export type RoomStudio = {
   /** Opens a shut door or drawer, and shuts an open one. */
   toggle(id: string): void
   fronts(): RoomFront[]
+  /** The doors and drawers that run into something as they open. Worked out a moment after each change. */
+  knocks(): Knock[]
+  onKnocks(listener: (knocks: Knock[]) => void): () => void
+  /** A front was stopped on its way open: which one, and by what. */
+  onStopped(listener: (front: FrontRef, what: KnockWhat) => void): () => void
+  /** Turns the camera to these fronts and opens them one after another, to see where they stop. */
+  showFronts(ids: string[]): void
+  /** Brings the camera right up to a handle; again: to the next one. False when there are no handles. */
+  showPull(): boolean
+  /** Whether the camera is at a handle, and back to where it was before. */
+  atPull(): boolean
+  leavePull(): void
   /** What the cursor is on: an opening, a clear wall, or a cabinet in front of the wall. */
   hit(clientX: number, clientY: number, ignoreId?: string): RoomHit | null
   /** The wall the cursor points at, including through a window hole. */
@@ -698,14 +713,22 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     inside?: Set<Mesh>
     /** What has to be brought up to date after `apply` before its parts are measured. */
     refresh: () => void
+    /** The cabinet's group, to know which way is its front. */
+    stand: Object3D
+    /** A bed's lift: its frame, only for telling beforehand what it runs into. */
+    frame?: Mesh[]
+    /** All the room it takes from shut to open. Worked out when first needed. */
+    sweep?: Box3
   }
   let movers: Mover[] = []
   // What moving fronts can run into, besides each other: the hinge plates inside each cabinet,
   // each cabinet's own body (for the cabinet next to it), the walls, bumps and radiators.
   /** `own`: a part of the same cabinet (a front, a hinge plate), which inside parts can meet. */
-  type Solid = { key: string; obb: OBB; own?: boolean }
+  type Solid = { key: string; obb: OBB; own?: boolean; what: KnockWhat }
   let hingePlates = new Map<string, Mesh[]>()
-  let pieceBodies: { pieceId: string; obb: OBB }[] = []
+  /** Each cabinet's boards that do not move, for the fronts of the others. Measured when first needed. */
+  type PieceBody = { pieceId: string; meshes: Mesh[]; block: OBB | null; boards?: { obb: OBB; box: Box3 }[] }
+  let pieceBodies: PieceBody[] = []
   let roomSolids: Solid[] = []
   /** Doors in the room swing as far as real 110° hinges let them, unless something is in the way. */
   const ROOM_DOOR_OPEN_DEG = 110
@@ -721,33 +744,82 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     return out
   }
-  /** Everything a mover can run into, where it is now. */
-  const solidsFor = (mover: Mover): Solid[] => {
-    const out: Solid[] = [...roomSolids]
-    for (const body of pieceBodies) if (body.pieceId !== mover.pieceId) out.push({ key: `piece:${body.pieceId}`, obb: body.obb })
-    for (const other of movers) {
-      if (other === mover || other.pieceId !== mover.pieceId || other.meshes.length === 0) continue
-      // Drawers slide side by side and doors swing side by side: only a door and a drawer meet.
-      if (other.kind === mover.kind) continue
-      partsOf(other).forEach((obb, index) => out.push({ key: `${other.id}#${index}`, obb, own: true }))
+  const boardsOf = (body: PieceBody) => {
+    body.boards ??= [
+      ...body.meshes.flatMap((mesh) => meshObb(mesh, frameInverse, TOUCH_MM) ?? []),
+      ...(body.block ? [body.block] : []),
+    ].map((obb) => {
+      const box = new Box3()
+      addObb(box, obb)
+      return { obb, box }
+    })
+    return body.boards
+  }
+  /** The room a front takes from shut to open. Leaves it where it was. */
+  const sweepOf = (mover: Mover): Box3 => {
+    if (mover.sweep) return mover.sweep
+    const box = new Box3()
+    const stops = mover.kind === 'drawer' ? [0, 1] : [0, 0.25, 0.5, 0.75, 1].map((share) => share * mover.openDeg)
+    for (const value of stops) {
+      mover.apply(value)
+      mover.refresh()
+      for (const obb of partsOf(mover)) addObb(box, obb)
     }
-    if (mover.kind === 'drawer') {
-      ;(hingePlates.get(mover.pieceId) ?? []).forEach((mesh, index) => {
-        const obb = meshObb(mesh, frameInverse, 0)
-        if (obb) out.push({ key: `plate#${index}`, obb, own: true })
-      })
+    mover.apply(angles.get(mover.id)?.now ?? 0)
+    mover.refresh()
+    // Between two stops a door's edge bulges out a little more.
+    if (mover.kind === 'door') box.expandByScalar(60)
+    mover.sweep = box
+    return box
+  }
+  const refOf = (mover: Mover): FrontRef => ({ id: mover.id, pieceId: mover.pieceId, kind: mover.frame ? 'lift' : mover.kind })
+  /**
+   * Everything a mover can run into, where it is now: `own` in its own cabinet, `others` in the
+   * room and on the other cabinets. Only what stands in the room it takes is looked at.
+   */
+  const solidsFor = (mover: Mover, which: { own: boolean; others: boolean } = { own: true, others: true }): Solid[] => {
+    const out: Solid[] = []
+    if (which.others) {
+      const sweep = sweepOf(mover)
+      out.push(...roomSolids)
+      for (const body of pieceBodies) {
+        if (body.pieceId === mover.pieceId) continue
+        boardsOf(body).forEach((board, index) => {
+          if (sweep.intersectsBox(board.box)) out.push({ key: `piece:${body.pieceId}#${index}`, obb: board.obb, what: { kind: 'piece', pieceId: body.pieceId } })
+        })
+      }
+      for (const other of movers) {
+        if (other.pieceId === mover.pieceId || other.meshes.length === 0 || !sweep.intersectsBox(sweepOf(other))) continue
+        const open = (angles.get(other.id)?.now ?? 0) > 0.02
+        const what: KnockWhat = open ? { kind: 'front', front: refOf(other) } : { kind: 'piece', pieceId: other.pieceId }
+        partsOf(other).forEach((obb, index) => out.push({ key: `${other.id}#${index}`, obb, what }))
+      }
+    }
+    if (which.own) {
+      for (const other of movers) {
+        if (other === mover || other.pieceId !== mover.pieceId || other.meshes.length === 0) continue
+        // Drawers slide side by side and doors swing side by side: only a door and a drawer meet.
+        if (other.kind === mover.kind) continue
+        partsOf(other).forEach((obb, index) => out.push({ key: `${other.id}#${index}`, obb, own: true, what: { kind: 'front', front: refOf(other) } }))
+      }
+      if (mover.kind === 'drawer') {
+        ;(hingePlates.get(mover.pieceId) ?? []).forEach((mesh, index) => {
+          const obb = meshObb(mesh, frameInverse, 0)
+          if (obb) out.push({ key: `plate#${index}`, obb, own: true, what: { kind: 'hinge' } })
+        })
+      }
     }
     return out
   }
   /** Which of its parts touch which solid at this value. */
-  const contactsAt = (mover: Mover, value: number, solids: Solid[]): Set<string> => {
+  const contactsAt = (mover: Mover, value: number, solids: Solid[]): Map<string, KnockWhat> => {
     mover.apply(value)
     mover.refresh()
-    const found = new Set<string>()
+    const found = new Map<string, KnockWhat>()
     partsWithPlace(mover).forEach((part, index) => {
       for (const solid of solids) {
         if (part.inside && !solid.own) continue
-        if (obbsHit(part.obb, solid.obb)) found.add(`${index}|${solid.key}`)
+        if (obbsHit(part.obb, solid.obb)) found.set(`${index}|${solid.key}`, solid.what)
       }
     })
     return found
@@ -757,14 +829,20 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
    * already touching. What it touches where it is now, or when it is shut (a drawer drawn into a
    * hinge, or right up to the back by the wall), never holds it.
    */
-  const reachable = (mover: Mover, from: number, to: number): number => {
+  let stoppedBy: KnockWhat | null = null
+  const reachable = (mover: Mover, from: number, to: number, given?: Solid[]): number => {
+    stoppedBy = null
     if (mover.meshes.length === 0 || from === to) return to
     frameInverse.copy(furniture.matrixWorld).invert()
-    const solids = solidsFor(mover)
-    const start = contactsAt(mover, from, solids)
-    if (from !== 0) for (const key of contactsAt(mover, 0, solids)) start.add(key)
+    const solids = given ?? solidsFor(mover)
+    const start = new Set(contactsAt(mover, from, solids).keys())
+    if (from !== 0) for (const key of contactsAt(mover, 0, solids).keys()) start.add(key)
     const blocked = (value: number) => {
-      for (const key of contactsAt(mover, value, solids)) if (!start.has(key)) return true
+      for (const [key, what] of contactsAt(mover, value, solids)) {
+        if (start.has(key)) continue
+        stoppedBy = what
+        return true
+      }
       return false
     }
     let result = to
@@ -781,6 +859,100 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     mover.apply(result)
     mover.refresh()
     return result
+  }
+  /** From shut toward `to` in small steps, so nothing thin on the way is jumped over. */
+  const firstStop = (mover: Mover, to: number, solids: Solid[]): { reach: number; what: KnockWhat } | null => {
+    const steps = mover.kind === 'drawer' ? 6 : Math.max(1, Math.ceil(to / 10))
+    for (let i = 1; i <= steps; i++) {
+      const next = (to * i) / steps
+      const from = (to * (i - 1)) / steps
+      // What it touches while shut never counts, so each step is measured from there.
+      const reach = reachable(mover, from, next, solids)
+      const what = stoppedBy as KnockWhat | null
+      if (reach !== next && what) return { reach, what }
+    }
+    return null
+  }
+  /**
+   * Opens every front in turn (without showing it) and notes what it runs into: the room, another
+   * cabinet, its own door that has no room to open, or a front of another cabinet when both are open.
+   */
+  const findKnocks = (): Knock[] => {
+    furniture.updateWorldMatrix(true, true)
+    frameInverse.copy(furniture.matrixWorld).invert()
+    const now = new Map([...angles].map(([id, angle]) => [id, angle.now]))
+    const put = (mover: Mover, value: number) => {
+      const angle = angles.get(mover.id)
+      if (angle) angle.now = value
+      mover.apply(value)
+      mover.refresh()
+    }
+    for (const mover of movers) put(mover, 0)
+    const out: Knock[] = []
+    const reached = new Map<string, number>()
+    const fullOf = (mover: Mover) => (mover.kind === 'drawer' ? 1 : mover.openDeg)
+    const swept = movers.flatMap((mover) => (mover.frame ? [{ ...mover, meshes: mover.frame, sweep: undefined }] : mover.meshes.length > 0 ? [mover] : []))
+    for (const mover of swept) {
+      const stop = firstStop(mover, fullOf(mover), solidsFor(mover, { own: false, others: true }))
+      put(mover, 0)
+      reached.set(mover.id, stop?.reach ?? fullOf(mover))
+      if (!stop) continue
+      const enough = mover.kind === 'drawer' ? 0.98 : mover.frame ? mover.openDeg - 2 : DOOR_ENOUGH_DEG
+      if (stop.reach < enough) out.push({ front: refOf(mover), what: stop.what, reach: stop.reach, travel: mover.shut?.travel ?? 0 })
+    }
+    // A drawer behind a door that cannot open wide enough.
+    for (const mover of movers) {
+      if (mover.kind !== 'drawer' || (reached.get(mover.id) ?? 0) < 0.98) continue
+      const doors = movers.filter((other) => other.kind === 'door' && other.pieceId === mover.pieceId && other.meshes.length > 0)
+      if (doors.length === 0) continue
+      for (const door of doors) put(door, reached.get(door.id) ?? 0)
+      const stop = firstStop(mover, 1, solidsFor(mover, { own: true, others: false }))
+      for (const door of doors) put(door, 0)
+      put(mover, 0)
+      if (stop && stop.reach < 0.98) out.push({ front: refOf(mover), what: stop.what, reach: stop.reach, travel: mover.shut?.travel ?? 0 })
+    }
+    // Two fronts of different cabinets that meet only when both are open.
+    // Two doors side by side, both wide open, only touch handles: that is not worth a warning.
+    const cap = (mover: Mover, other: Mover) =>
+      Math.min(reached.get(mover.id) ?? 0, mover.kind === 'drawer' ? 1 : other.kind === 'door' ? 80 : 90)
+    const plain = movers.filter((mover) => mover.meshes.length > 0)
+    plain.forEach((a, i) => {
+      for (const b of plain.slice(i + 1)) {
+        if (a.pieceId === b.pieceId || !sweepOf(a).intersectsBox(sweepOf(b))) continue
+        for (const [still, moving] of [[a, b], [b, a]] as const) {
+          put(still, cap(still, moving))
+          const front = { kind: 'front', front: refOf(still) } as const
+          const solids = partsOf(still).map((obb, index): Solid => ({ key: `${still.id}#${index}`, obb, what: front }))
+          const stop = firstStop(moving, cap(moving, still), solids)
+          put(still, 0)
+          put(moving, 0)
+          if (!stop) continue
+          out.push({ front: refOf(moving), what: front, reach: stop.reach, travel: moving.shut?.travel ?? 0, together: true })
+          break
+        }
+      }
+    })
+    for (const [id, value] of now) {
+      const angle = angles.get(id)
+      if (angle) angle.now = value
+    }
+    for (const mover of movers) {
+      mover.apply(angles.get(mover.id)?.now ?? 0)
+      mover.refresh()
+    }
+    return out
+  }
+  let knockList: Knock[] = []
+  let knockTimer = 0
+  const knockListeners = new Set<(knocks: Knock[]) => void>()
+  const stopListeners = new Set<(front: FrontRef, what: KnockWhat) => void>()
+  const checkKnocks = () => {
+    window.clearTimeout(knockTimer)
+    knockTimer = window.setTimeout(() => {
+      if (disposed) return
+      knockList = findKnocks()
+      for (const listener of knockListeners) listener(knockList)
+    }, 350)
   }
   const raycaster = new Raycaster()
   const pointer = new Vector2()
@@ -933,6 +1105,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         if (reached !== next) {
           angle.target = reached
           angle.glide = 1
+          if (angle.goal && stoppedBy) for (const listener of stopListeners) listener(refOf(mover), stoppedBy)
         }
         return reached
       }
@@ -1491,6 +1664,122 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   let roomHeight = 2600
   const orbitSticks = () => host.querySelector<HTMLElement>('[data-orbit-sticks]')
 
+  // ── Bringing the camera to a front or a handle ──────────────────────────────
+  /** Stands the camera `far` from this spot (furniture frame), a little to the side of `out`, inside the room. */
+  const lookAtSpot = (spot: Vector3, out: Vector3, far: number, rise: number) => {
+    const inRoom = (p: Vector3) => p.x > 240 && p.x < roomSize.width - 240 && p.z > 240 && p.z < roomSize.depth - 240
+    const inCabinet = (p: Vector3) => walkBoxes.some((box) => p.x > box.x - 60 && p.x < box.x + box.w + 60 && p.z > box.z - 60 && p.z < box.z + box.d + 60)
+    const at = new Vector3()
+    let best: Vector3 | null = null
+    for (const share of [1, 0.75, 0.5]) {
+      for (const deg of [25, -25, 50, -50, 0, 70, -70]) {
+        at.copy(out).applyAxisAngle(new Vector3(0, 1, 0), (deg * Math.PI) / 180).multiplyScalar(far * share).add(spot)
+        at.y = Math.max(140, Math.min(roomHeight - 140, spot.y + rise * share))
+        if (inRoom(at) && !inCabinet(at)) {
+          best = at.clone()
+          break
+        }
+      }
+      if (best) break
+    }
+    // Nowhere free in front of it: look over whatever stands there.
+    best ??= new Vector3(
+      Math.max(240, Math.min(roomSize.width - 240, spot.x + out.x * far * 0.6)),
+      Math.min(roomHeight - 140, spot.y + 900),
+      Math.max(240, Math.min(roomSize.depth - 240, spot.z + out.z * far * 0.6)),
+    )
+    userMoved = true
+    view.updateWorldMatrix(true, true)
+    const target = furniture.localToWorld(spot.clone())
+    camera.position.copy(furniture.localToWorld(best))
+    camera.lookAt(target)
+    if (walkOn) walker?.placeFromCamera()
+    else {
+      controls.target.copy(target)
+      controls.update()
+    }
+    invalidate(900)
+  }
+  const outOf = (mover: Mover) => {
+    // A cabinet's front looks along its own +z (toward the viewer in its drawing).
+    const out = new Vector3(0, 0, -1).applyAxisAngle(new Vector3(0, 1, 0), mover.stand.rotation.y)
+    return out.setY(0).normalize()
+  }
+  let pullAt = -1
+  let beforePull: RoomView | null = null
+  const showPull = (): boolean => {
+    const spots = movers.flatMap((mover) => {
+      const roots = new Set<Object3D>()
+      for (const mesh of mover.meshes) {
+        let up: Object3D | null = mesh
+        while (up && up !== mover.stand) {
+          if (up.userData.pullRoot) roots.add(up)
+          up = up.parent
+        }
+      }
+      return [...roots].map((root) => ({ mover, root }))
+    })
+    if (spots.length === 0) return false
+    pullAt = (pullAt + 1) % spots.length
+    const { mover, root } = spots[pullAt]!
+    furniture.updateWorldMatrix(true, true)
+    const box = new Box3().setFromObject(root).applyMatrix4(furniture.matrixWorld.clone().invert())
+    const size = box.getSize(new Vector3())
+    if (!beforePull) beforePull = { camera: camera.position.toArray(), target: walkOn ? camera.getWorldDirection(new Vector3()).multiplyScalar(1000).add(camera.position).toArray() : controls.target.toArray(), fov: camera.fov }
+    // Far enough for the whole handle to fit across the picture, narrow as it is on a phone.
+    const half = Math.tan((camera.fov * Math.PI) / 360)
+    const across = Math.max(Math.hypot(size.x, size.z), 60) * 1.9
+    const tall = Math.max(size.y, 60) * 2.2
+    const far = Math.max(220, across / 2 / (half * Math.max(0.2, camera.aspect)), tall / 2 / half)
+    lookAtSpot(box.getCenter(new Vector3()), outOf(mover), far, far * 0.3)
+    notify()
+    return true
+  }
+  const leavePull = () => {
+    const back = beforePull
+    beforePull = null
+    pullAt = -1
+    if (back) {
+      camera.position.set(...back.camera)
+      if (walkOn) {
+        camera.lookAt(...back.target)
+        walker?.placeFromCamera()
+      } else {
+        controls.target.set(...back.target)
+        controls.update()
+      }
+      invalidate(900)
+    }
+    notify()
+  }
+  const showFronts = (ids: string[]) => {
+    const list = ids.flatMap((id) => movers.find((mover) => mover.id === id) ?? [])
+    if (list.length === 0) return
+    furniture.updateWorldMatrix(true, true)
+    frameInverse.copy(furniture.matrixWorld).invert()
+    const box = new Box3()
+    for (const mover of list) box.union(sweepOf(mover))
+    if (box.isEmpty()) box.setFromObject(list[0]!.stand).applyMatrix4(frameInverse)
+    const size = box.getSize(new Vector3())
+    lookAtSpot(box.getCenter(new Vector3()), outOf(list[0]!), Math.max(1500, Math.max(size.x, size.y, size.z) * 1.7), 650)
+    list.forEach((mover, index) => {
+      window.setTimeout(() => {
+        const angle = angles.get(mover.id)
+        if (disposed || !angle) return
+        // From shut again, so the stop is seen even when it was already open.
+        if (angle.goal) {
+          angle.goal = false
+          angle.now = 0
+          angle.target = 0
+          angle.glide = 1
+          angle.close = null
+        }
+        toggle(mover.id)
+        invalidate(1500)
+      }, 500 + index * 1300)
+    })
+  }
+
   const placeCabinet = (solids: SceneSolid[], piece: RoomPlacement, sheets: ReadonlyMap<string, DecorSheet>) => {
     const root = new Group()
     const built = buildCabinet(root, solids, sheets, 8, bin)
@@ -1576,6 +1865,11 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       return out
     }
     const plates: Mesh[] = []
+    const moving = new Set<Object3D>()
+    for (const part of [...built.doors.map((door) => door.group), ...built.drawers.map((drawer) => drawer.group)]) {
+      part.traverse((child) => moving.add(child))
+    }
+    for (const arm of built.doors.flatMap((door) => door.hinges.flatMap((hinge) => hinge.arms))) moving.add(arm)
     for (const door of built.doors) {
       const id = `${piece.id}:${door.key}`
       keepAngle(id, 'door')
@@ -1591,6 +1885,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         ...(real ? { shut: { soft: door.solid.soft === true, door: true, travel: 0 } } : {}),
         apply: (value) => door.apply(value),
         pieceId: piece.id,
+        stand,
+        ...(door.key.startsWith('lift:') ? { frame: meshesIn(door.group) } : {}),
         meshes: real ? [...meshesIn(door.group), ...arms] : [],
         inside: new Set(arms),
         refresh: () => {
@@ -1609,14 +1905,20 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         shut: { soft: drawer.soft, door: false, travel: drawer.travel },
         apply: (value) => drawer.apply(value),
         pieceId: piece.id,
+        stand,
         meshes: meshesIn(drawer.group),
         refresh: () => drawer.group.updateMatrixWorld(true),
       })
     }
     hingePlates.set(piece.id, plates)
-    // The cabinet's own body (its boards), in the room, for the fronts of the cabinet next to it.
+    // The cabinet's boards, for the fronts of the other cabinets. A bed is full up to the mattress.
     const placed = line.clone().translate(stand.position)
-    pieceBodies.push({ pieceId: piece.id, obb: squareObb(placed.min.clone().addScalar(TOUCH_MM), placed.max.clone().addScalar(-TOUCH_MM)) })
+    if (piece.fullUpTo) placed.max.y = Math.min(placed.max.y, Math.max(placed.min.y + 10, piece.lift + piece.fullUpTo))
+    pieceBodies.push({
+      pieceId: piece.id,
+      meshes: meshesIn(root).filter((mesh) => !moving.has(mesh)),
+      block: piece.fullUpTo ? squareObb(placed.min.clone().addScalar(TOUCH_MM), placed.max.clone().addScalar(-TOUCH_MM)) : null,
+    })
     furniture.add(stand)
   }
 
@@ -2441,13 +2743,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       // The walls as thick slabs just outside the room, and the bumps and radiators standing in it.
       const slab = 2000
       roomSolids = [
-        { key: 'wall:left', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(0, height + slab, depth + slab)) },
-        { key: 'wall:right', obb: squareObb(new Vector3(width, -slab, -slab), new Vector3(width + slab, height + slab, depth + slab)) },
-        { key: 'wall:front', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, height + slab, 0)) },
-        { key: 'wall:back', obb: squareObb(new Vector3(-slab, -slab, depth), new Vector3(width + slab, height + slab, depth + slab)) },
-        { key: 'floor', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, 0, depth + slab)) },
+        { key: 'wall:left', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(0, height + slab, depth + slab)), what: { kind: 'wall' } },
+        { key: 'wall:right', obb: squareObb(new Vector3(width, -slab, -slab), new Vector3(width + slab, height + slab, depth + slab)), what: { kind: 'wall' } },
+        { key: 'wall:front', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, height + slab, 0)), what: { kind: 'wall' } },
+        { key: 'wall:back', obb: squareObb(new Vector3(-slab, -slab, depth), new Vector3(width + slab, height + slab, depth + slab)), what: { kind: 'wall' } },
+        { key: 'floor', obb: squareObb(new Vector3(-slab, -slab, -slab), new Vector3(width + slab, 0, depth + slab)), what: { kind: 'floor' } },
         ...obstacleBoxes(room, openingsIn(room)).map((box) => ({
           key: `bump:${box.id}`,
+          what: { kind: box.radiator ? ('radiator' as const) : ('bump' as const) },
           obb: squareObb(new Vector3(box.x0, box.z0, box.y0), new Vector3(box.x1, box.z1, box.y1)),
         })),
       ]
@@ -2461,6 +2764,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       applyMotion()
       markPickedWall()
       outlinePicked()
+      checkKnocks()
 
       controls.maxDistance = span * 1.4
       if (!userMoved && !walkOn) {
@@ -2494,6 +2798,19 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       notify()
     },
     toggle,
+    knocks: () => knockList,
+    onKnocks(listener) {
+      knockListeners.add(listener)
+      return () => knockListeners.delete(listener)
+    },
+    onStopped(listener) {
+      stopListeners.add(listener)
+      return () => stopListeners.delete(listener)
+    },
+    showFronts,
+    showPull,
+    atPull: () => beforePull !== null,
+    leavePull,
     fronts() {
       return movers.map((mover) => ({ id: mover.id, kind: mover.kind, open: isOpen(mover.id) }))
     },
@@ -2704,6 +3021,9 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     },
     dispose() {
       disposed = true
+      window.clearTimeout(knockTimer)
+      knockListeners.clear()
+      stopListeners.clear()
       stopSticks()
       walker?.dispose()
       window.removeEventListener('keydown', onFlyDown)

@@ -1,4 +1,4 @@
-import { Matrix4, Vector3, type Mesh } from 'three'
+import { Box3, Matrix4, Vector3, type Mesh } from 'three'
 import { OBB } from 'three/addons/math/OBB.js'
 
 /**
@@ -56,6 +56,18 @@ export function squareObb(min: Vector3, max: Vector3): OBB {
   obb.center.copy(min).add(max).multiplyScalar(0.5)
   obb.halfSize.copy(max).sub(min).multiplyScalar(0.5)
   return obb
+}
+
+/** Grows `into` by the square box round this one. */
+export function addObb(into: Box3, obb: OBB): void {
+  const m = obb.rotation.elements
+  const h = obb.halfSize
+  // The matrix is stored column by column: each row gives how far the box reaches on one axis.
+  const rx = Math.abs(m[0]!) * h.x + Math.abs(m[3]!) * h.y + Math.abs(m[6]!) * h.z
+  const ry = Math.abs(m[1]!) * h.x + Math.abs(m[4]!) * h.y + Math.abs(m[7]!) * h.z
+  const rz = Math.abs(m[2]!) * h.x + Math.abs(m[5]!) * h.y + Math.abs(m[8]!) * h.z
+  into.expandByPoint(ax.set(obb.center.x - rx, obb.center.y - ry, obb.center.z - rz))
+  into.expandByPoint(ax.set(obb.center.x + rx, obb.center.y + ry, obb.center.z + rz))
 }
 
 /** Whether two boxes overlap. A quick test on the round hull first: most pairs are far apart. */

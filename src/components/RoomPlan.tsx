@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Blinds, ClipboardCopy, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2 } from 'lucide-react'
+import { Blinds, ClipboardCopy, Footprints, Lightbulb, LightbulbOff, Moon, Palette, Redo2, Sun, Undo2, ZoomIn } from 'lucide-react'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import type { RoomStudio } from '@/lib/view3d/room-photo'
 import { useGraphicsQuality } from '@/lib/view3d/quality'
 import { walkJustUnlocked } from '@/lib/view3d/walk'
 import { Button } from '@/components/ui/button'
+import { GrabLine } from '@/components/ui/sheet-bar'
+import { useSwipeClose } from '@/lib/swipe-close'
 import { ProjectColors } from '@/components/ProjectColors'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -316,6 +318,7 @@ export function RoomPlanView({
   )
   // On a phone the side panel sits under the picture, folded to one line until opened.
   const [panelOpen, setPanelOpen] = useState(false)
+  const panelSwipe = useSwipeClose(() => setPanelOpen(false), { slideAway: false })
   // The side panel shows the project's colours instead of the selected cabinet.
   const [showColors, setShowColors] = useState(false)
   // «Начертай шкаф»: a rectangle dragged on the plan, in room mm. `live` while the button is held.
@@ -1498,6 +1501,12 @@ export function RoomPlanView({
             {copiedRoom ? 'Копирано' : 'Копирай за Claude'}
           </Button>
           {show3d && (
+            <Button type="button" size="sm" variant="outline" title="Приближава камерата до дръжка на шкаф; пак: до следващата" onClick={() => roomStudio?.showPull()}>
+              <ZoomIn className="h-4 w-4" />
+              Дръжка отблизо
+            </Button>
+          )}
+          {show3d && (
             <PhotoShotButton
               getStudio={() => roomStudio}
               className="order-[-1] inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--color-border)] px-3 text-sm font-medium whitespace-nowrap hover:bg-[var(--color-muted)] disabled:opacity-60 md:order-none"
@@ -1569,6 +1578,7 @@ export function RoomPlanView({
             {show3d && <div className="min-h-0">{photo('h-full', true)}</div>}
           </main>
           <aside
+            data-sheet
             className={`w-full shrink-0 overflow-y-auto border-t border-[var(--color-border)] bg-[var(--color-card)] px-3 pb-3 md:max-h-none md:overflow-y-auto md:w-80 md:border-t-0 md:border-l md:pt-3 ${
               panelOpen ? 'max-h-[45vh]' : 'max-h-11 overflow-hidden'
             }`}
@@ -1576,10 +1586,12 @@ export function RoomPlanView({
           >
             <button
               type="button"
-              className="sticky top-0 z-10 -mx-3 mb-2 flex w-[calc(100%+1.5rem)] items-center justify-between bg-[var(--color-card)] px-3 py-2.5 text-sm font-semibold md:hidden"
+              className="sticky top-0 z-10 -mx-3 mb-2 flex w-[calc(100%+1.5rem)] touch-none items-center justify-between bg-[var(--color-card)] px-3 py-2.5 text-sm font-semibold md:hidden"
+              {...panelSwipe}
               aria-expanded={panelOpen}
               onClick={() => setPanelOpen((open) => !open)}
             >
+              {panelOpen && <GrabLine className="absolute inset-x-0 top-1" />}
               <span>
                 {showColors
                   ? 'Цветове на проекта'
