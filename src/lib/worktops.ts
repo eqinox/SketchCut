@@ -1,4 +1,8 @@
 import { parseWorktopParams, WORKTOP_TYPE_ID, type WorktopParams } from '@/lib/cabinets/worktop'
+import { DISHWASHER_TYPE_ID } from '@/lib/cabinets/dishwasher'
+import type { WorktopItem } from '@/lib/cabinets/worktop-items'
+import { splashShape } from '@/lib/splash'
+import { anchorAt, settleItems, spotOf } from '@/lib/worktop-place'
 import { clampPiece, type RoomPiece, type RoomPlan } from '@/lib/room'
 import { worktopRuns, type Standing } from '@/lib/room-place'
 
@@ -19,15 +23,36 @@ export type WorktopPlan = {
 export function planWorktops(room: RoomPlan, standing: StandingCabinet[], everywhere: boolean, newId: () => string): WorktopPlan | null {
   const tops = standing.filter((row) => row.typeId === WORKTOP_TYPE_ID).map((row) => ({ row, params: parseWorktopParams(row.params) }))
   if (tops.length === 0 && !everywhere) return null
-  const bases = standing.filter((row) => row.typeId === 'kitchen-base')
-  const others = standing.filter((row) => row.typeId !== 'kitchen-base' && row.typeId !== WORKTOP_TYPE_ID)
+  // The lower cabinet of a column carries the upper one: no worktop there, and the row beside it ends at it.
+  const carries = (row: StandingCabinet) => standing.some((other) => other.on === row.id)
+  const isBase = (row: StandingCabinet) => (row.typeId === 'kitchen-base' || row.typeId === DISHWASHER_TYPE_ID) && !carries(row)
+  const bases = standing.filter(isBase)
+  const others = standing.filter((row) => !isBase(row) && row.typeId !== WORKTOP_TYPE_ID)
   const share = (top: (typeof tops)[number], over: string[]) => top.params.over.filter((id) => over.includes(id)).length
   const bestFor = (over: string[], from: typeof tops) =>
     from.reduce<(typeof tops)[number] | null>((best, top) => (share(top, over) > (best ? share(best, over) : 0) ? top : best), null)
   const runs = worktopRuns(room, bases, others, (over) => (bestFor(over, tops) ?? tops[0])?.params.depth ?? parseWorktopParams({}).depth)
   const free = new Set(tops)
-  const lay: WorktopPlan['lay'] = []
-  let changed = false
+  /** The hobs and sinks for this run: those over its cabinets, and its own that lost theirs. */
+  const itemsFor = (own: (typeof tops)[number] | null, seat: { x: number; y: number; turn: RoomPiece['turn']; length: number; over: string[] }): WorktopItem[] => {
+    const under = bases.filter((base) => seat.over.includes(base.id))
+    const known = new Set(runs.flatMap((run) => run.over))
+    const list = tops.flatMap((top) =>
+      top.params.items.flatMap((item): WorktopItem[] => {
+        const base = under.find((row) => row.id === item.on)
+        if (base) return [{ ...item, at: spotOf(seat, base, item.from) }]
+        // Its cabinet is gone: it stays where it was, over the one that is there now.
+        if (top !== own || known.has(item.on)) return []
+        const along = seat.turn % 2 === 0 ? 'x' : 'y'
+        const left = seat.turn === 0 || seat.turn === 3
+        const start = left ? top.row[along] : top.row[along] + top.params.width
+        const at = left ? start + item.at - seat[along] : seat[along] + seat.length - (start - item.at)
+        return [{ ...item, at, ...anchorAt(seat, under, at) }]
+      }),
+    )
+    return settleItems(list, seat.length)
+  }
+  const laid: { own: (typeof tops)[number] | null; params: WorktopParams; piece: WorktopPlan['lay'][number]['piece'] }[] = []
   for (const run of runs) {
     const like = bestFor(run.over, tops)
     if (!like && !everywhere) continue
@@ -41,18 +66,24 @@ export function planWorktops(room: RoomPlan, standing: StandingCabinet[], everyw
       { w: run.length, d: run.depth, h: params.height },
     )
     const piece = { id: seated.id, x: seated.x, y: seated.y, lift: seated.lift, turn: seated.turn }
+    params.items = itemsFor(own, { x: piece.x, y: piece.y, turn: piece.turn, length: run.length, over: run.over })
+    laid.push({ own, params, piece })
+  }
+  // The splashbacks last: in a corner each one needs to know where the other worktop lies.
+  let changed = false
+  const lay = laid.map((top): WorktopPlan['lay'][number] => {
+    const { own, piece } = top
+    const params = { ...top.params, ...splashShape(room, top, laid.filter((other) => other !== top)) }
     const same =
       own &&
-      own.params.width === params.width &&
-      own.params.depth === params.depth &&
-      own.params.over.join() === params.over.join() &&
+      JSON.stringify(own.params) === JSON.stringify(params) &&
       own.row.x === piece.x &&
       own.row.y === piece.y &&
       own.row.lift === piece.lift &&
       own.row.turn === piece.turn
     if (!same) changed = true
-    lay.push({ ...(own ? { cabinetId: own.row.cabinetId } : {}), params, piece })
-  }
+    return { ...(own ? { cabinetId: own.row.cabinetId } : {}), params, piece }
+  })
   const remove = [...free].map((top) => top.row.cabinetId)
   return changed || remove.length > 0 ? { lay, remove } : null
 }

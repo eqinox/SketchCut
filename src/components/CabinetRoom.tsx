@@ -16,7 +16,7 @@ import {
 } from '@/lib/cabinets/compose'
 import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
 import { mirrorLeavesNoPull, parseDoorHinges } from '@/lib/cabinets/door-hinges'
-import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
+import { pullChoiceFrom, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import {
   DrawPlaceContext,
   SceneCaptureContext,
@@ -90,10 +90,10 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
     guests.map((guest, index) => ({ size: guestSizes[index]!, place: guest.place })),
   )
   const rows = guests.map((guest) => ({ place: guest.place }))
-  const handles = pullChoiceFrom(host.params)
+  const handles = pullChoiceFrom(host.params, undefined, host.typeId)
   const mirror = parseMirrorSpec(host.params.doorMirror)
   const hinges = parseDoorHinges(host.params.doorHinges)
-  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku; glass: MirrorGlass | null }[] = []
+  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku; place?: DoorPullPlace; glass: MirrorGlass | null }[] = []
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest.span)
     if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
@@ -109,7 +109,7 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
       const w = leafW - 2 * DOOR_SIDE_GAP_EACH
       const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
       const sku = glass && mirrorLeavesNoPull(mirror) ? 'none' : handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`)
-      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, at, sku, glass })
+      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, at, sku, place: handles.place, glass })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
@@ -170,7 +170,7 @@ function NeighborCapture({
                 color={group.doorColor}
                 cam={createDrawCam({ ox: 0, oy: 0 })}
                 faces={{ front: true, top: true, right: true }}
-                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x - DOOR_SIDE_GAP_EACH)}:${Math.round(door.y)}`, sku: door.sku, at: door.at }}
+                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x - DOOR_SIDE_GAP_EACH)}:${Math.round(door.y)}`, sku: door.sku, at: door.at, place: door.place }}
               />,
               ...(door.glass
                 ? [

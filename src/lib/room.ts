@@ -14,6 +14,8 @@ export interface RoomPiece {
   lift: number
   /** Quarter turns clockwise, seen from above. */
   turn: 0 | 1 | 2 | 3
+  /** The piece under it, when the two make one column: they are moved and widened together. */
+  on?: string
 }
 
 export interface RoomPlan {
@@ -102,6 +104,7 @@ export function parseRoomPlan(raw: unknown): RoomPlan {
             y: whole(row.y, 0, -5000, 20000),
             lift: whole(row.lift, 0, 0, 5000),
             turn,
+            ...(typeof row.on === 'string' && row.on !== row.id ? { on: row.on } : {}),
           },
         ]
       })
@@ -133,10 +136,13 @@ export function pieceSpan(turn: number, width: number, depth: number): { w: numb
   return turn % 2 === 1 ? { w: depth, d: width } : { w: width, d: depth }
 }
 
-/** A wall cabinet hangs. Everything else stands on the floor. */
-export function defaultLift(typeId: string, height: number, roomHeight: number): number {
+/** Base cabinets 820, a 38 worktop and 600 clear over it. */
+export const DEFAULT_WALL_LIFT_MM = 1458
+
+/** A wall cabinet hangs, its bottom `hangMm` from the floor. Everything else stands on the floor. */
+export function defaultLift(typeId: string, height: number, roomHeight: number, hangMm = DEFAULT_WALL_LIFT_MM): number {
   if (typeId !== 'kitchen-wall') return 0
-  return Math.max(0, Math.min(1450, roomHeight - height))
+  return Math.max(0, Math.min(hangMm, roomHeight - height))
 }
 
 type RoomBox = Pick<RoomPlan, 'width' | 'depth' | 'height' | 'openings'>

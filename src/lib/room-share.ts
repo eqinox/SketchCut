@@ -131,7 +131,7 @@ export function buildRoomShare(
   const kept = cabinets.filter((cabinet) => needed.has(cabinet.id))
   const finishIds = new Set<string>()
   for (const cabinet of kept) {
-    for (const key of ['carcassFinishId', 'frontFinishId', 'backFinishId']) {
+    for (const key of ['carcassFinishId', 'frontFinishId', 'backFinishId', 'finishId', 'splashFinishId']) {
       const id = cabinet.params[key]
       if (typeof id === 'string') finishIds.add(id)
     }

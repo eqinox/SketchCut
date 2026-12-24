@@ -57,8 +57,8 @@ export interface KitchenWallParams extends InteriorFittings {
 
 export const DEFAULT_KITCHEN_WALL_PARAMS: KitchenWallParams = {
   width: 600,
-  height: 720,
-  depth: 320,
+  height: 900,
+  depth: 330,
   thickness: DEFAULT_PANEL_THICKNESS,
   hasHood: false,
   hoodShape: 'round',

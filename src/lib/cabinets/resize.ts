@@ -1,7 +1,7 @@
 import { BED_MATTRESS_ALLOWANCE_MM, bedError, parseBedParams } from './bed'
 import { parseBoxParams } from './box'
 import { isCombinationType } from './compose'
-import { parseKitchenBaseParams } from './kitchen-base'
+import { BOTTLE_CABINET_WIDTH_MM, parseKitchenBaseParams } from './kitchen-base'
 import { parseKitchenWallParams } from './kitchen-wall'
 import {
   DOOR_CLEARANCE_TOP,
@@ -18,6 +18,7 @@ import { kitchenClearInnerH, kitchenTopBetweenSides } from './types'
 import { mergeKneePartitions, parseVanityParams, vanityKneeError, vanityOpening, type VanityParams } from './vanity'
 import { parseWardrobeParams } from './wardrobe'
 import { isWorktopType } from './worktop'
+import { dishwasherError, isDishwasherType } from './dishwasher'
 import {
   allDrawerFrontHeights,
   frontStackOpeningHeight,
@@ -170,6 +171,7 @@ function measured(
 /** Whether the cabinet can be made as it is. */
 export function cabinetError(typeId: string, params: Params): string | null {
   if (isCombinationType(typeId) || isWorktopType(typeId)) return null
+  if (isDishwasherType(typeId)) return dishwasherError(params)
   return measured(typeId, params).error
 }
 
@@ -217,6 +219,7 @@ export function resizeCabinet(typeId: string, params: Params, to: Partial<Cabine
   if (!now) return { error: 'Комбинацията се сменя от нейните шкафове.' }
   const next = { ...now, ...to }
   if (![next.w, next.h, next.d].every((n) => Number.isFinite(n) && n > 0)) return { error: 'Въведи валиден размер.' }
+  if (params.bottlePullout === true && next.w !== BOTTLE_CABINET_WIDTH_MM) return { error: `Шкафът за бутилки е винаги ${BOTTLE_CABINET_WIDTH_MM} мм широк.` }
   if (next.w > 6000 || next.d > 3000 || next.h > 4000) return { error: 'Размерът е твърде голям.' }
   if (typeId === 'bed') {
     if (next.h !== now.h) return { error: 'Височината на леглото се сменя от „Редактирай шкафа“.' }
@@ -232,6 +235,10 @@ export function resizeCabinet(typeId: string, params: Params, to: Partial<Cabine
   }
   const out: Params = { ...params, width: next.w, height: next.h, depth: next.d }
   if (isWorktopType(typeId)) return { params: out }
+  if (isDishwasherType(typeId)) {
+    const error = dishwasherError(out)
+    return error ? { error } : { params: out }
+  }
   if (typeId === 'vanity') {
     const vanity = parseVanityParams(out)
     const opening = vanityOpening(vanity)

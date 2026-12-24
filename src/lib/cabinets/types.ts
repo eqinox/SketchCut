@@ -290,6 +290,8 @@ export interface KitchenBaseParams {
   movableShelves: MovableShelfSpec[]
   /** 3 mm hardboard back. */
   hasBack: boolean
+  /** A bought pull-out rack for bottles: always 160 wide, one front fixed to the rack, nothing else inside. */
+  bottlePullout?: boolean
   /** Nail the hardboard back every 12 cm. */
   nailBack: boolean
   /** 0 = no doors, otherwise 1–4 hinged leaves in the opening. */
@@ -301,6 +303,7 @@ export interface KitchenBaseParams {
   /** When true (default), 1 ordinary handle per door and per drawer is added to the price. */
   includeHandles: boolean
   handleSku?: import('@/lib/cabinets/pulls').PullSku
+  pullPlace?: import('@/lib/cabinets/pulls').PullPlace
   handleOverrides?: Record<string, import('@/lib/cabinets/pulls').PullSku>
   /** Clothes hanging rail between the sides. */
   hasClothesRail: boolean

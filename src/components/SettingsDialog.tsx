@@ -24,6 +24,7 @@ import {
   formatMinutes,
 } from '@/lib/cabinets'
 import {
+  kitchenSizes,
   DEFAULT_HARDWARE_SETTINGS,
   type HardwareSettings,
   type PriceByLength,
@@ -138,6 +139,7 @@ export function SettingsDialog({
 }: SettingsDialogProps) {
   const [hingeSoftClose, setHingeSoftClose] = useState('')
   const [worktopPerM, setWorktopPerM] = useState('')
+  const [splashPerM, setSplashPerM] = useState('')
   const [hingeNormal, setHingeNormal] = useState('')
   const [useNormal, setUseNormal] = useState(false)
   const [smallScrew, setSmallScrew] = useState('')
@@ -147,6 +149,10 @@ export function SettingsDialog({
   const [handleTara, setHandleTara] = useState('')
   const [bedSlatFrame, setBedSlatFrame] = useState('')
   const [bedLiftPrice, setBedLiftPrice] = useState('')
+  const [bottlePrice, setBottlePrice] = useState('')
+  const [bottleMinutes, setBottleMinutes] = useState('')
+  const [washerFrontMinutes, setWasherFrontMinutes] = useState('')
+  const [endLegMinutes, setEndLegMinutes] = useState('')
   const [mirrorPerM2, setMirrorPerM2] = useState('')
   const [mirrorEdge, setMirrorEdge] = useState('')
   const [mirrorSilicone, setMirrorSilicone] = useState('')
@@ -252,6 +258,7 @@ export function SettingsDialog({
   const applySettings = (s: HardwareSettings) => {
     setHingeSoftClose(String(s.hingeSoftCloseEur))
     setWorktopPerM(String(s.worktopEurPerM))
+    setSplashPerM(String(s.splashEurPerM ?? 0))
     setHingeNormal(String(s.hingeNormalEur))
     setUseNormal(s.useNormalHinge)
     setSmallScrew(String(s.smallScrew1000PackEur))
@@ -261,6 +268,7 @@ export function SettingsDialog({
     setHandleTara(String(s.handleTaraEur))
     setBedSlatFrame(String(s.bedSlatFrameEur))
     setBedLiftPrice(String(s.bedLiftMechanismEur))
+    setBottlePrice(String(s.bottlePulloutEur))
     setMirrorPerM2(String(s.mirrorEurPerM2))
     setMirrorEdge(String(s.mirrorEdgeEurPerM))
     setMirrorSilicone(String(s.mirrorSiliconeEur))
@@ -310,6 +318,9 @@ export function SettingsDialog({
     setInstallLegs(String(s.installLegsMinutes))
     setAssembleRails(String(s.assembleTopRailsMinutes))
     setFrontFascia(String(s.installFrontFasciaMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFrontFasciaMinutes))
+    setBottleMinutes(String(s.installBottlePulloutMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes))
+    setWasherFrontMinutes(String(s.installDishwasherFrontMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes))
+    setEndLegMinutes(String(s.installEndLegMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes))
     setPrepareWallSides(String(s.prepareWallSidesMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes))
     setAssembleWallCarcass(String(s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes))
     setShelfPinDeepMinDepth(String(s.shelfPinDeepMinDepthMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinDeepMinDepthMm))
@@ -387,6 +398,8 @@ export function SettingsDialog({
       ...DEFAULT_HARDWARE_SETTINGS,
       hingeSoftCloseEur: parseFloat(hingeSoftClose) || DEFAULT_HARDWARE_SETTINGS.hingeSoftCloseEur,
       worktopEurPerM: Math.max(0, parseFloat(worktopPerM) || 0),
+      splashEurPerM: Math.max(0, parseFloat(splashPerM) || 0),
+      ...kitchenSizes(settings),
       hingeNormalEur: parseFloat(hingeNormal) || DEFAULT_HARDWARE_SETTINGS.hingeNormalEur,
       useNormalHinge: useNormal,
       smallScrew1000PackEur: parseFloat(smallScrew) || DEFAULT_HARDWARE_SETTINGS.smallScrew1000PackEur,
@@ -396,6 +409,7 @@ export function SettingsDialog({
       handleTaraEur: parseFloat(handleTara) || DEFAULT_HARDWARE_SETTINGS.handleTaraEur,
       bedSlatFrameEur: Math.max(0, parseFloat(bedSlatFrame) || 0),
       bedLiftMechanismEur: Math.max(0, parseFloat(bedLiftPrice) || 0),
+      bottlePulloutEur: Math.max(0, parseFloat(bottlePrice) || 0),
       mirrorEurPerM2: Math.max(0, parseFloat(mirrorPerM2) || 0),
       mirrorEdgeEurPerM: Math.max(0, parseFloat(mirrorEdge) || 0),
       mirrorSiliconeEur: Math.max(0, parseFloat(mirrorSilicone) || 0),
@@ -473,6 +487,9 @@ export function SettingsDialog({
       installLegsMinutes: parseFloat(installLegs) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installLegsMinutes,
       assembleTopRailsMinutes: parseFloat(assembleRails) || DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleTopRailsMinutes,
       installFrontFasciaMinutes: parseFloat(frontFascia) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFrontFasciaMinutes,
+      installBottlePulloutMinutes: parseFloat(bottleMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes,
+      installDishwasherFrontMinutes: parseFloat(washerFrontMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes,
+      installEndLegMinutes: parseFloat(endLegMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes,
       prepareWallSidesMinutes: parseFloat(prepareWallSides) || DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes,
       assembleWallCarcassMinutes: parseFloat(assembleWallCarcass) || DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
       backSmallMinutes: parseFloat(backSmall) || DEFAULT_ASSEMBLY_TIME_SETTINGS.backSmallMinutes,
@@ -607,7 +624,9 @@ export function SettingsDialog({
         <div className="space-y-4">
           <div className="rounded-md border border-[var(--color-border)] p-4">
             <h3 className="mb-3 font-medium">Кухненски плот</h3>
-            <Label htmlFor="worktop-per-m">Цена на метър (€/м)</Label>
+            <Label htmlFor="splash-per-m">Гръб за кухня, цена на метър (€/м)</Label>
+            <Input id="splash-per-m" type="number" step="0.01" min="0" className="mb-3" value={splashPerM} onChange={(e) => setSplashPerM(e.target.value)} />
+            <Label htmlFor="worktop-per-m">Плот, цена на метър (€/м)</Label>
             <Input
               id="worktop-per-m"
               type="number"
@@ -857,6 +876,12 @@ export function SettingsDialog({
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
                 Лентата върви отзад по обиколката на огледалото, на 4 см навътре от ръба. На огледало: 1 захранване и 1 ключ.
               </p>
+            </div>
+            <div className="rounded-md border border-[var(--color-border)] p-4">
+              <h3 className="mb-3 font-medium">Шкаф за бутилки</h3>
+              <Label htmlFor="bottle-price">Механизъм за бутилки (€/бр.)</Label>
+              <Input id="bottle-price" type="number" step="0.01" min="0" value={bottlePrice} onChange={(e) => setBottlePrice(e.target.value)} />
+              <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">За кухненски шкаф, широк 160 мм.</p>
             </div>
             <div className="rounded-md border border-[var(--color-border)] p-4">
               <h3 className="mb-3 font-medium">Легло</h3>
@@ -1575,6 +1600,21 @@ export function SettingsDialog({
                       value={assembleRails}
                       onChange={(e) => setAssembleRails(e.target.value)}
                     />
+                  </div>
+                  <div>
+                    <Label htmlFor="bottle-minutes">Механизъм за бутилки (минути)</Label>
+                    <Input id="bottle-minutes" type="number" step="1" min="0" value={bottleMinutes} onChange={(e) => setBottleMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на механизма в шкаф 160 мм, заедно с челото.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="washer-front-minutes">Чело на миялна (минути)</Label>
+                    <Input id="washer-front-minutes" type="number" step="1" min="0" value={washerFrontMinutes} onChange={(e) => setWasherFrontMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Само за вградена: челото се хваща на вратата на машината.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="end-leg-minutes">Крак до миялна (минути)</Label>
+                    <Input id="end-leg-minutes" type="number" step="1" min="0" value={endLegMinutes} onChange={(e) => setEndLegMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на един крак под края на плота.</p>
                   </div>
                   <div>
                     <Label htmlFor="front-fascia">Бленда надолу за мивка (минути)</Label>

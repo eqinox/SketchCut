@@ -40,6 +40,9 @@ import { KITCHEN_BASE_DOOR_TOP_GAP, kitchenBaseDoorTopGap, kitchenBaseFrontTopEx
 
 export const KITCHEN_BASE_TYPE_ID = 'kitchen-base'
 
+/** The bottle racks are made for a cabinet this wide. */
+export const BOTTLE_CABINET_WIDTH_MM = 160
+
 /** One board between the sides at the top: 3 screws through each side. */
 const KITCHEN_BASE_SCREWS_TOP_PANEL = 6
 
@@ -84,7 +87,7 @@ export function parseKitchenBaseParams(raw: Record<string, unknown>): KitchenBas
   const leg = num('legHeight', d.legHeight)
   const depth = num('depth', d.depth)
   const fittings = parseInteriorFittings(raw, depth)
-  return {
+  const parsed: KitchenBaseParams = {
     width: num('width', d.width),
     height: num('height', d.height),
     depth,
@@ -96,6 +99,23 @@ export function parseKitchenBaseParams(raw: Record<string, unknown>): KitchenBas
     ...fittings,
     hasBack: typeof raw.hasBack === 'boolean' ? raw.hasBack : false,
     colors: parsePartColors(raw.colors),
+  }
+  if (raw.bottlePullout !== true) return parsed
+  return {
+    ...parsed,
+    bottlePullout: true,
+    width: BOTTLE_CABINET_WIDTH_MM,
+    doorCount: 1,
+    doorSpan: 'full',
+    innerDoors: false,
+    drawerFrontHeights: [],
+    shelfCount: 0,
+    movableShelves: [],
+    fixedShelves: [],
+    partitions: [],
+    zones: {},
+    hasClothesRail: false,
+    clothesRails: [],
   }
 }
 
@@ -277,6 +297,7 @@ export function generateKitchenBase(
       width: p.width,
       frontHeight: p.height - topExtra,
       frontTopGap: p.doorTopGap,
+      bottlePullout: p.bottlePullout,
       coveringBottom: true,
       overlayCovers:
         kitchenTopBetweenSides(p.topStyle) ? { topExtra } : { top: false, bottom: true, topExtra },
@@ -322,6 +343,7 @@ export function generateKitchenBase(
     backShelfLengthsMm: interior.backNails.shelfLengthsMm,
     shelfCount: interior.shelfCount,
     doorCount: interior.doorCount,
+    bottlePullout: p.bottlePullout,
     drawerCount: interior.drawerCount,
     drawerMeasureLevel: parseDrawerMeasureLevel(raw.drawerMeasureLevel),
     slideStrokes: interior.slideStrokes,

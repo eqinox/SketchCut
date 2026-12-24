@@ -18,11 +18,11 @@ import {
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import type { DecorSheet } from '@/lib/finish-photo'
 import { STEEL, type SceneSolid } from '@/lib/cabinets/scene-solids'
-import { boardGeometry, boardMaterials, metalMaterial, type Disposable } from '@/lib/view3d/materials'
+import { boardGeometry, boardMaterials, boardWithHoles, metalMaterial, smoothMaterial, standingWithHoles, type Disposable } from '@/lib/view3d/materials'
 import { doorKey, doorMatrix, type DoorSolid } from '@/lib/view3d/door-pose'
 import { addEuropeanHinge, type HingeRig } from '@/lib/view3d/hinge'
 import { addPull, fitPullLength } from '@/lib/view3d/pull'
-import { pullLengthMm } from '@/lib/cabinets/pulls'
+import { pullLengthMm, type DoorPullPlace } from '@/lib/cabinets/pulls'
 import { EDGE_BAND_COLORS, type EdgeBand } from '@/lib/cabinets/edge-bands'
 import { shadeCabinetInside } from '@/lib/view3d/cavity'
 
@@ -157,14 +157,25 @@ function addBox(
   anisotropy: number,
   bin: Disposable[],
 ) {
-  const geo = solid.mirrorGlass || solid.metal ? new BoxGeometry(solid.w, solid.h, solid.d) : boardGeometry(solid.w, solid.h, solid.d)
+  const geo = solid.round
+    ? new CylinderGeometry(solid.w / 2, solid.w / 2, solid.round === 'y' ? solid.h : solid.d, 32)
+    : solid.holes?.length
+      ? boardWithHoles(solid.w, solid.h, solid.d, solid.holes)
+      : solid.faceHoles?.length
+        ? standingWithHoles(solid.w, solid.h, solid.d, solid.faceHoles)
+      : solid.mirrorGlass || solid.metal || solid.glass
+        ? new BoxGeometry(solid.w, solid.h, solid.d)
+        : boardGeometry(solid.w, solid.h, solid.d)
+  if (solid.round === 'z') geo.rotateX(Math.PI / 2)
   const mesh = new Mesh(
     geo,
     solid.mirrorGlass
       ? mirrorFaces(bin)
       : solid.metal
         ? metalMaterial(solid.color, bin, 0.38)
-        : boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor),
+        : solid.glass || solid.round
+          ? smoothMaterial(solid.color, solid.glass === true, bin)
+          : boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor),
   )
   mesh.position.set(solid.x + solid.w / 2, -(solid.y + solid.h / 2), -(solid.z + solid.d / 2))
   mesh.castShadow = true
@@ -184,7 +195,39 @@ function addBox(
   if (solid.pull && !solid.slide) addFrontHandle(parent, solid, bin)
 }
 
-/** Vertical pull on the outer face of a door board. Drawers place their own. */
+/** From the top edge of a front that slides out to the upper end of its upright handle. */
+const UPRIGHT_PULL_FROM_TOP_MM = 50
+
+/** From the door's top or bottom edge to a handle lying along it. */
+const FLAT_PULL_FROM_EDGE_MM = 45
+
+/**
+ * Where a door's handle goes, from the middle of the door: `x` toward the free side, `y` up.
+ * Without a place it stands halfway up.
+ */
+function doorPullSpot(
+  place: DoorPullPlace | undefined,
+  length: number,
+  width: number,
+  height: number,
+  inset: number,
+): { x: number; y: number; upright: boolean } {
+  const side = width / 2 - inset
+  if (!place) return { x: side, y: 0, upright: true }
+  const up = place.edge === 'top' ? 1 : -1
+  if (place.place === 'side-upright') {
+    const long = Math.min(length, height - 16)
+    return { x: side, y: up * Math.max(0, height / 2 - UPRIGHT_PULL_FROM_TOP_MM - long / 2), upright: true }
+  }
+  const long = Math.min(length, width - 16)
+  return {
+    x: place.place === 'center-flat' ? 0 : Math.max(0, width / 2 - Math.min(inset, 35) - long / 2),
+    y: up * Math.max(0, height / 2 - FLAT_PULL_FROM_EDGE_MM),
+    upright: false,
+  }
+}
+
+/** Pull on the outer face of a door board. Drawers place their own. */
 function addFrontHandle(
   parent: Group,
   solid: Extract<SceneSolid, { kind: 'box' }>,
@@ -192,16 +235,16 @@ function addFrontHandle(
 ) {
   if (!solid.pull || solid.pull.sku === 'none') return
   const stand = new Group()
-  stand.rotation.z = Math.PI / 2
   const pull = addPull(stand, solid.pull.sku, bin)
   const length = pullLengthMm(solid.pull.sku)
-  if (pull) fitPullLength(pull, length, solid.h)
   const inset = Math.min(46, Math.max(22, Math.min(solid.w * 0.16, solid.w / 2 - 8)))
   const at = solid.pull.at ?? 'right'
-  const x =
-    at === 'left' ? solid.x + inset : at === 'center' ? solid.x + solid.w / 2 : solid.x + solid.w - inset
+  const spot = doorPullSpot(solid.pull.place, length, solid.w, solid.h, inset)
+  if (spot.upright) stand.rotation.z = Math.PI / 2
+  if (pull) fitPullLength(pull, length, spot.upright ? solid.h : solid.w)
+  const x = solid.x + solid.w / 2 + (at === 'left' ? -spot.x : at === 'center' ? 0 : spot.x)
   // Drawing z grows into the cabinet, so the outer face is the larger three.js z.
-  stand.position.set(x, -(solid.y + solid.h / 2), -solid.z)
+  stand.position.set(x, -(solid.y + solid.h / 2) + spot.y, -solid.z)
   parent.add(stand)
 }
 
@@ -260,13 +303,14 @@ function addDoor(
     const stand = new Group()
     const arch = new Group()
     arch.rotation.x = Math.PI
-    stand.rotation.z = Math.PI / 2
     stand.add(arch)
     const pull = addPull(arch, solid.pull.sku, bin)
     const length = pullLengthMm(solid.pull.sku)
-    if (pull) fitPullLength(pull, length, solid.height)
     const inset = Math.min(46, Math.max(22, solid.width * 0.16))
-    stand.position.set(solid.width / 2 - inset, 0, -solid.thickness / 2)
+    const spot = doorPullSpot(solid.pull.place, length, solid.width, solid.height, inset)
+    if (spot.upright) stand.rotation.z = Math.PI / 2
+    if (pull) fitPullLength(pull, length, spot.upright ? solid.height : solid.width)
+    stand.position.set(spot.x, spot.y, -solid.thickness / 2)
     group.add(stand)
   }
 
@@ -348,12 +392,15 @@ function addDrawer(
   }
   const front = parts.find((part) => part.pull && part.d <= part.w && part.d <= part.h)
   if (front?.pull && front.pull.sku !== 'none') {
-    const pull = addPull(group, front.pull.sku, bin)
+    const upright = front.pull.upright === true
+    const stand = new Group()
+    if (upright) stand.rotation.z = Math.PI / 2
+    group.add(stand)
+    const pull = addPull(stand, front.pull.sku, bin)
     const length = pullLengthMm(front.pull.sku)
-    if (pull) {
-      fitPullLength(pull, length, front.w)
-      pull.position.set(front.x + front.w / 2, -(front.y + front.h / 2), -front.z)
-    }
+    if (pull) fitPullLength(pull, length, upright ? front.h : front.w)
+    const down = upright ? Math.min(front.h / 2, UPRIGHT_PULL_FROM_TOP_MM + length / 2) : front.h / 2
+    stand.position.set(front.x + front.w / 2, -(front.y + down), -front.z)
   }
   const pullKey = front?.pull?.key ?? id.replace(/@-?\d+:-?\d+$/, '')
   group.userData.drawerKey = id

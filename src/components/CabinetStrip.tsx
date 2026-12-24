@@ -14,6 +14,8 @@ export type StripItem = {
   group: string
   /** What is drawn and put in the room. */
   cabinet: CabinetInstance
+  /** A column: its cabinets, the lowest first. `cabinet` is then only the two joined, for the picture. */
+  column?: CabinetInstance[]
   /** In the project's list and not standing in the room yet: it is placed, not added again. */
   waiting?: boolean
 }
@@ -24,7 +26,7 @@ const pictures = new Map<string, string>()
 /** Draws the missing pictures one after another, so a phone is not stopped by all of them at once. */
 function useThumbnails(items: StripItem[]) {
   const [, redraw] = useState(0)
-  const pictureKey = (item: StripItem) => JSON.stringify([item.cabinet.typeId, item.cabinet.params])
+  const pictureKey = (item: StripItem) => JSON.stringify([item.cabinet.typeId, item.cabinet.params, item.column?.map((part) => part.params)])
   const keyed = items.map((item) => ({ item, id: pictureKey(item) }))
   const next = keyed.find((row) => !pictures.has(row.id)) ?? null
   const nextId = next?.id ?? null
@@ -85,6 +87,7 @@ export function CabinetStrip({
   onTap,
   onClose,
   actions,
+  options,
 }: {
   items: StripItem[]
   cabinets: CabinetInstance[]
@@ -95,6 +98,8 @@ export function CabinetStrip({
   onTap: (item: StripItem) => void
   onClose: () => void
   actions?: ReactNode
+  /** How the ready ones are made, under the title. */
+  options?: ReactNode
 }) {
   const { next, onSolids, pictureOf } = useThumbnails(items)
   const [held, setHeld] = useState<{ item: StripItem; x: number; y: number } | null>(null)
@@ -160,6 +165,7 @@ export function CabinetStrip({
         </div>
         <p className="text-xs text-[var(--color-muted-foreground)]">Дръпни нагоре в стаята или само натисни.</p>
       </SheetBar>
+      {options}
       <div className="flex gap-4 overflow-x-auto overscroll-x-contain pb-1" style={{ touchAction: 'pan-x' }}>
         {groups.map(([group, list]) => (
           <div key={group} className="shrink-0">
@@ -207,7 +213,7 @@ export function CabinetStrip({
           {pictureOf(held.item) && <img src={pictureOf(held.item)} alt="" className="h-24 w-24 object-contain opacity-85 drop-shadow-lg" />}
         </div>
       )}
-      {next && <CabinetCapture key={next.id} cabinet={next.item.cabinet} cabinets={cabinets} finishes={finishes} onSolids={onSolids} />}
+      {next && <CabinetCapture key={next.id} cabinet={next.item.cabinet} cabinets={next.item.column ?? cabinets} finishes={finishes} onSolids={onSolids} />}
     </section>
   )
 }

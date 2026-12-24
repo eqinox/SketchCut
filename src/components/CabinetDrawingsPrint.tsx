@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { CabinetPreview } from '@/components/CabinetPreview'
 import { getCabinetType, type CabinetInstance } from '@/lib/cabinets'
 import { cabinetOuterSize, isCombinationType } from '@/lib/cabinets/compose'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { isRoomMadeType } from '@/lib/cabinets/dishwasher'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { drawingsPdf, pencilFigure, type DrawingSheet } from '@/lib/drawings-pdf'
 
@@ -24,7 +24,7 @@ export function CabinetDrawingsPrint({ cabinets, finishes }: { cabinets: Cabinet
   // A set with shared doors has no drawing of its own: its cabinets have theirs.
   const rows = cabinets
     .map((cabinet, index) => ({ cabinet, index }))
-    .filter(({ cabinet }) => !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId))
+    .filter(({ cabinet }) => !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId))
 
   useEffect(() => {
     if (!drawing) return

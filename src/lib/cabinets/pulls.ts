@@ -146,8 +146,47 @@ export function pullLengthMm(sku: PullSku): number {
   return taraPull(sku)?.l ?? 158
 }
 
+/** Where the handle stands on a kitchen door, at the edge the hand reaches for. */
+export type PullPlace = 'side-upright' | 'side-flat' | 'center-flat'
+
+/** The place, and which edge of the door it is at: the top of base doors, the bottom of wall doors. */
+export interface DoorPullPlace {
+  place: PullPlace
+  edge: 'top' | 'bottom'
+}
+
+export function pullPlaceChoices(typeId: string): { place: PullPlace; name: string }[] {
+  const edge = pullEdge(typeId) === 'top' ? 'Горе' : 'Долу'
+  return [
+    { place: 'side-upright', name: `${edge} отстрани, вертикално` },
+    { place: 'side-flat', name: `${edge} отстрани, хоризонтално` },
+    { place: 'center-flat', name: `${edge} по средата, хоризонтално` },
+  ]
+}
+
+export function parsePullPlace(raw: unknown): PullPlace | undefined {
+  return raw === 'side-upright' || raw === 'side-flat' || raw === 'center-flat' ? raw : undefined
+}
+
+/** A kitchen column's box has its doors high up, so they are held at the bottom like a wall cabinet's. */
+function pullEdge(typeId: string): 'top' | 'bottom' {
+  return typeId === 'kitchen-wall' || typeId === 'box' ? 'bottom' : 'top'
+}
+
+/** Kitchen cabinets always have a place; any other keeps its handle halfway up unless it says otherwise. */
+export function doorPullPlace(typeId: string, params: Record<string, unknown>): DoorPullPlace | undefined {
+  // It opens downward, so it is held in the middle.
+  if (typeId === 'dishwasher') return { place: 'center-flat', edge: 'top' }
+  const kitchen = typeId === 'kitchen-base' || typeId === 'kitchen-wall'
+  if (!kitchen && typeId !== 'box') return undefined
+  const place = parsePullPlace(params.pullPlace) ?? (kitchen ? 'side-upright' : undefined)
+  return place && { place, edge: pullEdge(typeId) }
+}
+
 /** Which pull a front wears. Missing context keeps the ordinary handle. */
 export interface PullChoice {
+  /** Where it stands on a hinged door. Missing: halfway up. */
+  place?: DoorPullPlace
   skuFor(key: string): PullSku
   choose?: (key: string, sku: PullSku) => void
 }
@@ -157,10 +196,12 @@ export const PullChoiceContext = createContext<PullChoice | null>(null)
 export function pullChoiceFrom(
   params: Record<string, unknown>,
   choose?: (key: string, sku: PullSku) => void,
+  typeId?: string,
 ): PullChoice {
   const overrides = parsePullOverrides(params.handleOverrides)
   const fallback: PullSku = params.includeHandles === false ? 'none' : parsePullSku(params.handleSku)
   return {
+    place: typeId ? doorPullPlace(typeId, params) : undefined,
     skuFor(key) {
       return overrides[key] ?? fallback
     },

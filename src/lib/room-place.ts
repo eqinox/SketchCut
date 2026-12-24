@@ -1,11 +1,64 @@
 import { boxesOverlap, pieceSpan, pullToWallsAndBumps, type RoomPiece, type RoomPlan } from '@/lib/room'
 
 /** A cabinet standing in the room: its box on the floor, how high it starts and how tall it is. */
-export type Standing = { id: string; x: number; y: number; w: number; d: number; lift: number; h: number; turn: RoomPiece['turn'] }
+export type Standing = { id: string; x: number; y: number; w: number; d: number; lift: number; h: number; turn: RoomPiece['turn']; on?: string }
 
 type Spot = { x: number; y: number }
 type Box = { w: number; d: number; lift: number; h: number }
 type Turn = RoomPiece['turn']
+
+/** The pieces that make one column with this one, the lowest first. Mostly just the piece itself. */
+export function columnOf<T extends { id: string; on?: string }>(id: string, list: readonly T[]): T[] {
+  let root = list.find((piece) => piece.id === id)
+  if (!root) return []
+  const seen = new Set([root.id])
+  for (let under = root.on; under; under = root.on) {
+    const next = list.find((piece) => piece.id === under)
+    if (!next || seen.has(next.id)) break
+    seen.add(next.id)
+    root = next
+  }
+  const column = [root]
+  for (;;) {
+    const top = column[column.length - 1]!
+    const next = list.find((piece) => piece.on === top.id && !column.includes(piece))
+    if (!next) return column
+    column.push(next)
+  }
+}
+
+/** One box around a whole column. Its id and turn are those of the lowest piece. */
+export function columnBox(column: Standing[]): Standing {
+  const root = column[0]!
+  const x = Math.min(...column.map((piece) => piece.x))
+  const y = Math.min(...column.map((piece) => piece.y))
+  return {
+    id: root.id,
+    turn: root.turn,
+    lift: root.lift,
+    x,
+    y,
+    w: Math.max(...column.map((piece) => piece.x + piece.w)) - x,
+    d: Math.max(...column.map((piece) => piece.y + piece.d)) - y,
+    h: column.reduce((sum, piece) => sum + piece.h, 0),
+  }
+}
+
+/** Where each piece of a column stands in its box: one on another, the backs in line. */
+export function seatColumn(box: Standing, column: Standing[]): { id: string; x: number; y: number; lift: number; turn: Turn }[] {
+  let lift = box.lift
+  return column.map((piece) => {
+    const at = {
+      id: piece.id,
+      turn: box.turn,
+      lift,
+      x: box.turn === 1 ? box.x + box.w - piece.w : box.x,
+      y: box.turn === 0 ? box.y + box.d - piece.d : box.y,
+    }
+    lift += piece.h
+    return at
+  })
+}
 
 /** Within this distance a cabinet is pulled right beside its neighbour, or in line with it. */
 const NEIGHBOUR_PULL_MM = 80

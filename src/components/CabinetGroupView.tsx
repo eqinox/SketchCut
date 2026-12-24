@@ -181,7 +181,7 @@ function SpanLeaf({
         color={color}
         cam={cam}
         faces={{ front: true, top: true, right: true }}
-        pull={sku === 'none' || bare ? undefined : { key: pullKey, sku, at }}
+        pull={sku === 'none' || bare ? undefined : { key: pullKey, sku, at, place: pulls?.place }}
       />
       {glass && (
         <Board
@@ -358,7 +358,7 @@ export function CabinetGroupView({
         <span key={member.key}>{preview(member)}</span>
       ))}
       {model && (
-        <PullChoiceContext.Provider value={pullChoiceFrom(host.params)}>
+        <PullChoiceContext.Provider value={pullChoiceFrom(host.params, undefined, host.typeId)}>
           {/* The doors over both boxes hang on the main cabinet's hinges: soft or plain, as it says. */}
           <SoftHingesContext.Provider value={softHinges(host.params, loadSettings().useNormalHinge)}>
           <DecorTextureProvider entries={doorDecor}>

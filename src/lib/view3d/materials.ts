@@ -1,6 +1,7 @@
 import {
   BoxGeometry,
-  type BufferGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   RepeatWrapping,
@@ -113,6 +114,83 @@ export function boardGeometry(w: number, h: number, d: number): BufferGeometry {
   const thin = Math.min(w, h, d)
   if (graphicsQuality() !== 'high' || thin < 8) return new BoxGeometry(w, h, d)
   return new RoundedBoxGeometry(w, h, d, 2, Math.min(1.5, thin / 8))
+}
+
+/** A flat board with openings through it. The faces and their decor are laid as on a whole box. */
+export function boardWithHoles(w: number, h: number, d: number, holes: { x: number; z: number; w: number; d: number }[]): BufferGeometry {
+  const position: number[] = []
+  const normal: number[] = []
+  const uv: number[] = []
+  const index: number[] = []
+  const geo = new BufferGeometry()
+  const quad = (corners: [number, number, number][], n: [number, number, number], uvs: [number, number][]) => {
+    const at = position.length / 3
+    for (const corner of corners) position.push(...corner)
+    for (let i = 0; i < 4; i++) normal.push(...n)
+    for (const pair of uvs) uv.push(...pair)
+    index.push(at, at + 1, at + 2, at, at + 2, at + 3)
+  }
+  const X = w / 2
+  const Y = h / 2
+  const Z = d / 2
+  const side: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]]
+  const group = (material: number, draw: () => void) => {
+    const start = index.length
+    draw()
+    geo.addGroup(start, index.length - start, material)
+  }
+  // The board's front is at +z here; the openings are measured from the front.
+  const gaps = holes.map((hole) => ({ x0: hole.x - X, x1: hole.x + hole.w - X, z0: Z - hole.z - hole.d, z1: Z - hole.z }))
+  const cuts = (ends: number[], half: number) => [...new Set([-half, half, ...ends.map((v) => Math.max(-half, Math.min(half, v)))])].sort((a, b) => a - b)
+  const xs = cuts(gaps.flatMap((gap) => [gap.x0, gap.x1]), X)
+  const zs = cuts(gaps.flatMap((gap) => [gap.z0, gap.z1]), Z)
+  const flat = (up: 1 | -1) => {
+    for (let i = 0; i + 1 < xs.length; i++) {
+      for (let j = 0; j + 1 < zs.length; j++) {
+        const [x0, x1, z0, z1] = [xs[i]!, xs[i + 1]!, zs[j]!, zs[j + 1]!]
+        const mx = (x0 + x1) / 2
+        const mz = (z0 + z1) / 2
+        if (gaps.some((gap) => mx > gap.x0 && mx < gap.x1 && mz > gap.z0 && mz < gap.z1)) continue
+        const corners: [number, number][] = up === 1 ? [[x0, z1], [x1, z1], [x1, z0], [x0, z0]] : [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
+        quad(
+          corners.map(([x, z]) => [x, up * Y, z]),
+          [0, up, 0],
+          corners.map(([x, z]) => [(x + X) / w, up === 1 ? 1 - (z + Z) / d : (z + Z) / d]),
+        )
+      }
+    }
+  }
+  group(0, () => quad([[X, -Y, Z], [X, -Y, -Z], [X, Y, -Z], [X, Y, Z]], [1, 0, 0], side))
+  group(1, () => quad([[-X, -Y, -Z], [-X, -Y, Z], [-X, Y, Z], [-X, Y, -Z]], [-1, 0, 0], side))
+  group(2, () => flat(1))
+  group(3, () => flat(-1))
+  group(4, () => quad([[-X, -Y, Z], [X, -Y, Z], [X, Y, Z], [-X, Y, Z]], [0, 0, 1], side))
+  group(5, () => quad([[X, -Y, -Z], [-X, -Y, -Z], [-X, Y, -Z], [X, Y, -Z]], [0, 0, -1], side))
+  geo.setAttribute('position', new Float32BufferAttribute(position, 3))
+  geo.setAttribute('normal', new Float32BufferAttribute(normal, 3))
+  geo.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  geo.setIndex(index)
+  return geo
+}
+
+/** The same for a standing board: its openings go from the front to the back. */
+export function standingWithHoles(w: number, h: number, d: number, holes: { x: number; y: number; w: number; h: number }[]): BufferGeometry {
+  // Made lying on its back, then stood up: its top becomes the front.
+  const geo = boardWithHoles(w, d, h, holes.map((hole) => ({ x: hole.x, z: h - hole.y - hole.h, w: hole.w, d: hole.h })))
+  geo.rotateX(Math.PI / 2)
+  const now = [0, 1, 4, 5, 3, 2]
+  for (const group of geo.groups) group.materialIndex = now[group.materialIndex ?? 0]!
+  return geo
+}
+
+/** Smooth dark glass or plain paint, for bought things that are not boards. */
+export function smoothMaterial(color: string, glass: boolean, bin: Disposable[]) {
+  // Black glass seen from low down would go white with the window's light: it shines only a little.
+  const mat = glass
+    ? new MeshPhysicalMaterial({ color, roughness: 0.35, metalness: 0, specularIntensity: 0.12, envMapIntensity: 0.6 })
+    : new MeshStandardMaterial({ color, roughness: 0.55, metalness: 0 })
+  bin.push({ dispose: () => mat.dispose() })
+  return mat
 }
 
 export function isMetalColor(color: string) {

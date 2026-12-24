@@ -1,3 +1,4 @@
+import { dishwasherLegsMm, isDishwasherType } from '@/lib/cabinets/dishwasher'
 import { isWorktopType } from '@/lib/cabinets/worktop'
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import type { CabinetInstance } from '@/lib/cabinets'
@@ -33,6 +34,8 @@ export function colorsInUse(cabinets: CabinetInstance[]): ColorUse[] {
   }
   for (const cabinet of cabinets) {
     if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) continue
+    // Only a machine between two cabinets: no board of it to colour.
+    if (isDishwasherType(cabinet.typeId) && cabinet.params.builtIn !== true && dishwasherLegsMm(cabinet.params) === 0) continue
     const carcass = idOf(cabinet.params.carcassFinishId)
     const front = idOf(cabinet.params.frontFinishId) || carcass
     row(carcass).carcass += 1

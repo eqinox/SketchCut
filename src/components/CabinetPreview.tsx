@@ -68,6 +68,8 @@ import {
 import { BedPreview } from '@/components/BedPreview'
 import { WorktopSolid } from '@/components/WorktopSolid'
 import { isWorktopType, parseWorktopParams } from '@/lib/cabinets/worktop'
+import { isDishwasherType } from '@/lib/cabinets/dishwasher'
+import { DishwasherSolid } from '@/components/DishwasherSolid'
 import {
   DRAWER_FILLER_FRONT_SETBACK_MM,
   doorRowHingeLines,
@@ -328,6 +330,8 @@ function drawerHardwareValue(
   }
 }
 const HideDoorsContext = React.createContext(false)
+/** The door is the front of a bottle rack this deep: it slides out with it. */
+const BottleRackContext = React.createContext<{ depth: number } | null>(null)
 const DoorMirrorContext = React.createContext<MirrorSpec | null>(null)
 /** The hinge side chosen per door (by door key); doors not in it keep the usual side. */
 const DoorHingeContext = React.createContext<DoorHinges>({})
@@ -844,7 +848,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
         color: props.carcassColor || parsePartColors(props.params.colors).side,
       }}
     >
-    <PullChoiceContext.Provider value={pullChoiceFrom(props.params, props.onPullChange)}>
+    <PullChoiceContext.Provider value={pullChoiceFrom(props.params, props.onPullChange, props.typeId)}>
     <SoftHingesContext.Provider value={softHinges(props.params, loadSettings().useNormalHinge)}>
     <ShelfPinColorContext.Provider value={shelfPinColor(props.params.shelfPinColor).hex}>
       <CaptureSolidsOnly.Provider value={props.captureSolids === true}>
@@ -937,6 +941,13 @@ function CabinetPreviewView({
       </ShowCabinetMarks.Provider>
     )
   }
+  if (isDishwasherType(typeId)) {
+    return (
+      <WithDecor entries={textureEntries}>
+        <DishwasherSolid params={drawnParams} frontColor={doorColor} />
+      </WithDecor>
+    )
+  }
   if (isWorktopType(typeId)) return <WorktopSolid params={parseWorktopParams(params)} />
   if (typeId === 'kitchen-wall') {
     return (
@@ -1025,6 +1036,7 @@ function CabinetPreviewView({
   const drawerViews = uniqueDrawerViews(p, layout)
 
   return (
+    <BottleRackContext.Provider value={p.bottlePullout ? { depth: m.sideD } : null}>
     <DrawerHardwareContext.Provider value={drawerHardwareValue(p, backFill)}>
     <CoveredTopContext.Provider value={coveredTop}>
     <SuppressOuterDims.Provider value={suppressOuter}>
@@ -1112,6 +1124,7 @@ function CabinetPreviewView({
     </SuppressOuterDims.Provider>
     </CoveredTopContext.Provider>
     </DrawerHardwareContext.Provider>
+    </BottleRackContext.Provider>
   )
 }
 
@@ -2581,6 +2594,97 @@ function BayShelvesAndPartials({
   )
 }
 
+/** The front of a bottle cabinet with the rack behind it: they slide out together. */
+function BottleRack({
+  x,
+  y,
+  z,
+  w,
+  h,
+  d,
+  depth,
+  thickness,
+  color,
+  cam,
+  pulledOut,
+  pick,
+}: {
+  x: number
+  y: number
+  z: number
+  w: number
+  h: number
+  d: number
+  /** Of the cabinet's sides. */
+  depth: number
+  thickness: number
+  color: string
+  cam: DrawCam
+  /** On a drawing with open doors: the front stands a little in front of the cabinet. */
+  pulledOut: boolean
+  pick: string
+}) {
+  const pulls = React.useContext(PullChoiceContext)
+  const slideId = `bottles:${pick}`
+  const sku = pulls?.skuFor(slideId) ?? 'none'
+  const slide = { id: slideId, travel: Math.max(60, Math.round(depth * 0.8)), soft: true }
+  const rod = 6
+  const left = x + thickness + 12
+  const width = Math.max(rod * 3, w - 2 * thickness - 24)
+  const length = Math.max(100, depth - 70)
+  const z0 = z + d
+  const steel = (bx: number, by: number, bz: number, bw: number, bh: number, bd: number): Extract<SceneSolid, { kind: 'box' }> => ({
+    kind: 'box',
+    x: bx,
+    y: by,
+    z: bz,
+    w: bw,
+    h: bh,
+    d: bd,
+    color: '#c9ccd1',
+    metal: true,
+    slide,
+    piece: 'bottle-rack',
+  })
+  const wires: Extract<SceneSolid, { kind: 'box' }>[] = []
+  const shelves = [y + h - 70, y + h * 0.5]
+  for (const at of shelves) {
+    // The floor of the basket, and a rail that keeps the bottles from falling.
+    for (const level of [at, at - 80]) {
+      wires.push(steel(left, level, z0, rod, rod, length), steel(left + width - rod, level, z0, rod, rod, length))
+      wires.push(steel(left, level, z0, width, rod, rod), steel(left, level, z0 + length - rod, width, rod, rod))
+    }
+    wires.push(steel(left + width / 2 - rod / 2, at, z0, rod, rod, length))
+    for (let step = 1; step <= 3; step++) wires.push(steel(left, at, z0 + (length * step) / 4, width, rod, rod))
+    for (const bx of [left, left + width - rod]) wires.push(steel(bx, at - 80, z0 + length - rod, rod, 80, rod))
+  }
+  // The upright frame behind the front carries both baskets.
+  const top = shelves[1]! - 80
+  for (const bx of [left, left + width - rod]) wires.push(steel(bx, top, z0, rod, shelves[0]! - top, rod))
+  return (
+    <>
+      <Board
+        x={x}
+        y={y}
+        z={pulledOut ? z - 120 : z}
+        w={w}
+        h={h}
+        d={d}
+        color={color}
+        cam={cam}
+        faces={{ front: true, top: true, right: true }}
+        opacity={0.92}
+        slide={slide}
+        pull={sku === 'none' ? undefined : { key: slideId, sku, upright: true }}
+        pick={pick}
+      />
+      {wires.map((wire, index) => (
+        <CaptureOnly key={`${slideId}-${index}`} solid={wire} />
+      ))}
+    </>
+  )
+}
+
 function CaptureOnly({ solid }: { solid: SceneSolid }) {
   useCaptureSolid(solid)
   return null
@@ -2804,6 +2908,7 @@ function FrontsOnCabinet({
   const hideDoors = React.useContext(HideDoorsContext)
   const model = React.useContext(PreviewIsModel)
   const doorMirror = React.useContext(DoorMirrorContext)
+  const rack = React.useContext(BottleRackContext)
   const doorHinges = React.useContext(DoorHingeContext)
   const fillerInput = React.useContext(DrawerFillerContext)
   const innerSetback = React.useContext(InnerDrawerSetbackContext)
@@ -2850,6 +2955,10 @@ function FrontsOnCabinet({
     const leaves = doorLeafLayout(x, w, count, betweenGap)
     const glassOn = (id: string, leafW: number) =>
       doorMirror && mirrorCoversDoor(doorMirror, id) ? mirrorGlass(leafW, h, doorMirror) : null
+    if (rack && (openDoors || model)) {
+      items.push(<BottleRack key={key} x={x} y={y} z={z} w={w} h={h} d={d} depth={rack.depth} thickness={T} color={fill} cam={cam} pulledOut={!model} pick={key} />)
+      return
+    }
     if (openDoors || model) {
       leaves.forEach((leaf, i) => {
         const id = leaves.length === 1 ? key : `${key}-${i}`

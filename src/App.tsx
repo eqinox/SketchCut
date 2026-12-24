@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { WORKTOP_TYPE_ID } from '@/lib/cabinets/worktop'
+import { DEFAULT_WORKTOP_COLOR, WORKTOP_TYPE_ID } from '@/lib/cabinets/worktop'
 import type { WorktopPlan } from '@/lib/worktops'
 import type { User } from 'firebase/auth'
 import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw, Loader2 } from 'lucide-react'
@@ -36,7 +36,7 @@ import { saveDraft, readInitialDraft, setOpenProject, getOpenProject, type OpenP
 import { loadSettings, saveSettings, resetSettings, type HardwareSettings } from '@/lib/settings'
 import { ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-finishes'
 import { syncSheets } from '@/lib/sheet-sync'
-import { kronospanBoardByFinishId, withKronospanBoard } from '@/lib/kronospan-color'
+import { kronospanBoardByFinishId, resolveBoardFinish, withKronospanBoard } from '@/lib/kronospan-color'
 import { swapColor } from '@/lib/project-colors'
 import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
 import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
@@ -558,31 +558,50 @@ function App() {
   const handleDrawCabinet = (
     input: { typeId: string; params: Record<string, unknown> },
     piece: Omit<RoomPiece, 'cabinetId'>,
+    /** The rest of a column: added in the same step. */
+    more: { input: { typeId: string; params: Record<string, unknown> }; piece: Omit<RoomPiece, 'cabinetId'> }[] = [],
   ) => {
     remember()
-    const before = new Set(cabinetState.cabinets.map((cabinet) => cabinet.id))
-    const next = addCabinetAndLabel(cabinetState, { ...input, quantity: 1 }, { hardware: settings, assemblyTime: assemblyTimeSettings })
-    const made = next.cabinets.find((cabinet) => !before.has(cabinet.id))
+    let next = cabinetState
+    const pieces: RoomPiece[] = []
+    for (const item of [{ input, piece }, ...more]) {
+      const before = new Set(next.cabinets.map((cabinet) => cabinet.id))
+      next = addCabinetAndLabel(next, { ...item.input, quantity: 1 }, { hardware: settings, assemblyTime: assemblyTimeSettings })
+      const made = next.cabinets.find((cabinet) => !before.has(cabinet.id))
+      if (made) pieces.push({ ...item.piece, cabinetId: made.id })
+    }
     setCabinets(next.cabinets)
     setParts(next.parts)
     setEdgeBanding(next.edgeBanding)
     ensureHardboardSheet(input.params)
     setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
     resetPacking()
-    if (made) setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, { ...piece, cabinetId: made.id }] }))
+    setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, ...pieces] }))
   }
 
   /** A cabinet resized in the room: its new boards and where everything stands, as one step. */
-  const handleResizeCabinet = (cabinetId: string, params: Record<string, unknown>, pieces: RoomPiece[]) => {
-    const cabinet = cabinetState.cabinets.find((item) => item.id === cabinetId)
-    if (!cabinet) return
-    remember()
-    const next = updateCabinetAndLabel(
-      cabinetState,
-      cabinetId,
-      { typeId: cabinet.typeId, params, quantity: cabinet.quantity },
-      { hardware: settings, assemblyTime: assemblyTimeSettings },
-    )
+  const handleResizeCabinet = (
+    cabinetId: string,
+    params: Record<string, unknown>,
+    pieces: RoomPiece[],
+    /** The other cabinets of its column, changed with it. */
+    more: { cabinetId: string; params: Record<string, unknown> }[] = [],
+    /** It only follows the step before (a dishwasher's leg after a move): part of that step. */
+    follows = false,
+  ) => {
+    if (!cabinetState.cabinets.some((item) => item.id === cabinetId)) return
+    if (!follows) remember()
+    let next = cabinetState
+    for (const change of [{ cabinetId, params }, ...more]) {
+      const cabinet = next.cabinets.find((item) => item.id === change.cabinetId)
+      if (!cabinet) continue
+      next = updateCabinetAndLabel(
+        next,
+        cabinet.id,
+        { typeId: cabinet.typeId, params: change.params, quantity: cabinet.quantity },
+        { hardware: settings, assemblyTime: assemblyTimeSettings },
+      )
+    }
     setCabinets(next.cabinets)
     setParts(next.parts)
     setEdgeBanding(next.edgeBanding)
@@ -734,6 +753,33 @@ function App() {
     setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
     resetPacking()
     say(count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`)
+  }
+
+  /** One colour for the whole kitchen, its carcasses, its fronts, or for the worktop. */
+  const handleSetFinish = (cabinetIds: string[], part: 'all' | 'carcass' | 'front' | 'worktop' | 'splash', finishId: string) => {
+    const next = cabinets.map((cabinet): CabinetInstance => {
+      if (!cabinetIds.includes(cabinet.id)) return cabinet
+      const params: Record<string, unknown> = { ...cabinet.params }
+      if (part === 'worktop') {
+        params.finishId = finishId
+        params.color = resolveBoardFinish(settings.boardFinishes, finishId)?.color ?? DEFAULT_WORKTOP_COLOR
+      } else if (part === 'splash') {
+        params.splashFinishId = finishId
+        params.splashColor = resolveBoardFinish(settings.boardFinishes, finishId)?.color ?? ''
+      } else if (part === 'front') params.frontFinishId = finishId
+      else {
+        // Doors with no colour of their own follow the carcass: they keep the one they had.
+        if (part === 'carcass' && !params.frontFinishId && params.carcassFinishId) params.frontFinishId = params.carcassFinishId
+        if (part === 'all') delete params.frontFinishId
+        params.carcassFinishId = finishId
+      }
+      if (!params.carcassFinishId) delete params.carcassFinishId
+      if (!params.frontFinishId || params.frontFinishId === params.carcassFinishId) delete params.frontFinishId
+      return JSON.stringify(params) === JSON.stringify(cabinet.params) ? cabinet : { ...cabinet, params }
+    })
+    putLooks(next, [finishId], 'Цветът е същият.', (count) =>
+      part === 'worktop' ? 'Цветът на плота е сменен' : part === 'splash' ? 'Цветът на гърба е сменен' : count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`,
+    )
   }
 
   /** A client's choice from the shared room, put on the whole project: every colour group and the handle at once. */
@@ -1057,7 +1103,16 @@ function App() {
           onResizeCabinet={handleResizeCabinet}
           onLayWorktops={handleLayWorktops}
           onWorktopPrice={(worktopEurPerM) => handleSaveSettings({ ...settings, worktopEurPerM })}
+          onSplashPrice={(splashEurPerM) => handleSaveSettings({ ...settings, splashEurPerM })}
+          onKitchenSizes={(sizes) => {
+            // Only for the next ones from the menu: nothing in the project changes.
+            const next = { ...settings, ...sizes }
+            setSettings(next)
+            saveSettings(next)
+            persistAccountSettings(next, assemblyTimeSettings)
+          }}
           onSwapColor={handleSwapColor}
+          onSetFinish={handleSetFinish}
           onApplyClientChoices={handleClientChoices}
           onShowVariant={handleShowVariant}
           projectPriceEur={projectPrice}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react'
-import type { PullSku } from '@/lib/cabinets/pulls'
+import type { DoorPullPlace, PullSku } from '@/lib/cabinets/pulls'
 import type { EdgeBand } from '@/lib/cabinets/edge-bands'
 
 /** Colour a drawing gives bought steel (a bed's lift mechanism). 3D draws it as dark painted metal. */
@@ -21,7 +21,8 @@ export type SceneSolid =
       /** Pieces that share an id slide out together. The runners stay put. */
       slide?: { id: string; travel: number; soft?: boolean }
       /** Bow or bar on this front. The key stays put when the cabinet is moved in a group. */
-      pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center' }
+      /** `upright`: on a front that slides out, the handle stands in the middle near the top edge. */
+      pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center'; upright?: boolean; place?: DoorPullPlace }
       /** Bought mirror glass. Drawn shiny, not as a chipboard face. */
       mirrorGlass?: boolean
       /** Which piece of the cabinet this is, so a click can give it its own board. */
@@ -34,6 +35,16 @@ export type SceneSolid =
       assembly?: 'feet' | 'mirror' | 'slide' | 'detail'
       /** Drawn as metal (a slide's steel), not as a board. */
       metal?: boolean
+      /** Drawn as smooth dark glass (a hob). */
+      glass?: boolean
+      /** Round instead of square, about this axis: a tap, a burner. */
+      round?: 'y' | 'z'
+      /** Openings through a flat board, from its left and front edge (a sink in a worktop). */
+      holes?: { x: number; z: number; w: number; d: number }[]
+      /** Openings through a standing board, from its left and top edge (a splashback's sockets). */
+      faceHoles?: { x: number; y: number; w: number; h: number }[]
+      /** It reaches below what it is part of (a sink's bowl): that one still stands by its own bottom. */
+      hangs?: boolean
       /** Edged ends, shown in colour when the dialog asks for the edge. */
       bands?: EdgeBand[]
     }
@@ -46,6 +57,8 @@ export type SceneSolid =
       height: number
       thickness: number
       side: 'left' | 'right'
+      /** Hinged along its bottom edge: it comes down toward the viewer (a dishwasher). */
+      drops?: boolean
       openDeg: number
       color: string
       /** Hinge centres, millimetres down from the top of the door. */
@@ -53,7 +66,7 @@ export type SceneSolid =
       /** The door sits between the sides, so the plate is on the face just outside the hinge edge. */
       inset?: boolean
       /** Bow or bar on the outer face. */
-      pull?: { key: string; sku: PullSku }
+      pull?: { key: string; sku: PullSku; place?: DoorPullPlace }
       /** Glass on the outer face. x and y are from the top-left of the door, y downward. */
       mirror?: { x: number; y: number; width: number; height: number }
       /** Which piece of the cabinet this is, so a click can give it its own board. */

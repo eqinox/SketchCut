@@ -258,6 +258,15 @@ export interface AssemblyTimeSettings {
   /** Installing one hanging fascia on a sink / base cabinet (minutes). */
   installFrontFasciaMinutes: number
 
+  /** Fitting a bottle rack in its cabinet, with its front (minutes). */
+  installBottlePulloutMinutes: number
+
+  /** Fixing the front on the door of a built-in dishwasher (minutes). */
+  installDishwasherFrontMinutes: number
+
+  /** Standing and fixing one leg under the worktop beside a dishwasher (minutes). */
+  installEndLegMinutes: number
+
   /** Preparing both sides of a wall cabinet before carcass assembly (minutes). */
   prepareWallSidesMinutes: number
 
@@ -373,6 +382,9 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installLegsMinutes: 6,
   assembleTopRailsMinutes: 10,
   installFrontFasciaMinutes: 6,
+  installBottlePulloutMinutes: 40,
+  installDishwasherFrontMinutes: 20,
+  installEndLegMinutes: 10,
   prepareWallSidesMinutes: 6,
   assembleWallCarcassMinutes: 10,
   shelfPinDeepMinDepthMm: SHELF_PIN_DEEP_MIN_DEPTH_MM,
@@ -764,6 +776,9 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
     installLegsMinutes: numPositive(src, 'installLegsMinutes', d.installLegsMinutes),
     assembleTopRailsMinutes: numPositive(src, 'assembleTopRailsMinutes', d.assembleTopRailsMinutes),
     installFrontFasciaMinutes: numPositive(src, 'installFrontFasciaMinutes', d.installFrontFasciaMinutes),
+    installBottlePulloutMinutes: numPositive(src, 'installBottlePulloutMinutes', d.installBottlePulloutMinutes),
+    installDishwasherFrontMinutes: numPositive(src, 'installDishwasherFrontMinutes', d.installDishwasherFrontMinutes),
+    installEndLegMinutes: numPositive(src, 'installEndLegMinutes', d.installEndLegMinutes),
     prepareWallSidesMinutes: numPositive(src, 'prepareWallSidesMinutes', d.prepareWallSidesMinutes),
     assembleWallCarcassMinutes: numPositive(src, 'assembleWallCarcassMinutes', d.assembleWallCarcassMinutes),
     shelfPinDeepMinDepthMm: numMm(src, 'shelfPinDeepMinDepthMm', d.shelfPinDeepMinDepthMm),
@@ -1135,6 +1150,10 @@ export function collectCabinetAssembly(input: {
   backPlinthMm?: number
   shelfCount: number
   doorCount: number
+  /** The door is the front of a bottle rack: no hinges, the rack's own time instead. */
+  bottlePullout?: boolean
+  /** The place of a dishwasher: no carcass, only its front (when built in) and the legs beside it. */
+  dishwasher?: { front: boolean; legs: number }
   drawerCount: number
   hasClothesRail: boolean
   clothesRailCount?: number
@@ -1372,7 +1391,7 @@ export function collectCabinetAssembly(input: {
       minutes: s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
       hint: 'горен шкаф — плотът и дъното между страниците',
     })
-  } else {
+  } else if (!input.dishwasher) {
     pushStep(steps, {
       id: 'sides-bottom',
       label: 'Сглобяване на страниците към дъното',
@@ -1726,7 +1745,42 @@ export function collectCabinetAssembly(input: {
       hint: `готова врата над ${threshold} мм`,
     })
   }
-  if (leaves.smallDoors > 0 && smallHangPer > 0) {
+  if (input.dishwasher?.front) {
+    pushStep(steps, {
+      id: 'dishwasher-front',
+      label: 'Слагане на челото на миялната',
+      minutes: s.installDishwasherFrontMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes,
+      quantity: 1,
+      unitOne: 'чело',
+      unitMany: 'чела',
+      hint: 'хваща се на вратата на машината, с регулацията',
+    })
+  }
+  if (input.dishwasher && input.dishwasher.legs > 0) {
+    const n = input.dishwasher.legs
+    pushStep(steps, {
+      id: 'end-leg',
+      label: n === 1 ? 'Слагане на крак до миялната' : 'Слагане на крака до миялната',
+      minutes: (s.installEndLegMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes) * n,
+      quantity: n,
+      unitOne: 'крак',
+      unitMany: 'крака',
+      hint: 'изправя се под края на плота и се хваща за него',
+    })
+  }
+  if (input.bottlePullout) {
+    pushStep(steps, {
+      id: 'bottle-pullout',
+      label: 'Слагане на механизма за бутилки',
+      minutes: s.installBottlePulloutMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes,
+      quantity: 1,
+      unitOne: 'механизъм',
+      unitMany: 'механизма',
+      hint: 'с челото и регулацията',
+    })
+  }
+  const hung = !input.bottlePullout && !input.dishwasher
+  if (hung && leaves.smallDoors > 0 && smallHangPer > 0) {
     pushStep(steps, {
       id: 'door-hinge-small',
       label: 'Пробиване на панти и слагане — малка врата',
@@ -1737,7 +1791,7 @@ export function collectCabinetAssembly(input: {
       hint: `готова врата до ${threshold} мм`,
     })
   }
-  if (leaves.tallDoors > 0 && tallHangPer > 0) {
+  if (hung && leaves.tallDoors > 0 && tallHangPer > 0) {
     pushStep(steps, {
       id: 'door-hinge-tall',
       label: 'Пробиване на панти и слагане — висока врата',

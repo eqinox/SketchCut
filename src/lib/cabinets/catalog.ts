@@ -14,6 +14,7 @@ import { bedType } from './bed'
 import { vanityType } from './vanity'
 import { wardrobeType } from './wardrobe'
 import { worktopType } from './worktop'
+import { DISHWASHER_TYPE_ID, dishwasherOpening, dishwasherType } from './dishwasher'
 import type { CabinetGeneratorResult, CabinetTypeDefinition } from './types'
 import {
   assemblyMinutesFromSteps,
@@ -32,7 +33,8 @@ import {
 export const CABINET_TYPES: CabinetTypeDefinition[] = [kitchenBaseType, kitchenWallType, nightstandType, vanityType, bedType, sectionType, boxType, wardrobeType]
 
 export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
-  // The worktop is laid from the room, not picked as a new cabinet.
+  // The worktop and the dishwasher's place are made in the room, not picked as a new cabinet.
+  if (id === dishwasherType.id) return dishwasherType
   return id === worktopType.id ? worktopType : CABINET_TYPES.find((t) => t.id === id)
 }
 
@@ -182,7 +184,8 @@ export function walkShelfPinSpots<T extends { id: string; typeId: string; params
 export function cabinetDisplayName(typeId: string, params: Record<string, unknown>): string {
   if (typeId === COMBINATION_TYPE) return 'Комбинация'
   const type = getCabinetType(typeId)
-  const width = typeof params.width === 'number' ? params.width : undefined
+  // A dishwasher is known by the place for the machine, without the leg.
+  const width = typeId === DISHWASHER_TYPE_ID ? dishwasherOpening(params) : typeof params.width === 'number' ? params.width : undefined
   const base = type?.name ?? 'Шкаф'
   return width ? `${base} ${width}` : base
 }

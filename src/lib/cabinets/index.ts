@@ -115,6 +115,7 @@ export type {
 } from './zones'
 export {
   KITCHEN_BASE_TYPE_ID,
+  BOTTLE_CABINET_WIDTH_MM,
   DEFAULT_KITCHEN_BASE_PARAMS,
   parseKitchenBaseParams,
   generateKitchenBase,

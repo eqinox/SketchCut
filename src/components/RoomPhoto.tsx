@@ -30,7 +30,7 @@ import { mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from
 import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
-import { type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
+import { type RoomSlide, type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
 import { pieceSpan, type RoomPlan } from '@/lib/room'
 import {
   OPENING_NAME,
@@ -58,7 +58,7 @@ import {
   type RoomOpeningKind,
   type RoomWall,
 } from '@/lib/room-openings'
-import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
+import { pullChoiceFrom, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import { generateId } from '@/lib/utils'
 import { DraftNumber } from '@/components/DraftNumber'
 import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
@@ -164,7 +164,7 @@ function SpanDoor({
   door,
   color,
 }: {
-  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number }
+  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number; place?: DoorPullPlace }
   color: string
 }) {
   const glass = door.glass
@@ -182,7 +182,7 @@ function SpanDoor({
     openDeg: HINGE_OPEN_3D_DEG,
     color,
     hingeFromTop: hingeOffsetsFromTop(door.h),
-    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.pullX)}:${Math.round(door.y)}`, sku },
+    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.pullX)}:${Math.round(door.y)}`, sku, place: door.place },
     ...(glass ? { mirror: { x: glass.x, y: glass.y, width: glass.width, height: glass.height } } : {}),
     ...(door.soft ? { soft: true } : {}),
   })
@@ -209,10 +209,10 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
     guests.map((guest, index) => ({ size: guestSizes[index]!, place: guest.place })),
   )
   const rows = guests.map((guest) => ({ place: guest.place }))
-  const handles = pullChoiceFrom(host.params)
+  const handles = pullChoiceFrom(host.params, undefined, host.typeId)
   const mirror = parseMirrorSpec(host.params.doorMirror)
   const hinges = parseDoorHinges(host.params.doorHinges)
-  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number }[] = []
+  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number; place?: DoorPullPlace }[] = []
   const soft = softHinges(host.params, loadSettings().useNormalHinge)
   guests.forEach((guest, index) => {
     const leaves = spanDoorCountOf(guest)
@@ -227,7 +227,7 @@ function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[
       const x = box.x + leaf * leafW
       const w = leafW - 2 * DOOR_SIDE_GAP_EACH
       const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
-      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror), soft, pullX: x })
+      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror), soft, pullX: x, place: handles.place })
     }
   })
   const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
@@ -261,6 +261,7 @@ export function RoomPhoto({
   onSketch,
   onMovePiece,
   stretch = null,
+  slide = null,
   lighting,
   walk = false,
   onStudio,
@@ -305,6 +306,8 @@ export function RoomPhoto({
   onMovePiece?: (id: string, x: number, y: number) => void
   /** The picked cabinet's sides can be pulled to change its size. */
   stretch?: RoomStretch | null
+  /** What slides along the picked worktop. */
+  slide?: RoomSlide | null
   /** Ceiling lamp on or off, day or night outside. Missing: lamp on, day. */
   lighting?: RoomLighting
   /** Walk round the room as in a game (W A S D and the mouse, a thumb stick on a phone). 'free': the walls do not stop it. */
@@ -473,6 +476,7 @@ export function RoomPhoto({
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
           solids: packs.get(piece.cabinetId) ?? [],
           solid: !isWorktopType(cabinet.typeId),
+          ...(piece.on ? { on: piece.on } : {}),
           // With many cabinets the sizes would cover the picture: then only the picked one has them.
           dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
           ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
@@ -503,6 +507,9 @@ export function RoomPhoto({
   }, [keyFly, ready])
 
   // The grips are made again only when the cabinet or its sides change, not on every render.
+  useEffect(() => {
+    studioRef.current?.setSlide(slide)
+  }, [slide, ready])
   const stretchRef = useRef(stretch)
   useEffect(() => {
     stretchRef.current = stretch

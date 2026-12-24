@@ -2,7 +2,7 @@ import { mergeSamePanels } from '@/lib/cabinets/merge-panels'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_SHELF_PIN_COLOR, parseShelfPinColor, SHELF_PIN_COLORS, type ShelfPinColorId } from '@/lib/cabinets/shelf-pins'
 import { AssemblyFilmContext } from '@/lib/assembly-context'
-import { PULL_CHOICES, parsePullSku, pullDetail, pullName, pullPriceEur, type PullSku } from '@/lib/cabinets/pulls'
+import { PULL_CHOICES, doorPullPlace, parsePullPlace, parsePullSku, pullDetail, pullName, pullPlaceChoices, pullPriceEur, type PullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import { Box, Check, ChevronDown, ChevronRight, ClipboardCopy, Lock, LockOpen, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -47,6 +47,7 @@ import {
 import { PriceBreakdownView } from '@/components/PriceBreakdown'
 import {
   CABINET_TYPES,
+  BOTTLE_CABINET_WIDTH_MM,
   DEFAULT_KITCHEN_BASE_PARAMS,
   DEFAULT_KITCHEN_WALL_PARAMS,
   DEFAULT_HOOD_DIAMETER_MM,
@@ -191,7 +192,7 @@ import {
   type HoodShape,
 } from '@/lib/cabinets'
 import { cabinetSizeError } from '@/lib/cabinets/resize'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { isRoomMadeType } from '@/lib/cabinets/dishwasher'
 import { parsePieceFinishes } from '@/lib/board-finishes'
 import { KronospanColorGrid, KronospanCombinationRow, KronospanFinishSelect } from '@/components/KronospanColors'
 import {
@@ -1402,9 +1403,11 @@ interface CabinetDialogFormProps extends CabinetDialogProps {
   roomPieceIds?: string[]
 }
 
-function initialDepthMode(params: Record<string, unknown> | undefined): 'without-door' | 'with-door' | 'no-doors' {
+function initialDepthMode(params: Record<string, unknown> | undefined, typeId?: string): 'without-door' | 'with-door' | 'no-doors' {
   const saved = params?.depthMode
   if (saved === 'with-door' || saved === 'without-door' || saved === 'no-doors') return saved
+  // A kitchen cabinet that does not say is made with sides as deep as typed: saving must not shorten them.
+  if (typeId === 'kitchen-base' || typeId === 'kitchen-wall') return 'without-door'
   const hingedOverlay =
     params?.doorStyle !== 'sliding' &&
     params?.innerDoors !== true &&
@@ -1832,12 +1835,13 @@ function CabinetDialogForm({
   const [height, setHeight] = useState(String(editing?.params.height ?? DEFAULT_KITCHEN_BASE_PARAMS.height))
   const [depth, setDepth] = useState(String(editing?.params.depth ?? DEFAULT_KITCHEN_BASE_PARAMS.depth))
   const [depthMode, setDepthMode] = useState<'without-door' | 'with-door' | 'no-doors'>(() =>
-    initialDepthMode(editing?.params),
+    initialDepthMode(editing?.params, editing?.typeId),
   )
   const [thickness, setThickness] = useState(String(editing?.params.thickness ?? DEFAULT_KITCHEN_BASE_PARAMS.thickness))
   const [legHeight, setLegHeight] = useState(
     'legHeight' in initialKitchen && initialKitchen.legHeight === 150 ? 150 : 100,
   )
+  const [bottlePullout, setBottlePullout] = useState(editing?.typeId === 'kitchen-base' && editing.params.bottlePullout === true)
   const [doorTopGap, setDoorTopGap] = useState(() =>
     kitchenBaseDoorTopGap(editing?.typeId === 'kitchen-base' ? editing.params.doorTopGap : undefined),
   )
@@ -1908,6 +1912,7 @@ function CabinetDialogForm({
   const [cutFromOneBoard, setCutFromOneBoard] = useState(initialFittings.cutFromOneBoard)
   const [includeHandles, setIncludeHandles] = useState(initialFittings.includeHandles !== false)
   const [handleSku, setHandleSku] = useState<PullSku>(initialFittings.handleSku ?? 'normal')
+  const [pullPlace, setPullPlace] = useState<PullPlace | undefined>(() => parsePullPlace(editing?.params.pullPlace))
   const [handleOverrides, setHandleOverrides] = useState<Record<string, PullSku>>(initialFittings.handleOverrides ?? {})
   const [slideKind, setSlideKind] = useState<SlideKind>(parseSlideKind(initialFittings.slideKind))
   // The main cabinet of a combination carries the doors over both boxes, even opened on its own.
@@ -2119,6 +2124,7 @@ function CabinetDialogForm({
       includeHandles,
       handleSku,
       handleOverrides,
+      ...(pullPlace ? { pullPlace } : {}),
       slideKind,
       slideLength,
       drawerMeasureLevel,
@@ -2295,8 +2301,9 @@ function CabinetDialogForm({
       doorTopGap,
       colors,
       ...fittings,
+      bottlePullout,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, bottlePullout, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, pullPlace, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   // Where the hinges of the doors over this and a joined cabinet sit: inner drawers beside them get a
   // filler. Only the main cabinet carries those doors.
@@ -2399,6 +2406,7 @@ function CabinetDialogForm({
         settings: settings.hardware,
       })
     : null
+  const bottles = typeId === 'kitchen-base' && bottlePullout
   const hasFittings = typeId === 'kitchen-base' || typeId === 'kitchen-wall' || typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
   const isKitchenCarcass = typeId === 'kitchen-base' || typeId === 'kitchen-wall'
   const isPlinthBox = typeId === 'nightstand' || typeId === 'vanity' || typeId === 'section' || typeId === 'box' || typeId === 'wardrobe'
@@ -2576,6 +2584,11 @@ function CabinetDialogForm({
   }
   const finishFor = (id: string | undefined) => resolveBoardFinish(settings.hardware.boardFinishes, id)
   const effectiveExternalDoors = projectExternalDoors || externalDoors
+  // The bottle rack's front has its one place; a door that slides has no such handle.
+  const placeNow =
+    counts.doorCount > 0 && !bottles && !isSlidingCabinet && includeHandles && handleSku !== 'none'
+      ? doorPullPlace(typeId, { pullPlace })?.place
+      : undefined
   const hasDoorsForSource = isSlidingCabinet ? doorCount === 2 : counts.doorCount > 0 || counts.drawerCount > 0
   const hasFixed = (params.fixedShelves?.length ?? 0) > 0
   const hasPartitions = (params.partitions?.length ?? 0) > 0
@@ -3765,6 +3778,23 @@ function CabinetDialogForm({
               {handleSku.startsWith('by-') && <option value={handleSku}>{pullName(handleSku)}</option>}
             </select>
           </label>
+          {placeNow && (
+            <label className="flex items-center gap-2 text-sm">
+              Място
+              <select
+                className="h-8 rounded-md border border-[var(--color-border)] bg-transparent px-2"
+                value={placeNow}
+                aria-label="Място на дръжката"
+                onChange={(event) => setPullPlace(parsePullPlace(event.target.value))}
+              >
+                {pullPlaceChoices(typeId).map((choice) => (
+                  <option key={choice.place} value={choice.place}>
+                    {choice.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="flex items-center gap-2 text-sm">
             Врати
             <select
@@ -4229,7 +4259,7 @@ function CabinetDialogForm({
           </>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <NumField id="cab-w" label="Ширина" value={width} onChange={setWidth} />
+            <NumField id="cab-w" label="Ширина" value={bottles ? String(BOTTLE_CABINET_WIDTH_MM) : width} onChange={bottles ? () => undefined : setWidth} />
             <NumField id="cab-h" label={typeId === 'kitchen-base' ? 'Височина корпус' : 'Височина'} value={height} onChange={setHeight} />
             <NumField id="cab-d" label="Дълбочина" value={depth} onChange={setDepth} />
             <NumField id="cab-t" label="Плоскост" value={thickness} onChange={setThickness} />
@@ -4318,6 +4348,27 @@ function CabinetDialogForm({
 
         {hasFittings && (
           <>
+            {typeId === 'kitchen-base' && (
+            <FormSection defaultOpen={bottlePullout} title="Механизъм за бутилки" summary={bottlePullout ? 'С механизъм · 160 мм' : 'няма'}>
+              <label className="mt-1 flex cursor-pointer items-center gap-2 text-sm">
+                <Checkbox
+                  checked={bottlePullout}
+                  onCheckedChange={(checked) => {
+                    setBottlePullout(checked === true)
+                    if (checked !== true) return
+                    setWidth(String(BOTTLE_CABINET_WIDTH_MM))
+                    setDoorCount(1)
+                    if (depthMode === 'no-doors') setDepthMode('without-door')
+                  }}
+                />
+                Шкаф с изтеглящ се механизъм за бутилки
+              </label>
+              <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                Шкафът е винаги {BOTTLE_CABINET_WIDTH_MM} мм. Челото излиза напред с механизма, без панти, рафтове и чекмеджета. Цената на механизма и времето са в Настройки.
+              </p>
+            </FormSection>
+            )}
+
             {typeId === 'kitchen-base' && (
             <FormSection defaultOpen={false} title="Крачета" summary={`${legHeight / 10} см`}>
               <div className="mt-1 flex gap-2">
@@ -4555,6 +4606,7 @@ function CabinetDialogForm({
 
             <FormSection defaultOpen={false}
               title="Фиксиран рафт"
+              disabled={bottles}
               summary={fixedShelves.length > 0 ? `${fixedShelves.length} бр.` : 'няма'}
             >
               <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
@@ -4942,6 +4994,7 @@ function CabinetDialogForm({
 
             <FormSection defaultOpen={false}
               title="Разделителна страница"
+              disabled={bottles}
               summary={partitions.length > 0 ? `${partitions.length} бр.` : 'няма'}
             >
               <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
@@ -5349,6 +5402,7 @@ function CabinetDialogForm({
 
             <FormSection defaultOpen={false}
               title="Рафтове"
+              disabled={bottles}
               summary={counts.shelfCount > 0 ? `${counts.shelfCount} бр.` : 'няма'}
             >
               <div className="mt-1 max-w-[14rem]">
@@ -5767,6 +5821,7 @@ function CabinetDialogForm({
 
         <FormSection defaultOpen={false}
           title="Лост за дрехи"
+          disabled={bottles}
           summary={counts.clothesRailCount > 0 ? `${counts.clothesRailCount} бр.` : 'няма'}
         >
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
@@ -6085,7 +6140,7 @@ function CabinetDialogForm({
 
         <FormSection defaultOpen={false}
           title="Врати"
-          disabled={depthMode === 'no-doors'}
+          disabled={depthMode === 'no-doors' || bottles}
           summary={
             depthMode === 'no-doors'
               ? 'Без'
@@ -6842,6 +6897,7 @@ function CabinetDialogForm({
 
         <FormSection defaultOpen={false}
           title="Чекмеджета"
+          disabled={bottles}
           summary={counts.drawerCount > 0 ? `${counts.drawerCount} бр.` : 'няма'}
         >
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
@@ -7841,7 +7897,7 @@ function CabinetDialogForm({
           <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
             Като добавиш още един шкаф, минаваш на комбинацията. Тя се записва отделно, без цена, и не ляга върху текущия шкаф. Промените по нея се записват върху оригиналните шкафове.
           </p>
-          {projectCabinets.filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id)).length === 0 && attached.length === 0 ? (
+          {projectCabinets.filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id)).length === 0 && attached.length === 0 ? (
             <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">Няма друг записан шкаф в проекта.</p>
           ) : (
             <>
@@ -7966,7 +8022,7 @@ function CabinetDialogForm({
                   </div>
                 )
               })}
-              {projectCabinets.some((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id)) && (
+              {projectCabinets.some((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id)) && (
                 <label className="mt-3 flex items-center gap-2 text-sm">
                   Добави
                   <select
@@ -7984,7 +8040,7 @@ function CabinetDialogForm({
                   >
                     <option value="">Избери шкаф</option>
                     {projectCabinets
-                      .filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id))
+                      .filter((cabinet) => cabinet.id !== editing?.id && !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId) && !lockedCabinetIds.includes(cabinet.id) && !attached.some((row) => row.cabinetId === cabinet.id))
                       .map((cabinet) => (
                         <option key={cabinet.id} value={cabinet.id}>
                           {cabinet.name}

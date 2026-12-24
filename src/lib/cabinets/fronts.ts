@@ -42,11 +42,13 @@ import {
 import type { CabinetGeneratorResult } from './types'
 import {
   parsePullOverrides,
+  parsePullPlace,
   parsePullSku,
   pullHardwareId,
   pullPriceEur,
   pullDetail,
   pullName,
+  type PullPlace,
   type PullSku,
 } from './pulls'
 import {
@@ -155,6 +157,8 @@ export interface InteriorFittings {
   includeHandles: boolean
   /** Handle used where a front has no choice of its own. */
   handleSku: PullSku
+  /** Where the handle stands on a kitchen door. Missing: at the edge, upright. */
+  pullPlace?: PullPlace
   /** One front, one handle. The key is the door or the drawer. */
   handleOverrides: Record<string, PullSku>
   /** Clothes hanging rail between the sides. */
@@ -313,6 +317,7 @@ export function parseInteriorFittings(raw: Record<string, unknown>, slideDepth: 
     includeHandles: raw.includeHandles !== false,
     handleSku: parsePullSku(raw.handleSku),
     handleOverrides: parsePullOverrides(raw.handleOverrides),
+    ...(parsePullPlace(raw.pullPlace) ? { pullPlace: parsePullPlace(raw.pullPlace) } : {}),
     clothesRails,
     hasClothesRail: clothesRails.length > 0,
     slideKind,
@@ -767,6 +772,8 @@ export function appendDoorsAndDrawers(
     pieceStem?: string
     /** Фуга above the top front, for the notes, when it is not the usual 3 mm. */
     topGap?: number
+    /** The door is the front of a bottle rack: it slides out with it and has no hinges. */
+    bottlePullout?: boolean
   },
   panels: GeneratedPanel[],
   hardware: HardwareItem[],
@@ -1099,31 +1106,42 @@ export function appendDoorsAndDrawers(
         ? `${where}${doorTitle}: готов размер ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, subtractEdge: false, insetFront: insetDoors, topGap: insetDoors ? undefined : input.topGap })}). Поръчва се отделно — не влиза в разкроя.`
         : `${where}${doorTitle}: рязане ${formatMm(door.height)} × ${formatMm(door.width)} мм (${doorCutRuleNote({ withDrawerGaps: hasDrawers, insetFront: insetDoors, topGap: insetDoors ? undefined : input.topGap })}).`,
     )
-    notes.push(
-      `Панти: ${totalHinges} бр. (по ${perDoor} на врата ${formatMm(door.height)} мм) · винтчета 4×16: ${hinge4x16} бр. и 4×20: ${hinge4x20} бр. (по ${SCREWS_4X16_PER_HINGE}+${SCREWS_4X20_PER_HINGE} на панта).`,
-    )
+    if (input.bottlePullout) {
+      notes.push('Вратата е чело на механизма за бутилки: хваща се за него и излиза напред заедно с него. Без панти.')
+      hardware.push(
+        pricedLine(
+          { id: 'bottle-pullout', name: 'Механизъм за бутилки', unitPriceEur: hardwareSettings.bottlePulloutEur },
+          1,
+          hardwareSettings.bottlePulloutEur > 0 ? 'За шкаф 160 мм. Цената е от Настройки.' : 'За шкаф 160 мм. Още е без цена: слага се в Настройки.',
+        ),
+      )
+    } else {
+      notes.push(
+        `Панти: ${totalHinges} бр. (по ${perDoor} на врата ${formatMm(door.height)} мм) · винтчета 4×16: ${hinge4x16} бр. и 4×20: ${hinge4x20} бр. (по ${SCREWS_4X16_PER_HINGE}+${SCREWS_4X20_PER_HINGE} на панта).`,
+      )
 
-    hardware.push(
-      pricedLine(
-        { id: hardwareSettings.useNormalHinge ? HINGE_NORMAL.id : HINGE_SOFT_CLOSE.id, name: hingeName, unitPriceEur: hingePrice },
-        totalHinges,
-        `по ${perDoor} на врата`,
-      ),
-    )
-    hardware.push(
-      fastenerLine(
-        { ...SCREW_4X16, packPriceEur: hardwareSettings.smallScrew1000PackEur },
-        hinge4x16,
-        `по ${SCREWS_4X16_PER_HINGE} на панта`,
-      ),
-    )
-    hardware.push(
-      fastenerLine(
-        { ...SCREW_4X20, packPriceEur: hardwareSettings.smallScrew1000PackEur },
-        hinge4x20,
-        `по ${SCREWS_4X20_PER_HINGE} на панта`,
-      ),
-    )
+      hardware.push(
+        pricedLine(
+          { id: hardwareSettings.useNormalHinge ? HINGE_NORMAL.id : HINGE_SOFT_CLOSE.id, name: hingeName, unitPriceEur: hingePrice },
+          totalHinges,
+          `по ${perDoor} на врата`,
+        ),
+      )
+      hardware.push(
+        fastenerLine(
+          { ...SCREW_4X16, packPriceEur: hardwareSettings.smallScrew1000PackEur },
+          hinge4x16,
+          `по ${SCREWS_4X16_PER_HINGE} на панта`,
+        ),
+      )
+      hardware.push(
+        fastenerLine(
+          { ...SCREW_4X20, packPriceEur: hardwareSettings.smallScrew1000PackEur },
+          hinge4x20,
+          `по ${SCREWS_4X20_PER_HINGE} на панта`,
+        ),
+      )
+    }
 
     const doorKeys = input.pieceStem
       ? doorCount <= 1
@@ -1258,6 +1276,8 @@ export function appendZonedInterior(
     overlayCovers?: OverlayFrontCovers
     /** Фуга above the topmost fronts when it is not the usual 3 mm (kitchen base under a worktop). */
     frontTopGap?: number
+    /** The only door is the front of a bottle rack. */
+    bottlePullout?: boolean
     coveringBottom?: boolean
     innerTop?: boolean
     shelfHole?: PanelHole
@@ -1556,6 +1576,7 @@ export function appendZonedInterior(
         innerHeight: input.innerH,
         pieceStem: 'full',
         topGap: input.frontTopGap,
+        bottlePullout: input.bottlePullout,
       },
       panels,
       hardware,
@@ -1631,6 +1652,7 @@ export function appendZonedInterior(
           innerDoors: f.innerDoors,
           innerWidth: (z.innerW > 0 ? z.innerW : input.innerW) - fillW,
           innerHeight: z.innerH,
+          bottlePullout: input.bottlePullout,
           pieceStem: z.id,
         },
         panels,

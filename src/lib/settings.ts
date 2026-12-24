@@ -26,6 +26,17 @@ export interface HardwareSettings {
   hingeSoftCloseEur: number
   /** Kitchen worktop, per metre of length. 0: not set yet. */
   worktopEurPerM: number
+  /** Kitchen splashback, per metre of length. 0: not set yet. */
+  splashEurPerM: number
+  /** The kitchen's base cabinets from the ready ones: from the floor to their top, with the legs, without the worktop. */
+  kitchenBaseHeightMm: number
+  /** Their sides, without the door. */
+  kitchenBaseDepthMm: number
+  /** The clear height between the worktop and the wall cabinets. */
+  kitchenSplashMm: number
+  /** The kitchen's wall cabinets from the ready ones. */
+  kitchenWallHeightMm: number
+  kitchenWallDepthMm: number
   hingeNormalEur: number
   useNormalHinge: boolean
   /** The days of the week the workshop works on the order, Monday 0 … Sunday 6. For the offer's lead time. */
@@ -75,6 +86,8 @@ export interface HardwareSettings {
   ledSwitchEur: number
   /** Mattress lift mechanism for a bed, EUR each. */
   bedLiftMechanismEur: number
+  /** Pull-out bottle rack for a 160 mm kitchen cabinet, EUR each. 0: not set yet. */
+  bottlePulloutEur: number
 
   edgeMm2Eur: number
   edgeMm05Eur: number
@@ -154,6 +167,12 @@ export const DEFAULT_SLIDE_SOFT_PARTIAL_EUR: PriceByLength = {
 export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   hingeSoftCloseEur: 0.7,
   worktopEurPerM: 0,
+  splashEurPerM: 0,
+  kitchenBaseHeightMm: 820,
+  kitchenBaseDepthMm: 560,
+  kitchenSplashMm: 600,
+  kitchenWallHeightMm: 900,
+  kitchenWallDepthMm: 330,
   hingeNormalEur: 0.2,
   useNormalHinge: false,
   // Saturdays and Sundays: the work is done at weekends.
@@ -181,6 +200,7 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   ledDriverEur: 12,
   ledSwitchEur: 8,
   bedLiftMechanismEur: 25,
+  bottlePulloutEur: 0,
   edgeMm2Eur: 0.7,
   edgeMm05Eur: 0.35,
   billWholeSheets: true,
@@ -233,6 +253,26 @@ function parseWorkDays(raw: unknown, fallback: number[]): number[] {
   return days.length > 0 ? days : [...fallback]
 }
 
+export type KitchenSizes = Pick<HardwareSettings, 'kitchenBaseHeightMm' | 'kitchenBaseDepthMm' | 'kitchenSplashMm' | 'kitchenWallHeightMm' | 'kitchenWallDepthMm'>
+
+const KITCHEN_LIMITS: Record<keyof KitchenSizes, [least: number, most: number]> = {
+  kitchenBaseHeightMm: [500, 1200],
+  kitchenBaseDepthMm: [300, 800],
+  kitchenSplashMm: [300, 1000],
+  kitchenWallHeightMm: [300, 1500],
+  kitchenWallDepthMm: [200, 600],
+}
+
+export function clampKitchenSize(key: keyof KitchenSizes, mm: number): number {
+  const [least, most] = KITCHEN_LIMITS[key]
+  return Math.max(least, Math.min(most, Math.round(mm)))
+}
+
+export function kitchenSizes(settings: KitchenSizes): KitchenSizes {
+  const { kitchenBaseHeightMm, kitchenBaseDepthMm, kitchenSplashMm, kitchenWallHeightMm, kitchenWallDepthMm } = settings
+  return { kitchenBaseHeightMm, kitchenBaseDepthMm, kitchenSplashMm, kitchenWallHeightMm, kitchenWallDepthMm }
+}
+
 /** Normalize stored/DB JSON into a full settings object. */
 export function parseHardwareSettings(raw: unknown): HardwareSettings {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -245,6 +285,12 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
   return {
     hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
     worktopEurPerM: Math.max(0, num(src, 'worktopEurPerM', d.worktopEurPerM)),
+    splashEurPerM: Math.max(0, num(src, 'splashEurPerM', d.splashEurPerM)),
+    kitchenBaseHeightMm: clampKitchenSize('kitchenBaseHeightMm', num(src, 'kitchenBaseHeightMm', d.kitchenBaseHeightMm)),
+    kitchenBaseDepthMm: clampKitchenSize('kitchenBaseDepthMm', num(src, 'kitchenBaseDepthMm', d.kitchenBaseDepthMm)),
+    kitchenSplashMm: clampKitchenSize('kitchenSplashMm', num(src, 'kitchenSplashMm', d.kitchenSplashMm)),
+    kitchenWallHeightMm: clampKitchenSize('kitchenWallHeightMm', num(src, 'kitchenWallHeightMm', d.kitchenWallHeightMm)),
+    kitchenWallDepthMm: clampKitchenSize('kitchenWallDepthMm', num(src, 'kitchenWallDepthMm', d.kitchenWallDepthMm)),
     hingeNormalEur: num(src, 'hingeNormalEur', d.hingeNormalEur),
     useNormalHinge: flag(src, 'useNormalHinge', d.useNormalHinge),
     workDays: parseWorkDays(src.workDays, d.workDays),
@@ -273,6 +319,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     ledSwitchEur: num(src, 'ledSwitchEur', d.ledSwitchEur),
     // 0 meant the price was never set. The mechanism with dampers costs 25 €.
     bedLiftMechanismEur: newerPrice(num(src, 'bedLiftMechanismEur', d.bedLiftMechanismEur), [0], d.bedLiftMechanismEur),
+    bottlePulloutEur: Math.max(0, num(src, 'bottlePulloutEur', d.bottlePulloutEur)),
     edgeMm2Eur: num(src, 'edgeMm2Eur', d.edgeMm2Eur),
     edgeMm05Eur: num(src, 'edgeMm05Eur', d.edgeMm05Eur),
     billWholeSheets: flag(src, 'billWholeSheets', d.billWholeSheets),

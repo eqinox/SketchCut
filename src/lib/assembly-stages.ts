@@ -534,6 +534,9 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     if (!box.slide || used.has(box)) continue
     drawerParts.set(box.slide.id, [...(drawerParts.get(box.slide.id) ?? []), box])
   }
+  // A bottle rack comes ready: it goes in with its front, after the drawers.
+  const racks = [...drawerParts.entries()].filter(([id]) => id.includes('bottles:'))
+  for (const [id] of racks) drawerParts.delete(id)
   const drawers = [...drawerParts.entries()]
     .map(([id, parts]) => {
       const front = parts.find((part) => starts(pieceOf(part), 'drawer-front')) ?? parts.find((part) => !!part.pull)
@@ -663,7 +666,10 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
     }
   }
 
-  // 5. The rest in the old order: doors, a bed's lift, a mirror.
+  // 5. The rest in the old order: a bottle rack, doors, a bed's lift, a mirror.
+  if (racks.length > 0) {
+    build('bottles', 'Механизъм за бутилки', claimIds('bottle', 'front-edge-take'), racks.map(([, parts]) => ({ solids: parts, from: [0, 0, -500] as [number, number, number] })))
+  }
   const doors = shown.filter((solid) => solid.kind === 'door' && !used.has(solid))
   if (doors.length > 0) build('doors', 'Врати', claimIds('door', 'tall-door', 'front-edge-take', 'sliding'), [{ solids: doors, from: [0, 0, -500] }])
   const lift = shown.filter((solid) => solid.kind === 'lift' && !used.has(solid))

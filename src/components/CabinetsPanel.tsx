@@ -31,7 +31,7 @@ import {
   type CabinetInstance,
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { dishwasherLegsMm, isDishwasherType, isRoomMadeType, parseDishwasherParams } from '@/lib/cabinets/dishwasher'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
@@ -257,7 +257,7 @@ export function CabinetsPanel({
   )
   const buyoutOrderQty = buyoutOrder.reduce((s, r) => s + r.quantity, 0)
 
-  const joinable = cabinets.filter((cabinet) => !isCombinationType(cabinet.typeId) && !isWorktopType(cabinet.typeId))
+  const joinable = cabinets.filter((cabinet) => !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId))
 
   const openAdd = () => {
     setEditing(null)
@@ -596,8 +596,9 @@ export function CabinetsPanel({
                 )
               }
               const type = getCabinetType(c.typeId)
-              // A worktop has only its size. It is changed in the room.
-              const worktop = isWorktopType(c.typeId)
+              // A worktop and a dishwasher have only their size. They are changed in the room.
+              const worktop = isRoomMadeType(c.typeId)
+              const washer = isDishwasherType(c.typeId) ? parseDishwasherParams(c.params) : null
               const p = c.typeId === 'kitchen-wall' ? parseKitchenWallParams(c.params) : parseKitchenBaseParams(c.params)
               const fit = fittingsCountsFromParams(p)
               const row = priced.find((r) => r.cabinet.id === c.id)
@@ -636,6 +637,8 @@ export function CabinetsPanel({
                     )}
                     <p className="truncate text-xs text-[var(--color-muted-foreground)]">
                       {p.width} × {p.height} × {p.depth} мм
+                      {washer ? (washer.builtIn ? ' · за вграждане' : ' · невградена') : ''}
+                      {washer && dishwasherLegsMm(c.params) > 0 ? (washer.legLeft && washer.legRight ? ' · 2 крака' : ' · с крак') : ''}
                       {c.typeId === 'kitchen-base' && 'legHeight' in p ? ` · крачета ${p.legHeight} мм` : ''}
                       {wall?.hasHood
                         ? wall.hoodShape === 'rect'

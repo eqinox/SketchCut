@@ -3,7 +3,7 @@ import { SketchStageContext } from './sketch-stage'
 import { bandsForBoard, EdgeBandsContext } from './edge-bands'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { useCaptureSolid } from '@/lib/cabinets/scene-solids'
-import { PullChoiceContext, type PullSku } from '@/lib/cabinets/pulls'
+import { PullChoiceContext, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import { doorKey } from '@/lib/view3d/door-pose'
 import { partFaces, shade } from './colors'
 import { hingeOffsetsFromTop } from './hardware'
@@ -377,7 +377,7 @@ export function Board({
   /** Groups this board with the drawer that slides out. */
   slide?: { id: string; travel: number }
   /** Handle on a drawer front or a door board. Rails leave this empty. */
-  pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center' }
+  pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center'; upright?: boolean; place?: DoorPullPlace }
   /** This one piece. Boards of the same panel share the id. */
   pick?: string
   /** Shiny mirror, not a chipboard face. */
@@ -608,7 +608,7 @@ export function HingedDoor({
     color: tone,
     hingeFromTop,
     inset,
-    pull: sku === 'none' ? undefined : { key: pullKey, sku },
+    pull: sku === 'none' ? undefined : { key: pullKey, sku, place: pulls?.place },
     ...(mirror && mirror.width > 1 && mirror.height > 1 ? { mirror } : {}),
     ...(pick ? { piece: pick } : {}),
     ...(number ? { number } : {}),

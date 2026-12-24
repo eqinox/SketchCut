@@ -20,9 +20,24 @@ export function doorKey(door: Pick<DoorSolid, 'side' | 'hingeX' | 'y' | 'z' | 'w
  * and the leaf swings toward the viewer.
  */
 export function doorMatrix(door: DoorSolid, openDeg: number): Matrix4 {
-  const rad = (openDeg * Math.PI) / 180
+  // A door that comes down stops level.
+  const rad = ((door.drops ? Math.min(90, openDeg) : openDeg) * Math.PI) / 180
   const c = Math.cos(rad)
   const s = Math.sin(rad)
+  if (door.drops) {
+    const matrix = new Matrix4().makeBasis(
+      new Vector3(door.side === 'left' ? 1 : -1, 0, 0),
+      new Vector3(0, c, s),
+      new Vector3(0, s, -c),
+    )
+    const up = door.height / 2
+    const inside = door.thickness / 2
+    return matrix.setPosition(
+      door.hingeX + (door.side === 'left' ? 1 : -1) * (door.width / 2),
+      -(door.y + door.height) + up * c + inside * s,
+      -door.z + up * s - inside * c,
+    )
+  }
   const along = door.width / 2
   const thick = door.thickness / 2
   const boardX =

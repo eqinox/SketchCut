@@ -46,7 +46,7 @@ import {
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { dragSpot, seamsOf, type Side, type Standing } from '@/lib/room-place'
+import { columnBox, columnOf, dragSpot, seamsOf, type Side, type Standing } from '@/lib/room-place'
 import { attachJoysticks } from '@/lib/view3d/joysticks'
 import { attachWalker, type WalkBox } from '@/lib/view3d/walk'
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
@@ -110,6 +110,20 @@ export type RoomPlacement = {
   fullUpTo?: number
   /** Real furniture: no other cabinet is dragged through it (a worktop only follows its cabinets). */
   solid?: boolean
+  /** The piece under it in one column: the two are dragged together. */
+  on?: string
+}
+
+/** Things that slide along the picked worktop when they are dragged: a hob, a sink. */
+export type RoomSlide = {
+  /** The worktop's piece id. */
+  id: string
+  /** Which way they go, and the height of the worktop's face. */
+  axis: 'x' | 'y'
+  top: number
+  /** `key` is the `piece` name of its parts. */
+  limit: (key: string, by: number) => StretchResult | null
+  done: (key: string, by: number) => void
 }
 
 export type RoomFront = {
@@ -205,6 +219,8 @@ export type RoomStudio = {
    * wider, taller or deeper. `limit` says how far a pull really goes. Null: no grips.
    */
   setStretch(stretch: RoomStretch | null): void
+  /** What can be dragged along the picked worktop. */
+  setSlide(slide: RoomSlide | null): void
   /**
    * When on, Shift + drag moves any cabinet (it gets picked as it is grabbed), whether or not
    * moving is on. Without Shift the drag still turns the view.
@@ -1310,6 +1326,26 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     angle.target = angle.goal ? mover.openDeg : 0
     notify()
   }
+  /** Where the pointer is over the worktop's face, along the way its things slide. */
+  const alongSlide = (event: PointerEvent): number | null => {
+    if (!slide) return null
+    const rect = renderer.domElement.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) return null
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    raycaster.setFromCamera(pointer, camera)
+    view.updateMatrixWorld(true)
+    const ray = raycaster.ray.clone().applyMatrix4(view.matrixWorld.clone().invert())
+    const point = ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -slide.top), new Vector3())
+    return point ? (slide.axis === 'x' ? point.x : point.z) : null
+  }
+  /** The hob or sink of the picked worktop under the pointer. */
+  const hitSlide = (event: PointerEvent): string | null => {
+    if (!slide || slide.id !== pickedId || hitPiece(event) !== pickedId) return null
+    const first = raycaster.intersectObjects([...Object.values(wallOf), furniture], true).find((hit) => !(hit.object instanceof Box3Helper))
+    const key = first?.object.userData.piece
+    return typeof key === 'string' && key.startsWith('top:') ? key : null
+  }
   const hitPiece = (event: PointerEvent) => {
     const rect = renderer.domElement.getBoundingClientRect()
     if (rect.width < 1 || rect.height < 1) return null
@@ -1349,7 +1385,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const stand = furniture.children.find((child) => child.userData.roomPiece === pickedId)
     if (!stand) return
     furniture.updateMatrixWorld(true)
-    const box = new Box3().setFromObject(stand)
+    // Around the worktop itself, without the tap over it and the bowl under it.
+    const box = new Box3()
+    stand.traverse((child) => {
+      const part = String(child.userData.piece ?? '')
+      if ((child as Mesh).isMesh && part !== 'splash' && !part.startsWith('top:')) box.expandByObject(child)
+    })
     if (box.isEmpty()) return
     // Box3Helper draws in world space, so undo the furniture's own transform.
     const inverse = furniture.matrixWorld.clone().invert()
@@ -1406,6 +1447,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         id: string
         stand: Object3D
         startPos: Vector3
+        /** The rest of its column, moved along. */
+        mates: { stand: Object3D; startPos: Vector3 }[]
         grab: { x: number; y: number }
         moved: number
         at: { x: number; y: number }
@@ -1414,6 +1457,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         shift: boolean
       }
     | { kind: 'size'; pointerId: number; side: Side; pull: (x: number, y: number) => number; by: number }
+    | { kind: 'slide'; pointerId: number; key: string; from: number; by: number }
+  let slide: RoomSlide | null = null
   let floorDrag: FloorDrag | null = null
   /** The cabinets as they stand (no worktops): none goes through another. */
   let standingSolids: Standing[] = []
@@ -1617,7 +1662,9 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     seamTags = []
     seamGroup.clear()
     if (!piece || walkOn) return
-    for (const seam of seamsOf(piece, standingSolids)) {
+    // The cabinets of one column belong together: only the joints with others are shown.
+    const column = columnOf(piece.id, standingSolids)
+    for (const seam of seamsOf(piece, standingSolids.filter((other) => !column.includes(other)))) {
       const thick = 14
       const sheet = new Mesh(seamGeo, seamMat)
       sheet.scale.set(Math.max(thick, seam.w), Math.max(thick, seam.h), Math.max(thick, seam.d))
@@ -1719,6 +1766,17 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       showSketchRect(null)
       return
     }
+    const sliding = hitSlide(event)
+    const from0 = sliding ? alongSlide(event) : null
+    if (sliding && from0 != null) {
+      event.stopPropagation()
+      event.preventDefault()
+      floorDrag = { kind: 'slide', pointerId: event.pointerId, key: sliding, from: from0, by: 0 }
+      showStretch(slide?.limit(sliding, 0) ?? null)
+      invalidate(400)
+      renderer.domElement.style.cursor = 'grabbing'
+      return
+    }
     // Shift + drag moves any cabinet; with «Мести» on, the picked one moves without Shift.
     const shift = shiftMoveOn && event.shiftKey
     if (!shift && (!movableOn || !pickedId)) return
@@ -1743,6 +1801,10 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       id: pickedId,
       stand,
       startPos: stand.position.clone(),
+      mates: columnOf(pickedId ?? '', standingSolids).flatMap((piece) => {
+        const mate = piece.id === pickedId ? undefined : furniture.children.find((child) => child.userData.roomPiece === piece.id)
+        return mate ? [{ stand: mate, startPos: mate.position.clone() }] : []
+      }),
       grab: { x: at.x - from.x, y: at.y - from.y },
       moved: 0,
       at: { ...from },
@@ -1756,6 +1818,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const held = floorDrag
     if (!held || event.pointerId !== held.pointerId) return
     invalidate(400)
+    if (held.kind === 'slide') {
+      const at = alongSlide(event)
+      const now = at == null ? null : slide?.limit(held.key, at - held.from)
+      if (!now) return
+      held.by = now.by
+      showStretch(now)
+      return
+    }
     if (held.kind === 'size') {
       const now = stretch?.limit(held.side, held.pull(event.clientX, event.clientY))
       if (!now) return
@@ -1780,18 +1850,25 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const foot = footOf(held.stand)
     const loose = { x: snap10(at.x - held.grab.x), y: snap10(at.y - held.grab.y) }
     // Out of a bump the cabinet goes back the way it came, so it stops at the bump's face.
-    const lift = Number(held.stand.userData.roomLift ?? 0)
-    const byWalls = foot ? pullToWalls(loose, foot, lift, held.at) : loose
+    const column = columnOf(held.id, standingSolids)
+    // A column goes as one box, so what stops its lower cabinet stops the upper one too.
+    const whole = column.length > 1 ? columnBox(column) : null
+    const off = whole ? { x: held.from.x - whole.x, y: held.from.y - whole.y } : { x: 0, y: 0 }
+    const inner = (spot: { x: number; y: number }) => ({ x: spot.x - off.x, y: spot.y - off.y })
+    const lift = whole?.lift ?? Number(held.stand.userData.roomLift ?? 0)
+    const body = whole ?? foot
+    const byWalls = body ? pullToWalls(inner(loose), body, lift, inner(held.at)) : loose
     // And another cabinet stops it: it slides along it, and stays right beside it when close.
-    const own = standingSolids.find((piece) => piece.id === held.id)
-    const { x, y } =
+    const own = whole ?? column[0]
+    const spot =
       paintedRoom && own
-        ? dragSpot(paintedRoom, held.at, byWalls, own, standingSolids.filter((piece) => piece.id !== held.id))
+        ? dragSpot(paintedRoom, inner(held.at), byWalls, own, standingSolids.filter((piece) => !column.includes(piece)))
         : byWalls
+    const { x, y } = { x: spot.x + off.x, y: spot.y + off.y }
     markWall(held.stand, { x, y })
     held.moved = Math.max(held.moved, Math.abs(x - held.from.x), Math.abs(y - held.from.y))
     held.at = { x, y }
-    held.stand.position.set(held.startPos.x + (x - held.from.x), held.startPos.y, held.startPos.z + (y - held.from.y))
+    for (const { stand, startPos } of [held, ...held.mates]) stand.position.set(startPos.x + (x - held.from.x), startPos.y, startPos.z + (y - held.from.y))
     // The cabinet moved, so its shadow moves with it.
     shadowUntil = performance.now() + 400
     outlinePicked()
@@ -1801,6 +1878,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     if (!held || event.pointerId !== held.pointerId) return
     floorDrag = null
     renderer.domElement.style.cursor = ''
+    if (held.kind === 'slide') {
+      showStretch(null)
+      invalidate()
+      if (event.type !== 'pointercancel' && held.by !== 0) slide?.done(held.key, held.by)
+      return
+    }
     if (held.kind === 'size') {
       showStretch(null)
       showGrips()
@@ -1814,7 +1897,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       return
     }
     // Put it back: the room is rebuilt at the new spot only if the plan accepts the move.
-    held.stand.position.copy(held.startPos)
+    for (const { stand, startPos } of [held, ...held.mates]) stand.position.copy(startPos)
     markPickedWall()
     outlinePicked()
     showGrips()
@@ -1875,7 +1958,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       return
     }
     const over = hitPiece(event)
-    const grabs = over && ((movableOn && over === pickedId) || (shiftMoveOn && event.shiftKey))
+    const grabs = hitSlide(event) || over && ((movableOn && over === pickedId) || (shiftMoveOn && event.shiftKey))
     renderer.domElement.style.cursor = grabs ? 'grab' : over ? 'pointer' : ''
   }
   const pointerDoc = renderer.domElement.ownerDocument
@@ -2055,13 +2138,19 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         ? { w: piece.size.d, d: piece.size.w }
         : { w: piece.size.w, d: piece.size.d }
       : { w: bounds.max.x - bounds.min.x, d: bounds.max.z - bounds.min.z }
-    stand.userData.roomFoot = { w: span.w, d: span.d, h: bounds.max.y - bounds.min.y }
+    stand.userData.roomFoot = { w: span.w, d: span.d, h: piece.solid === false && piece.size ? piece.size.h : bounds.max.y - bounds.min.y }
     // Line up by the cabinet's own boards, not by what sits above it or pokes out of it: a
     // vanity's mirror can be wider than the vanity, and small fittings (hinges, shelf pins) stick
     // out a few mm. Only boards (at least 100 mm in two directions) no higher than the cabinet count.
+    // What hangs under it (a sink's bowl) does not lift it: it lies on its own bottom.
+    const lowest = (list: SceneSolid[]) => Math.max(...list.map((solid) => (solid.kind === 'box' ? solid.y + solid.h : -Infinity)))
+    const hangs = solids.some((solid) => solid.kind === 'box' && solid.hangs)
+      ? Math.max(0, lowest(solids) - lowest(solids.filter((solid) => solid.kind !== 'box' || !solid.hangs)))
+      : 0
+    const bottom = bounds.min.y + hangs
     const body = new Box3()
     if (piece.size) {
-      const top = bounds.min.y + piece.size.h + 30
+      const top = bottom + piece.size.h + 30
       const part = new Box3()
       const extent = new Vector3()
       stand.traverse((child) => {
@@ -2078,7 +2167,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     let pz = piece.y - line.min.z
     if (piece.size && turn === 0) pz = piece.y + span.d - line.max.z
     if (piece.size && turn === 1) px = piece.x + span.w - line.max.x
-    stand.position.set(px, piece.lift + 1 - bounds.min.y, pz)
+    stand.position.set(px, piece.lift + 1 - bottom, pz)
     if (piece.tag && !outer.isEmpty()) {
       const el = document.createElement('div')
       el.textContent = piece.tag
@@ -2907,7 +2996,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   return wakeOnCall({
     setRoom(room, placements, sheets, focusId) {
       standingSolids = placements
-        .flatMap(({ id, x, y, w, d, lift, turn, size, solid }) => (solid && size ? [{ id, x, y, w, d, lift, turn, h: size.h }] : []))
+        .flatMap(({ id, x, y, w, d, lift, turn, size, solid, on }) => (solid && size ? [{ id, x, y, w, d, lift, turn, h: size.h, ...(on ? { on } : {}) }] : []))
       const { width, depth, height } = room
       roomSize = { width, depth }
       roomHeight = height
@@ -3125,6 +3214,9 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     setMovable(on) {
       movableOn = on
     },
+    setSlide(next) {
+      slide = next
+    },
     setStretch(next) {
       stretch = next
       // Taken away in the middle of a pull (undo, another cabinet): the pull stops.
@@ -3322,6 +3414,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       sketchMesh.geometry.dispose()
       sketchMat.dispose()
       stretch = null
+      slide = null
       showGrips()
       stretchMesh.geometry.dispose()
       stretchMat.dispose()
