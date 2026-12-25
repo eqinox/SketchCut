@@ -251,6 +251,7 @@ export function placeResized(
   if (piece.lift + size.h > room.height + 0.5) return null
   const along: 'x' | 'y' = piece.turn % 2 === 0 ? 'x' : 'y'
   const len = along === 'x' ? 'w' : 'd'
+  const [cross, deep] = along === 'x' ? (['y', 'd'] as const) : (['x', 'w'] as const)
   const start: Spot = {
     x: piece.turn === 1 ? piece.x + piece.w - span.w : piece.x,
     y: piece.turn === 0 ? piece.y + piece.d - span.d : piece.y,
@@ -278,13 +279,22 @@ export function placeResized(
   // Push the row along: first the cabinets after it, then those before it.
   for (const side of [1, -1] as const) {
     const moved = new Set<string>()
-    let edge = side > 0 ? piece[along] + piece[len] : piece[along]
+    // A tall one pushes both rows beside it, the base one and the wall one, and what those would run into.
+    const pushing: Standing[] = [{ ...piece, h: size.h }]
     const chain = [...row].sort((a, b) => side * (a[along] - b[along]))
     for (const other of chain) {
       const near = side > 0 ? other[along] : other[along] + other[len]
-      if (side * (near - edge) < -2 || side * (near - edge) > 2) continue
+      const pushed = pushing.some((from) => {
+        const gap = side * (near - (side > 0 ? from[along] + from[len] : from[along]))
+        return (
+          gap >= -2 && gap <= Math.max(2, grow) &&
+          from[cross] < other[cross] + other[deep] - 0.5 && other[cross] < from[cross] + from[deep] - 0.5 &&
+          from.lift < other.lift + other.h - 0.5 && other.lift < from.lift + from.h - 0.5
+        )
+      })
+      if (!pushed) continue
       moved.add(other.id)
-      edge = side > 0 ? other[along] + other[len] : other[along]
+      pushing.push(other)
     }
     if (moved.size === 0) continue
     const after = others.map((other) => (moved.has(other.id) ? { ...other, [along]: other[along] + side * grow } : other))

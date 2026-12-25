@@ -28,9 +28,8 @@ import {
 } from '@/lib/cabinets/compose'
 import { mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
 import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
-import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
-import { type RoomSlide, type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
+import { type RoomPlacement, type RoomSlide, type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
 import { pieceSpan, type RoomPlan } from '@/lib/room'
 import {
   OPENING_NAME,
@@ -64,7 +63,9 @@ import { DraftNumber } from '@/components/DraftNumber'
 import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
 import { Button } from '@/components/ui/button'
 import { PhotoShotButton } from '@/components/PhotoShot'
-import { Loading3D } from '@/components/Loading3D'
+import { Loading3D, Refreshing3D } from '@/components/Loading3D'
+import { useDecorPictures, useDecorSheets, useFirstLoad, useSteady } from '@/lib/view3d/steady'
+import { useRoomPictures } from '@/lib/view3d/room-pictures'
 import { RoomNotices } from '@/components/RoomNotices'
 import { BED_MATTRESS_ABOVE_SIDES_MM, parseBedParams } from '@/lib/cabinets/bed'
 import { getCabinetType } from '@/lib/cabinets'
@@ -377,7 +378,6 @@ export function RoomPhoto({
   })
   toolRef.current = tool
   const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
-  const [sheets, setSheets] = useState<ReadonlyMap<string, DecorSheet>>(new Map())
 
   const byId = useMemo(() => new Map(cabinets.map((cabinet) => [cabinet.id, cabinet])), [cabinets])
   const placed = useMemo(
@@ -399,41 +399,44 @@ export function RoomPhoto({
     })
   }, [])
 
-  // Which decor list the boards were last made from, to tell when they are still coming.
-  const [sheetsDone, setSheetsDone] = useState('')
-  const sheetKey = finishes.map((finish) => `${finish.color}\n${finish.image ?? ''}`).join('|')
-  useEffect(() => {
-    let cancel = false
-    const unique = new Map<string, string>()
-    for (const finish of finishes) {
-      if (!finish.color || !finish.image) continue
-      unique.set(finish.color.toLowerCase(), finish.image)
-    }
-    if (unique.size === 0) {
-      setSheets(new Map())
-      return
-    }
-    void Promise.all([...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const))
-      .then((pairs) => {
-        if (cancel) return
-        setSheets(new Map(pairs))
-        setSheetsDone(sheetKey)
-      })
-      .catch(() => {
-        if (cancel) return
-        setSheets(new Map())
-        setSheetsDone(sheetKey)
-      })
-    return () => {
-      cancel = true
-    }
-  }, [sheetKey, finishes])
-  // Still coming: the decor photos, a cabinet's boards, or the floor and wall pictures.
   const texturesLoading = useTexturesLoading()
-  const needsSheets = finishes.some((finish) => finish.color && finish.image)
-  const loading =
-    !failed &&
-    ((needsSheets && sheetsDone !== sheetKey) || placed.some(({ cabinet }) => !packs.has(cabinet.id)) || texturesLoading)
+  const packList = useMemo(() => [...packs.values()], [packs])
+  const { sheets, ready: sheetsReady } = useDecorSheets(finishes, packList)
+  const pictures = useDecorPictures(sheets)
+  const roomPictures = useRoomPictures(room)
+  // The picture on screen stays until all of the next one is there: the decors, every cabinet's boards.
+  const complete = sheetsReady && pictures && roomPictures && placed.every(({ cabinet }) => packs.has(cabinet.id))
+  const next = useMemo(
+    () => ({
+      room,
+      sheets,
+      placements: placed.map(({ piece, cabinet }): RoomPlacement => {
+        const outer = groupOuterSize(cabinet, cabinets) ?? cabinetOuterSize(cabinet.typeId, cabinet.params)
+        const box = pieceSpan(piece.turn, outer.w, outer.d)
+        return {
+          id: piece.id,
+          x: piece.x,
+          y: piece.y,
+          lift: piece.lift,
+          turn: piece.turn,
+          w: box.w,
+          d: box.d,
+          size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
+          solids: packs.get(piece.cabinetId) ?? [],
+          solid: !isWorktopType(cabinet.typeId),
+          ...(piece.on ? { on: piece.on } : {}),
+          // With many cabinets the sizes would cover the picture: then only the picked one has them.
+          dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
+          ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
+          ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
+        }
+      }),
+    }),
+    [room, placed, cabinets, packs, sheets, sizes, tags, editOpenings],
+  )
+  const shown = useSteady(next, complete)
+  const first = useFirstLoad(!!shown && complete && (placed.length === 0 || packList.some((solids) => solids.length > 0)), texturesLoading) && !failed
+  const refreshing = !first && !failed && !complete
 
   useEffect(() => {
     const host = hostRef.current
@@ -460,32 +463,12 @@ export function RoomPhoto({
   }, [])
 
   useEffect(() => {
-    studioRef.current?.setRoom(
-      room,
-      placed.map(({ piece, cabinet }) => {
-        const outer = groupOuterSize(cabinet, cabinets) ?? cabinetOuterSize(cabinet.typeId, cabinet.params)
-        const box = pieceSpan(piece.turn, outer.w, outer.d)
-        return {
-          id: piece.id,
-          x: piece.x,
-          y: piece.y,
-          lift: piece.lift,
-          turn: piece.turn,
-          w: box.w,
-          d: box.d,
-          size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
-          solids: packs.get(piece.cabinetId) ?? [],
-          solid: !isWorktopType(cabinet.typeId),
-          ...(piece.on ? { on: piece.on } : {}),
-          // With many cabinets the sizes would cover the picture: then only the picked one has them.
-          dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
-          ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
-          ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
-        }
-      }),
-      sheets,
-    )
-  }, [room, placed, packs, sheets, sizes, tags, editOpenings])
+    studioRef.current?.setComing(complete ? null : next.placements)
+  }, [complete, next])
+
+  useEffect(() => {
+    if (shown) studioRef.current?.setRoom(shown.room, shown.placements, shown.sheets)
+  }, [shown])
 
   useEffect(() => {
     const studio = studioRef.current
@@ -546,9 +529,10 @@ export function RoomPhoto({
   const lampOn = lighting?.lamp ?? true
   const night = lighting?.night ?? false
   const blindsDown = lighting?.blinds ?? true
+  const ledOn = lighting?.led ?? true
   useEffect(() => {
-    studioRef.current?.setLighting({ lamp: lampOn, night, blinds: blindsDown })
-  }, [lampOn, night, blindsDown, ready])
+    studioRef.current?.setLighting({ lamp: lampOn, night, blinds: blindsDown, led: ledOn })
+  }, [lampOn, night, blindsDown, ledOn, ready])
 
   useEffect(() => {
     const studio = studioRef.current
@@ -776,7 +760,7 @@ export function RoomPhoto({
     )
   }, [placed])
   const nameOf = useCallback((pieceId: string) => pieceNames.get(pieceId) ?? 'шкафа', [pieceNames])
-  const notices = !failed && liveStudio ? <RoomNotices studio={liveStudio} nameOf={nameOf} /> : null
+  const notices = !failed && liveStudio ? <RoomNotices studio={liveStudio} nameOf={nameOf} fillHint={!!onMovePiece} /> : null
 
   const captures = placed.map(({ piece, cabinet }) => (
     <CabinetCapture key={piece.id} cabinet={cabinet} cabinets={cabinets} finishes={finishes} onSolids={onSolids} />
@@ -792,7 +776,8 @@ export function RoomPhoto({
         ) : (
           <div ref={hostRef} className={`${heightClass ?? 'h-full'} isolate w-full overflow-hidden rounded-md bg-[#c9d3dc]`} />
         )}
-        <Loading3D show={loading} />
+        <Loading3D show={first} />
+        <Refreshing3D show={refreshing} />
         {noticeSlot !== undefined
           ? noticeSlot && createPortal(notices, noticeSlot)
           : <div className="pointer-events-none absolute top-2 left-2 z-10">{notices}</div>}
@@ -855,7 +840,8 @@ export function RoomPhoto({
             ref={hostRef}
             className={`${heightClass ?? (tall ? 'h-[min(78vh,820px)]' : 'h-[640px]')} isolate w-full overflow-hidden rounded-sm bg-[#c9d3dc]`}
           />
-          <Loading3D show={loading} />
+          <Loading3D show={first} />
+        <Refreshing3D show={refreshing} />
           <div className="pointer-events-none absolute top-2 left-2 z-10">{notices}</div>
         </div>
       )}

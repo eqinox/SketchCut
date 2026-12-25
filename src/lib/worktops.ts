@@ -1,4 +1,5 @@
 import { parseWorktopParams, WORKTOP_TYPE_ID, type WorktopParams } from '@/lib/cabinets/worktop'
+import { isFillerType, parseFillerParams } from '@/lib/cabinets/filler'
 import { DISHWASHER_TYPE_ID } from '@/lib/cabinets/dishwasher'
 import type { WorktopItem } from '@/lib/cabinets/worktop-items'
 import { splashShape } from '@/lib/splash'
@@ -11,9 +12,11 @@ export type StandingCabinet = Standing & { cabinetId: string; typeId: string; pa
 
 export type WorktopPlan = {
   /** With a `cabinetId`: an old worktop in its new place and size. Without: a new one. */
-  lay: { cabinetId?: string; params: WorktopParams; piece: Omit<RoomPiece, 'cabinetId'> }[]
+  lay: { cabinetId?: string; typeId?: string; params: WorktopParams | Record<string, unknown>; piece: Omit<RoomPiece, 'cabinetId'> }[]
   /** Worktops whose cabinets are gone. */
   remove: string[]
+  /** Cabinets that move with it (a filler put between them and the wall). */
+  spots?: Map<string, { x: number; y: number }>
 }
 
 /**
@@ -25,7 +28,11 @@ export function planWorktops(room: RoomPlan, standing: StandingCabinet[], everyw
   if (tops.length === 0 && !everywhere) return null
   // The lower cabinet of a column carries the upper one: no worktop there, and the row beside it ends at it.
   const carries = (row: StandingCabinet) => standing.some((other) => other.on === row.id)
-  const isBase = (row: StandingCabinet) => (row.typeId === 'kitchen-base' || row.typeId === DISHWASHER_TYPE_ID) && !carries(row)
+  // The worktop goes over the board between its cabinet and the wall too.
+  const isBase = (row: StandingCabinet): boolean => {
+    if (isFillerType(row.typeId)) return standing.some((host) => host.id === parseFillerParams(row.params).by && host.typeId === 'kitchen-base' && !carries(host))
+    return (row.typeId === 'kitchen-base' || row.typeId === DISHWASHER_TYPE_ID) && !carries(row)
+  }
   const bases = standing.filter(isBase)
   const others = standing.filter((row) => !isBase(row) && row.typeId !== WORKTOP_TYPE_ID)
   const share = (top: (typeof tops)[number], over: string[]) => top.params.over.filter((id) => over.includes(id)).length

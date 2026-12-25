@@ -34,7 +34,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { graphicsQuality, makePictureDrawer, qualityPixelRatio, qualityShadowSize } from '@/lib/view3d/quality'
 import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
-import { buildCabinet, refreshMirrors, type AnimatedDoor, type AnimatedDrawer } from '@/lib/view3d/assemble'
+import { boardsToRecolor, createPulse, recolorCabinet } from '@/lib/view3d/recolor'
+import { buildCabinet, refreshMirrors, type AnimatedDoor, type AnimatedDrawer, switchLed } from '@/lib/view3d/assemble'
 import type { Disposable } from '@/lib/view3d/materials'
 import { closingDuration, closingValue, type Closing } from '@/lib/view3d/front-motion'
 
@@ -73,9 +74,13 @@ export type StudioPick = {
 
 export type CabinetStudio = {
   setContent(solids: SceneSolid[], sheets: ReadonlyMap<string, DecorSheet>): void
+  /** What `setContent` will get once its decors are ready: the boards that change colour pulse until then. */
+  setComing(solids: SceneSolid[] | null): void
   toggle(animKey: string): void
   /** Makes mirror glass see-through, to show what is fixed behind it (the light's frame and strip). */
   setSeeThroughMirrors(on: boolean): void
+  /** The light under a wall cabinet, on or off. */
+  setLed(on: boolean): void
   /**
    * One scene of the assembly film: `standing` is in place, then `motion` plays (the cabinet
    * turned, pieces arriving one batch after another, nails hammered in) and `onDone` is called.
@@ -256,6 +261,9 @@ export function mountCabinetStudio(
   controls.addEventListener('change', fitNear)
 
   const root = new Group()
+  /** What stands in `root`, when it is the whole cabinet and not a scene of the film. */
+  let whole: SceneSolid[] | null = null
+  const pulse = createPulse()
   scene.add(root)
 
   scene.add(new HemisphereLight(0xfff6ea, 0xb7b0a4, 0.35))
@@ -595,6 +603,7 @@ export function mountCabinetStudio(
       angle.now += gap * (1 - Math.exp(-delta * 7))
     }
     if (moving) applyMotion()
+    if (pulse.update(now)) invalidate(100)
     if (filmAt < filmActions.length) {
       filmElapsed += delta * filmSpeed
       while (filmAt < filmActions.length && filmElapsed >= filmActions[filmAt].seconds) {
@@ -666,6 +675,7 @@ export function mountCabinetStudio(
     return api
   }
   let seeThrough = false
+  let ledOn = true
   const applySeeThrough = () => {
     root.traverse((object) => {
       const material = (object as Mesh).material
@@ -684,6 +694,11 @@ export function mountCabinetStudio(
   const filmTotal = () => filmActions.reduce((sum, action) => sum + action.seconds, 0)
   const api: CabinetStudio = wakeOnCall({
     toggle,
+    setLed(on) {
+      ledOn = on
+      switchLed(root, on)
+      invalidate()
+    },
     setSeeThroughMirrors(on) {
       seeThrough = on
       applySeeThrough()
@@ -693,6 +708,8 @@ export function mountCabinetStudio(
     },
     setAssembly(standing, motion, all, sheets, onDone) {
       lastAssembly = [standing, motion, all, sheets, onDone]
+      pulse.stop()
+      whole = null
       const build = (list: SceneSolid[], parent: Group) =>
         buildCabinet(parent, list.filter((solid) => solid.kind !== 'dim'), sheets, anisotropy, bin, false)
       for (const item of bin) item.dispose()
@@ -898,7 +915,19 @@ export function mountCabinetStudio(
         onDone?.()
       }
     },
+    setComing(solids) {
+      if (!solids || !whole) pulse.endWait()
+      else pulse.wait(boardsToRecolor(root, whole, solids))
+    },
     setContent(solids, sheets) {
+      const changed = whole && recolorCabinet(root, whole, solids, sheets, anisotropy, bin)
+      if (changed) {
+        whole = solids
+        if (changed.length > 0) pulse.fade(changed)
+        return
+      }
+      pulse.stop()
+      whole = solids
       tagShown = false
       assemblyFramed = false
       filmActions = []
@@ -924,6 +953,7 @@ export function mountCabinetStudio(
       }
       applyMotion()
       if (seeThrough) applySeeThrough()
+      if (!ledOn) switchLed(root, false)
       frameCabinet()
     },
     setTag(text) {

@@ -37,14 +37,13 @@ import { loadSettings, saveSettings, resetSettings, type HardwareSettings } from
 import { ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-finishes'
 import { syncSheets } from '@/lib/sheet-sync'
 import { kronospanBoardByFinishId, resolveBoardFinish, withKronospanBoard } from '@/lib/kronospan-color'
-import { swapColor } from '@/lib/project-colors'
+import { tryColor, type ColorStart } from '@/lib/project-colors'
 import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
 import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { buildShoppingList, printShoppingList } from '@/lib/shopping-list'
 import type { Offer } from '@/lib/offer'
 import { projectQuote } from '@/lib/project-price'
-import { isCombinationType } from '@/lib/cabinets/compose'
 import {
   loadAssemblyTimeSettings,
   saveAssemblyTimeSettings,
@@ -617,8 +616,8 @@ function App() {
     let state = cabinetState
     for (const id of plan.remove) state = removeCabinetAndLabel(state, id, all)
     const pieces: RoomPiece[] = []
-    for (const { cabinetId, params, piece } of plan.lay) {
-      const input = { typeId: WORKTOP_TYPE_ID, params: { ...params }, quantity: 1 }
+    for (const { cabinetId, typeId, params, piece } of plan.lay) {
+      const input = { typeId: typeId ?? WORKTOP_TYPE_ID, params: { ...params }, quantity: 1 }
       if (cabinetId) {
         state = updateCabinetAndLabel(state, cabinetId, input, all)
         pieces.push({ ...piece, cabinetId })
@@ -633,7 +632,15 @@ function App() {
     setParts(state.parts)
     setEdgeBanding(state.edgeBanding)
     const own = new Set([...plan.remove, ...pieces.map((piece) => piece.cabinetId)])
-    setRoom((prev) => ({ ...prev, pieces: [...prev.pieces.filter((piece) => !own.has(piece.cabinetId)), ...pieces] }))
+    // A board to the wall is cut from the sheets, a worktop is not.
+    if (JSON.stringify(state.parts) !== JSON.stringify(cabinetState.parts)) {
+      setSheets((prev) => syncSheets(prev, state.parts, settings.boardFinishes))
+      resetPacking()
+    }
+    setRoom((prev) => ({
+      ...prev,
+      pieces: [...prev.pieces.filter((piece) => !own.has(piece.cabinetId)).map((piece) => ({ ...piece, ...plan.spots?.get(piece.id) })), ...pieces],
+    }))
   }
 
   /** Switches a cabinet off for a test, or back on: nothing is deleted. */
@@ -719,40 +726,10 @@ function App() {
   }
 
   /** Puts `to` everywhere the project uses `from`: carcasses, doors and single pieces. */
-  const handleSwapColor = (from: string, to: string) => {
-    remember()
-    let hardware = settings
-    const board = to ? kronospanBoardByFinishId(to) : undefined
-    if (board) {
-      const finishes = withKronospanBoard(settings.boardFinishes, board)
-      if (finishes !== settings.boardFinishes) {
-        hardware = { ...settings, boardFinishes: finishes }
-        setSettings(hardware)
-        saveSettings(hardware)
-        persistAccountSettings(hardware, assemblyTimeSettings)
-      }
-    }
-    let state = cabinetState
-    let count = 0
-    for (const cabinet of cabinets) {
-      if (isCombinationType(cabinet.typeId)) continue
-      const params = swapColor(cabinet.params, from, to)
-      if (!params) continue
-      state = updateCabinetAndLabel(
-        state,
-        cabinet.id,
-        { typeId: cabinet.typeId, params, quantity: cabinet.quantity },
-        { hardware, assemblyTime: assemblyTimeSettings },
-      )
-      count += 1
-    }
-    if (count === 0) return
-    setCabinets(state.cabinets)
-    setParts(state.parts)
-    setEdgeBanding(state.edgeBanding)
-    setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
-    resetPacking()
-    say(count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`)
+  const handleSwapColor = (from: string, to: string, start: ColorStart) => {
+    putLooks(tryColor(cabinets, start, from, to), [to], 'Цветът е същият.', (count) =>
+      count === 1 ? 'Цветът е сменен в 1 шкаф' : `Цветът е сменен в ${count} шкафа`,
+    )
   }
 
   /** One colour for the whole kitchen, its carcasses, its fronts, or for the worktop. */
@@ -1104,6 +1081,7 @@ function App() {
           onLayWorktops={handleLayWorktops}
           onWorktopPrice={(worktopEurPerM) => handleSaveSettings({ ...settings, worktopEurPerM })}
           onSplashPrice={(splashEurPerM) => handleSaveSettings({ ...settings, splashEurPerM })}
+          onLedProfilePrice={(ledProfileEurPerM) => handleSaveSettings({ ...settings, ledProfileEurPerM })}
           onKitchenSizes={(sizes) => {
             // Only for the next ones from the menu: nothing in the project changes.
             const next = { ...settings, ...sizes }

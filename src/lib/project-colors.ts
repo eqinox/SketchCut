@@ -1,3 +1,4 @@
+import { isFridgeType } from '@/lib/cabinets/fridge'
 import { dishwasherLegsMm, isDishwasherType } from '@/lib/cabinets/dishwasher'
 import { isWorktopType } from '@/lib/cabinets/worktop'
 import { parsePieceFinishes } from '@/lib/board-finishes'
@@ -33,7 +34,7 @@ export function colorsInUse(cabinets: CabinetInstance[]): ColorUse[] {
     return use
   }
   for (const cabinet of cabinets) {
-    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) continue
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId) || isFridgeType(cabinet.typeId)) continue
     // Only a machine between two cabinets: no board of it to colour.
     if (isDishwasherType(cabinet.typeId) && cabinet.params.builtIn !== true && dishwasherLegsMm(cabinet.params) === 0) continue
     const carcass = idOf(cabinet.params.carcassFinishId)
@@ -90,4 +91,56 @@ export function swapColor(
     changed = true
   }
   return changed ? next : null
+}
+
+/** The colours every cabinet had when the user began trying new ones for one colour, by cabinet id. */
+export type ColorStart = Record<string, Record<string, unknown>>
+
+const COLOR_FIELDS = ['carcassFinishId', 'frontFinishId', 'pieceFinishes'] as const
+
+export function colorStart(cabinets: CabinetInstance[]): ColorStart {
+  return Object.fromEntries(
+    cabinets.map((cabinet) => [cabinet.id, Object.fromEntries(COLOR_FIELDS.flatMap((key) => (cabinet.params[key] === undefined ? [] : [[key, cabinet.params[key]]])))]),
+  )
+}
+
+/** The cabinets as they are now, in the colours they had at the start. */
+export function inStartColors(cabinets: CabinetInstance[], start: ColorStart): CabinetInstance[] {
+  return cabinets.map((cabinet) => {
+    const colors = start[cabinet.id]
+    if (!colors) return cabinet
+    const params = { ...cabinet.params }
+    for (const key of COLOR_FIELDS) delete params[key]
+    return { ...cabinet, params: { ...params, ...colors } }
+  })
+}
+
+const lookKey = (params: Record<string, unknown>) =>
+  JSON.stringify([
+    idOf(params.carcassFinishId),
+    idOf(params.frontFinishId) || idOf(params.carcassFinishId),
+    Object.entries(parsePieceFinishes(params.pieceFinishes)).sort(([a], [b]) => (a < b ? -1 : 1)),
+  ])
+
+/**
+ * Every place that had `from` at the start gets `to`. Always counted from the start and not from the
+ * colour tried last: trying a colour that is also elsewhere in the project must not join the two.
+ */
+export function tryColor(cabinets: CabinetInstance[], start: ColorStart, from: string, to: string): CabinetInstance[] {
+  const before = inStartColors(cabinets, start)
+  return cabinets.map((cabinet, index) => {
+    if (isCombinationType(cabinet.typeId)) return cabinet
+    const params = swapColor(before[index]!.params, from, to) ?? before[index]!.params
+    return lookKey(params) === lookKey(cabinet.params) ? cabinet : { ...cabinet, params }
+  })
+}
+
+/** The colour now being tried in place of `from`. Null when the cabinets were recoloured some other way since. */
+export function triedColor(cabinets: CabinetInstance[], start: ColorStart, from: string): string | null {
+  if (cabinets.length !== Object.keys(start).length || cabinets.some((cabinet) => !start[cabinet.id])) return null
+  const now = new Set([from, PLAIN_BOARD, ...colorsInUse(cabinets).map((use) => use.finishId)])
+  for (const to of now) {
+    if (tryColor(cabinets, start, from, to).every((cabinet, index) => cabinet === cabinets[index])) return to
+  }
+  return null
 }

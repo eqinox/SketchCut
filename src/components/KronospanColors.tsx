@@ -294,8 +294,11 @@ function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
     return wanted.every((options) => options.some((word) => keys.some((key) => key.includes(word))))
   }
   const hits: FinishHit[] = []
-  const saved = new Set(finishes.map((finish) => finish.id))
+  // A catalogue colour stays in its place once it is saved: the list must not move while colours are tried.
+  const saved = new Map(finishes.map((finish) => [finish.id, finish]))
+  const listed = new Set(KRONOSPAN_BOARDS.map(kronospanBoardId))
   for (const finish of finishes) {
+    if (listed.has(finish.id)) continue
     if (!matches(finish.name, finish.id, finishLabel(finish))) continue
     hits.push({
       id: finish.id,
@@ -307,14 +310,14 @@ function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
   }
   for (const board of KRONOSPAN_BOARDS) {
     const id = kronospanBoardId(board)
-    if (saved.has(id)) continue
-    if (!matches(board.code, board.name, board.surfaceLabel, board.group, boardBrandName(board.brand))) continue
+    const own = saved.get(id)
+    if (!matches(board.code, board.name, board.surfaceLabel, board.group, boardBrandName(board.brand), ...(own ? [own.name] : []))) continue
     hits.push({
       id,
       label: `${boardBrandName(board.brand)} ${board.code} ${board.name}`,
-      detail: `${board.surfaceLabel} · ${kronospanPriceLabel(board.priceEur)}`,
-      color: board.color,
-      image: board.image,
+      detail: `${board.surfaceLabel} · ${kronospanPriceLabel(own ? own.sheetPriceEur : board.priceEur)}`,
+      color: own?.color ?? board.color,
+      image: own?.image ?? board.image,
     })
   }
   return hits
@@ -349,10 +352,8 @@ export function KronospanFinishSelect({
   const [query, setQuery] = useState('')
   const hits = finishHits(finishes, query)
   const shown = hits.slice(0, 40)
-  const choose = (id: string) => {
-    onChange(id)
-    setQuery('')
-  }
+  // What was found stays, so similar colours can be tried one after another.
+  const choose = onChange
   const box = light
     ? 'border-neutral-300 bg-white text-neutral-900'
     : 'border-[var(--color-border)] bg-transparent'
@@ -391,7 +392,7 @@ export function KronospanFinishSelect({
                 onClick={() => choose(hit.id)}
                 className={cn(
                   'flex w-full items-center gap-2 rounded px-1 py-1 text-left text-sm hover:bg-black/10',
-                  hit.id === value && 'font-semibold',
+                  hit.id === value && 'font-semibold ring-2 ring-current ring-inset',
                 )}
               >
                 <span
@@ -412,6 +413,11 @@ export function KronospanFinishSelect({
             <p className="px-1 py-1 text-xs opacity-70">Още {hits.length - shown.length}. Напиши по-точно.</p>
           ) : null}
         </div>
+      ) : null}
+      {query.trim() ? (
+        <button type="button" className={cn('w-full rounded-md border px-2 py-1 text-center text-xs', box)} onClick={() => setQuery('')}>
+          Скрий намерените
+        </button>
       ) : null}
       <select
         aria-label={ariaLabel}

@@ -13,7 +13,7 @@ const BACK_DARK = 0.45
 export function shadeCabinetInside(parent: Group, solids: SceneSolid[]) {
   const box = new Box3()
   for (const solid of solids) {
-    if (solid.kind !== 'box' || solid.slide || solid.metal || solid.mirrorGlass) continue
+    if (solid.kind !== 'box' || solid.slide || solid.metal || solid.glass || solid.mirrorGlass) continue
     // Drawing space: y grows down and z into the cabinet; three.js space is y up, z toward the viewer.
     box.expandByPoint(new Vector3(solid.x, -solid.y, -solid.z))
     box.expandByPoint(new Vector3(solid.x + solid.w, -(solid.y + solid.h), -(solid.z + solid.d)))
@@ -31,10 +31,12 @@ export function shadeCabinetInside(parent: Group, solids: SceneSolid[]) {
   }
   const toLocal = () => uniforms.cavityInverse.value.copy(parent.matrixWorld).invert()
 
+  const patched = new Set<Material>()
   const patch = (material: Material) => {
     const mat = material as Material & { isMeshStandardMaterial?: boolean; metalness?: number }
     if (!mat.isMeshStandardMaterial || (mat.metalness ?? 0) > 0.5 || mat.userData.cavity) return
     mat.userData.cavity = true
+    patched.add(material)
     mat.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
       Object.assign(shader.uniforms, uniforms)
       shader.vertexShader = shader.vertexShader
@@ -72,7 +74,8 @@ export function shadeCabinetInside(parent: Group, solids: SceneSolid[]) {
     if (!mesh.isMesh) return
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     materials.forEach(patch)
-    if (materials.some((material) => material.userData.cavity)) {
+    // Only what was shaded now: after a board is repainted the others keep their own.
+    if (materials.some((material) => patched.has(material))) {
       // The cabinet may stand anywhere in the room and turn: its own frame, every frame.
       mesh.onBeforeRender = toLocal
     }

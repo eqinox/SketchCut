@@ -8,7 +8,7 @@ import type { RoomStudio } from '@/lib/view3d/room-photo'
  * What the 3D room has to say, over the picture: which doors and drawers will run into something
  * (a tap on a line shows it), what just stopped a front, and the way back from a handle.
  */
-export function RoomNotices({ studio, nameOf }: { studio: RoomStudio; nameOf: (pieceId: string) => string }) {
+export function RoomNotices({ studio, nameOf, fillHint = false }: { studio: RoomStudio; nameOf: (pieceId: string) => string; /** The cabinets can be changed here: say what helps. */ fillHint?: boolean }) {
   const [knocks, setKnocks] = useState<Knock[]>(() => studio.knocks())
   const [open, setOpen] = useState(false)
   const [stop, setStop] = useState('')
@@ -88,6 +88,9 @@ export function RoomNotices({ studio, nameOf }: { studio: RoomStudio; nameOf: (p
             ))}
           </ul>
           <p className="mt-2 text-xs text-neutral-500">Натисни ред, за да го видиш в 3D.</p>
+          {fillHint && notes.some((note) => note.atWall) && (
+            <p className="mt-1 text-xs text-neutral-700">За врата, която опира в стената или в перваза: избери шкафа → „Размери“ → „Парче до стената“.</p>
+          )}
         </div>
       )}
       {stop && (

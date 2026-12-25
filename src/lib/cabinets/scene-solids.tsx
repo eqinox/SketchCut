@@ -75,6 +75,15 @@ export type SceneSolid =
       number?: number
       /** Edged ends of the door: x0 its left, y0 its top, z0 its outer face, as it stands closed. */
       bands?: EdgeBand[]
+      /** The door of an appliance: no part of the cabinet's own work. */
+      appliance?: boolean
+      /** Dark glass or steel instead of a board. */
+      glass?: boolean
+      metal?: boolean
+      /** A steel bar to pull it by: along the top edge, or upright at the free side. */
+      bar?: 'flat' | 'upright'
+      /** An upright bar at this end of the door instead of halfway up. */
+      barAt?: 'top' | 'bottom'
       /** Soft-closing hinges: the door slows down at the end. Missing is plain hinges. */
       soft?: boolean
     }
@@ -103,6 +112,8 @@ export type SceneSolid =
        */
       kind: 'glow'
       key: string
+      /** A strip under a cabinet instead: (x, y, w) is the strip, z the wall behind it, h how far down the wall it shines. Always lit. */
+      under?: boolean
       x: number
       y: number
       z: number

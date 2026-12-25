@@ -153,10 +153,18 @@ export function SettingsDialog({
   const [bottleMinutes, setBottleMinutes] = useState('')
   const [washerFrontMinutes, setWasherFrontMinutes] = useState('')
   const [endLegMinutes, setEndLegMinutes] = useState('')
+  const [fillerMinutes, setFillerMinutes] = useState('')
+  const [hoodMinutes, setHoodMinutes] = useState('')
+  const [ovenMinutes, setOvenMinutes] = useState('')
+  const [microwaveMinutes, setMicrowaveMinutes] = useState('')
+  const [fridgeMinutes, setFridgeMinutes] = useState('')
+  const [fridgeInMinutes, setFridgeInMinutes] = useState('')
+  const [ledMinutes, setLedMinutes] = useState('')
   const [mirrorPerM2, setMirrorPerM2] = useState('')
   const [mirrorEdge, setMirrorEdge] = useState('')
   const [mirrorSilicone, setMirrorSilicone] = useState('')
   const [ledStrip, setLedStrip] = useState('')
+  const [ledProfile, setLedProfile] = useState('')
   const [ledDriver, setLedDriver] = useState('')
   const [ledSwitch, setLedSwitch] = useState('')
   const [clothesRailPrice, setClothesRailPrice] = useState('')
@@ -273,6 +281,7 @@ export function SettingsDialog({
     setMirrorEdge(String(s.mirrorEdgeEurPerM))
     setMirrorSilicone(String(s.mirrorSiliconeEur))
     setLedStrip(String(s.ledStripEurPerM))
+    setLedProfile(String(s.ledProfileEurPerM ?? 0))
     setLedDriver(String(s.ledDriverEur))
     setLedSwitch(String(s.ledSwitchEur))
     setClothesRailPrice(String(s.clothesRailEurPerM))
@@ -321,6 +330,13 @@ export function SettingsDialog({
     setBottleMinutes(String(s.installBottlePulloutMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes))
     setWasherFrontMinutes(String(s.installDishwasherFrontMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes))
     setEndLegMinutes(String(s.installEndLegMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes))
+    setHoodMinutes(String(s.installHoodMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHoodMinutes))
+    setOvenMinutes(String(s.installOvenMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installOvenMinutes))
+    setMicrowaveMinutes(String(s.installMicrowaveMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installMicrowaveMinutes))
+    setFridgeMinutes(String(s.installFridgeMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeMinutes))
+    setFridgeInMinutes(String(s.installFridgeInMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeInMinutes))
+    setFillerMinutes(String(s.installFillerMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFillerMinutes))
+    setLedMinutes(String(s.installLedMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes))
     setPrepareWallSides(String(s.prepareWallSidesMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes))
     setAssembleWallCarcass(String(s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes))
     setShelfPinDeepMinDepth(String(s.shelfPinDeepMinDepthMm ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.shelfPinDeepMinDepthMm))
@@ -414,6 +430,7 @@ export function SettingsDialog({
       mirrorEdgeEurPerM: Math.max(0, parseFloat(mirrorEdge) || 0),
       mirrorSiliconeEur: Math.max(0, parseFloat(mirrorSilicone) || 0),
       ledStripEurPerM: Math.max(0, parseFloat(ledStrip) || 0),
+      ledProfileEurPerM: Math.max(0, parseFloat(ledProfile) || 0),
       ledDriverEur: Math.max(0, parseFloat(ledDriver) || 0),
       ledSwitchEur: Math.max(0, parseFloat(ledSwitch) || 0),
       slidingHandleEurPerM: DEFAULT_HARDWARE_SETTINGS.slidingHandleEurPerM,
@@ -490,6 +507,13 @@ export function SettingsDialog({
       installBottlePulloutMinutes: parseFloat(bottleMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes,
       installDishwasherFrontMinutes: parseFloat(washerFrontMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes,
       installEndLegMinutes: parseFloat(endLegMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes,
+      installHoodMinutes: parseFloat(hoodMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installHoodMinutes,
+      installOvenMinutes: parseFloat(ovenMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installOvenMinutes,
+      installMicrowaveMinutes: parseFloat(microwaveMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installMicrowaveMinutes,
+      installFridgeMinutes: parseFloat(fridgeMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeMinutes,
+      installFridgeInMinutes: parseFloat(fridgeInMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeInMinutes,
+      installFillerMinutes: parseFloat(fillerMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFillerMinutes,
+      installLedMinutes: parseFloat(ledMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes,
       prepareWallSidesMinutes: parseFloat(prepareWallSides) || DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes,
       assembleWallCarcassMinutes: parseFloat(assembleWallCarcass) || DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
       backSmallMinutes: parseFloat(backSmall) || DEFAULT_ASSEMBLY_TIME_SETTINGS.backSmallMinutes,
@@ -866,15 +890,17 @@ export function SettingsDialog({
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
                 Цената е лицето по квадратния метър. Полираният кант е обиколката по метъра. Слагането на едно огледало е {MIRROR_FIT_MINUTES} мин и една бутилка силикон.
               </p>
-              <h4 className="mt-4 text-sm font-medium">Осветление отзад (ореол)</h4>
+              <h4 className="mt-4 text-sm font-medium">LED осветление (огледала и горни кухненски шкафове)</h4>
               <Label htmlFor="led-strip" className="mt-2">LED лента (€/м)</Label>
               <Input id="led-strip" type="number" step="0.01" min="0" value={ledStrip} onChange={(e) => setLedStrip(e.target.value)} />
+              <Label htmlFor="led-profile" className="mt-3">Лайсна с капачка (€/м)</Label>
+              <Input id="led-profile" type="number" step="0.01" min="0" value={ledProfile} onChange={(e) => setLedProfile(e.target.value)} />
               <Label htmlFor="led-driver" className="mt-3">Захранване / трафо (€/бр.)</Label>
               <Input id="led-driver" type="number" step="0.01" min="0" value={ledDriver} onChange={(e) => setLedDriver(e.target.value)} />
               <Label htmlFor="led-switch" className="mt-3">Ключ (€/бр.)</Label>
               <Input id="led-switch" type="number" step="0.01" min="0" value={ledSwitch} onChange={(e) => setLedSwitch(e.target.value)} />
               <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                Лентата върви отзад по обиколката на огледалото, на 4 см навътре от ръба. На огледало: 1 захранване и 1 ключ.
+                Лентата върви отзад по обиколката на огледалото, на 4 см навътре от ръба. На огледало: 1 захранване и 1 ключ. Под горните кухненски шкафове лентата е в лайсна с капачка, 1 захранване и 1 ключ за всички.
               </p>
             </div>
             <div className="rounded-md border border-[var(--color-border)] p-4">
@@ -1615,6 +1641,41 @@ export function SettingsDialog({
                     <Label htmlFor="end-leg-minutes">Крак до миялна (минути)</Label>
                     <Input id="end-leg-minutes" type="number" step="1" min="0" value={endLegMinutes} onChange={(e) => setEndLegMinutes(e.target.value)} />
                     <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на един крак под края на плота.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="hood-minutes">Абсорбатор (минути)</Label>
+                    <Input id="hood-minutes" type="number" step="1" min="0" value={hoodMinutes} onChange={(e) => setHoodMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане под горния шкаф, заедно с тръбата.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="oven-minutes">Фурна (минути)</Label>
+                    <Input id="oven-minutes" type="number" step="1" min="0" value={ovenMinutes} onChange={(e) => setOvenMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на фурната на клиента в мястото ѝ. Самите уреди не са в цената.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="microwave-minutes">Микровълнова (минути)</Label>
+                    <Input id="microwave-minutes" type="number" step="1" min="0" value={microwaveMinutes} onChange={(e) => setMicrowaveMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на микровълновата в мястото ѝ.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="fridge-minutes">Хладилник, стоящ (минути)</Label>
+                    <Input id="fridge-minutes" type="number" step="1" min="0" value={fridgeMinutes} onChange={(e) => setFridgeMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на място и нивелиране.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="fridgeIn-minutes">Хладилник за вграждане (минути)</Label>
+                    <Input id="fridgeIn-minutes" type="number" step="1" min="0" value={fridgeInMinutes} onChange={(e) => setFridgeInMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане в шкафа и връзване на вратата.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="filler-minutes">Парче до стената (минути)</Label>
+                    <Input id="filler-minutes" type="number" step="1" min="0" value={fillerMinutes} onChange={(e) => setFillerMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Нагласяване по стената и хващане за шкафа.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="led-minutes">Лед под горен шкаф (минути)</Label>
+                    <Input id="led-minutes" type="number" step="1" min="0" value={ledMinutes} onChange={(e) => setLedMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Лайсната, лентата и капачката под един шкаф, с кабела.</p>
                   </div>
                   <div>
                     <Label htmlFor="front-fascia">Бленда надолу за мивка (минути)</Label>

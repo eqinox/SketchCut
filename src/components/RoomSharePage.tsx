@@ -27,6 +27,8 @@ import { formatEur } from '@/lib/cabinets'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { isWorktopType } from '@/lib/cabinets/worktop'
+import { isFridgeType } from '@/lib/cabinets/fridge'
+import { hasWallLed } from '@/lib/room-led'
 import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
 import {
   KRONOSPAN_BOARDS,
@@ -154,7 +156,7 @@ function usesText(use: ColorUse): string {
 function usualHandle(cabinets: CabinetInstance[]): PullSku | null {
   const counts = new Map<PullSku, number>()
   for (const cabinet of cabinets) {
-    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId)) continue
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId) || isFridgeType(cabinet.typeId)) continue
     const sku = pullChoiceFrom(cabinet.params).skuFor('')
     counts.set(sku, (counts.get(sku) ?? 0) + 1)
   }
@@ -206,6 +208,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
 
   const [walk, setWalk] = useState(true)
   const [lampOn, setLampOn] = useState(true)
+  const [ledOn, setLedOn] = useState(true)
+  const hasLed = cabinets.some(hasWallLed)
   // A new quality builds the 3D room again from the start.
   const graphics = useGraphicsQuality()
   const [night, setNight] = useState(false)
@@ -254,7 +258,9 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       const cabinet = cabinets.find((row) => row.id === piece.cabinetId)
       // Only the kind of cabinet for the client („Нощно шкафче“), not its width.
       const name = cabinet ? (isCombinationType(cabinet.typeId) ? 'Комбинация' : (getCabinetType(cabinet.typeId)?.name ?? cabinet.name)) : ''
-      tags[piece.cabinetId] = name ? `${name} · ${formatEur(eur)}` : formatEur(eur)
+      // The client buys the fridge: this is only the price for putting it in place.
+      const what = cabinet && isFridgeType(cabinet.typeId) ? `${name}, само слагане` : name
+      tags[piece.cabinetId] = name ? `${what} · ${formatEur(eur)}` : formatEur(eur)
     }
     return tags
   }, [cabinetPrices, share.room.pieces, cabinets])
@@ -386,6 +392,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         <BarButton wide on={lampOn} label="Лампа" title="Лампата на тавана (L)" onClick={() => setLampOn((on) => !on)}>
           {lampOn ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
         </BarButton>
+        {hasLed && (
+          <BarButton wide on={ledOn} label="Лед" title="Лед осветлението под горните шкафове" onClick={() => setLedOn((on) => !on)}>
+            {ledOn ? <Lightbulb className="h-4 w-4" /> : <LightbulbOff className="h-4 w-4" />}
+          </BarButton>
+        )}
         <BarButton wide on={!night} label={night ? 'Нощ' : 'Ден'} title="Ден или нощ навън (N)" onClick={() => setNight((on) => !on)}>
           {night ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
         </BarButton>
@@ -698,7 +709,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
           finishes={finishes}
           bare
           heightClass="h-full"
-          lighting={{ lamp: lampOn, night, blinds: blindsDown }}
+          lighting={{ lamp: lampOn, night, blinds: blindsDown, led: ledOn }}
           walk={walk}
           sizes={false}
           photoButton={false}

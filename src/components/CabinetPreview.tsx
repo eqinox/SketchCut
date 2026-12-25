@@ -70,6 +70,12 @@ import { WorktopSolid } from '@/components/WorktopSolid'
 import { isWorktopType, parseWorktopParams } from '@/lib/cabinets/worktop'
 import { isDishwasherType } from '@/lib/cabinets/dishwasher'
 import { DishwasherSolid } from '@/components/DishwasherSolid'
+import { HoodSolid } from '@/components/HoodSolid'
+import { ApplianceSolids, FridgeSolid } from '@/components/ApplianceSolid'
+import { isFridgeType } from '@/lib/cabinets/fridge'
+import { FillerSolid } from '@/components/FillerSolid'
+import { isFillerType } from '@/lib/cabinets/filler'
+import { wallLedLength } from '@/lib/cabinets/kitchen-wall'
 import {
   DRAWER_FILLER_FRONT_SETBACK_MM,
   doorRowHingeLines,
@@ -750,6 +756,9 @@ function WithDecor({
   return <DecorTextureProvider entries={entries}>{children}</DecorTextureProvider>
 }
 
+/** How far down the wall the light under a wall cabinet is seen: about to the worktop. */
+const LED_REACH_MM = 590
+
 /** Hands a mirror's halo light to the 3D picture. Draws nothing in the drawing itself. */
 function GlowCapture({ solid }: { solid: Extract<SceneSolid, { kind: 'glow' }> }) {
   useCaptureSolid(solid)
@@ -832,12 +841,21 @@ function haloParts(
   return parts
 }
 
+/** The appliances in the cabinet's places, for the front view that knows where those are. */
+const AppliancesContext = React.createContext<{ typeId: string; params: Record<string, unknown> } | null>(null)
+
+function PlacedAppliances(at: { layout: InteriorLayout; floor: number; front: number; depth: number }) {
+  const own = React.useContext(AppliancesContext)
+  return own ? <ApplianceSolids typeId={own.typeId} params={own.params} {...at} /> : null
+}
+
 /** Single 3D front view with depth extending to the right. */
 export function CabinetPreview(props: CabinetPreviewProps) {
   const pictured = props.drawStyle === 'color' || props.drawStyle === 'model' || props.captureSolids === true
   const piecePaint = paintForPieceFinishes(props.params.pieceFinishes, props.finishes ?? [])
   return (
     <PieceColorContext.Provider value={pictured ? piecePaint.colors : {}}>
+    <AppliancesContext.Provider value={props.params.appliances ? { typeId: props.typeId ?? 'kitchen-base', params: props.params } : null}>
     <DoorMirrorContext.Provider value={parseMirrorSpec(props.params.doorMirror)}>
     <DoorHingeContext.Provider value={parseDoorHinges(props.params.doorHinges)}>
     <DrawerFillerContext.Provider
@@ -868,6 +886,7 @@ export function CabinetPreview(props: CabinetPreviewProps) {
     </DrawerFillerContext.Provider>
     </DoorHingeContext.Provider>
     </DoorMirrorContext.Provider>
+    </AppliancesContext.Provider>
     </PieceColorContext.Provider>
   )
 }
@@ -948,6 +967,14 @@ function CabinetPreviewView({
       </WithDecor>
     )
   }
+  if (isFillerType(typeId)) {
+    return (
+      <WithDecor entries={textureEntries}>
+        <FillerSolid params={drawnParams} />
+      </WithDecor>
+    )
+  }
+  if (isFridgeType(typeId)) return <FridgeSolid params={params} />
   if (isWorktopType(typeId)) return <WorktopSolid params={parseWorktopParams(params)} />
   if (typeId === 'kitchen-wall') {
     return (
@@ -3883,6 +3910,7 @@ function Front3DView({
       )}
       </>
       )}
+      <PlacedAppliances layout={layout} floor={innerFloorY} front={0} depth={D} />
     </SketchSvg>
     </PlacedSketch>
   )
@@ -4113,6 +4141,11 @@ function WallFront3DView({
       {bottomHole && (
         <PanelHoleMark x={T} y={innerFloorY} z={0} w={m.bottomW} d={D} hole={bottomHole} cam={view} />
       )}
+      {p.hasHood && <HoodSolid p={p} top={topY} floor={floor} depth={D} />}
+      {p.led && wallLedLength(p) > 0 && (
+        // In front of the splashback, which is 10 mm thick.
+        <GlowCapture solid={{ kind: 'glow', key: 'led-under', under: true, x: 0, y: floor, z: D - 11, w: W, h: LED_REACH_MM, color: MIRROR_HALO_COLOR[p.led] }} />
+      )}
 
       {layout.columns.map((_, i) => (
         <g key={`bay-${i}`}>
@@ -4291,6 +4324,7 @@ function WallFront3DView({
       )}
       </>
       )}
+      <PlacedAppliances layout={layout} floor={innerFloorY} front={0} depth={D} />
     </SketchSvg>
     </PlacedSketch>
   )
@@ -5790,6 +5824,7 @@ function PlinthBoxFront3DView({
       )}
       </>
       )}
+      <PlacedAppliances layout={layout} floor={innerFloorY} front={zSide} depth={m.sideD} />
     </SketchSvg>
     </PlacedSketch>
   )

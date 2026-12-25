@@ -4,7 +4,7 @@ import { KronospanColorGrid, KronospanFinishSelect } from '@/components/Kronospa
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur, type CabinetInstance } from '@/lib/cabinets'
 import { kronospanBoardId, kronospanCodeFromFinish, resolveBoardFinish } from '@/lib/kronospan-color'
-import { colorsInUse, PLAIN_BOARD, type ColorUse } from '@/lib/project-colors'
+import { colorsInUse, colorStart, inStartColors, PLAIN_BOARD, triedColor, type ColorStart, type ColorUse } from '@/lib/project-colors'
 
 function cabinetsWord(n: number): string {
   return n === 1 ? '1 шкаф' : `${n} шкафа`
@@ -21,6 +21,7 @@ function usesText(use: ColorUse): string {
 /**
  * The colours the whole project is made of, numbered. Changing one puts the new colour on every
  * carcass, door and single piece that had the old one, and shows what that does to the price.
+ * The list stays open while colours are tried, and each row keeps the places it had at the start.
  */
 export function ProjectColors({
   cabinets,
@@ -31,18 +32,20 @@ export function ProjectColors({
   cabinets: CabinetInstance[]
   finishes: BoardFinish[]
   priceEur: number | null
-  onSwap: (from: string, to: string) => void
+  onSwap: (from: string, to: string, start: ColorStart) => void
 }) {
-  const uses = colorsInUse(cabinets)
-  const [open, setOpen] = useState<string | null>(null)
-  // The price before the last change, so the difference can be read off.
+  const [trial, setTrial] = useState<{ from: string; start: ColorStart; priceEur: number | null } | null>(null)
+  const tried = trial ? triedColor(cabinets, trial.start, trial.from) : null
+  // Recoloured some other way meanwhile: the rows are counted anew.
+  const open = trial && tried !== null ? trial.from : null
+  const uses = colorsInUse(trial && tried !== null ? inStartColors(cabinets, trial.start) : cabinets)
+  // The price before the colours tried last, so the difference can be read off.
   const [before, setBefore] = useState<number | null>(null)
 
-  const swap = (from: string, to: string) => {
-    if (from === to) return
-    setBefore(priceEur)
-    onSwap(from, to)
-    setOpen(null)
+  const swap = (to: string) => {
+    if (!trial || to === tried) return
+    setBefore(trial.priceEur)
+    onSwap(trial.from, to, trial.start)
   }
 
   if (uses.length === 0) {
@@ -71,9 +74,10 @@ export function ProjectColors({
       </p>
       <ul className="flex flex-col gap-2">
         {uses.map((use, index) => {
-          const finish = use.finishId ? resolveBoardFinish(finishes, use.finishId) : undefined
-          const name = use.finishId === PLAIN_BOARD ? 'Обикновена плоча' : (finish?.name ?? use.finishId)
           const isOpen = open === use.finishId
+          const current = isOpen && tried !== null ? tried : use.finishId
+          const finish = current ? resolveBoardFinish(finishes, current) : undefined
+          const name = current === PLAIN_BOARD ? 'Обикновена плоча' : (finish?.name ?? current)
           return (
             <li key={use.finishId || 'plain'} className="rounded-md border border-[var(--color-border)] p-2">
               <div className="flex items-center gap-2">
@@ -96,7 +100,7 @@ export function ProjectColors({
                   variant={isOpen ? 'default' : 'outline'}
                   aria-expanded={isOpen}
                   aria-label={`Смени цвят ${index + 1}`}
-                  onClick={() => setOpen(isOpen ? null : use.finishId)}
+                  onClick={() => setTrial(isOpen ? null : { from: use.finishId, start: colorStart(cabinets), priceEur })}
                 >
                   {isOpen ? 'Затвори' : 'Смени'}
                 </Button>
@@ -106,17 +110,17 @@ export function ProjectColors({
                   {/* PLAIN_BOARD is the empty choice at the top of the list. */}
                   <KronospanFinishSelect
                     ariaLabel={`Нов цвят вместо цвят ${index + 1}`}
-                    value={use.finishId}
-                    onChange={(id) => swap(use.finishId, id)}
+                    value={current}
+                    onChange={swap}
                     finishes={finishes}
                     emptyLabel="Обикновена плоча"
                   />
                   <div className="max-h-72 overflow-y-auto rounded border border-[var(--color-border)] p-1.5">
                     <KronospanColorGrid
                       finishes={finishes}
-                      selectedCode={kronospanCodeFromFinish({ id: use.finishId })}
-                      selectedId={use.finishId}
-                      onPick={(board) => swap(use.finishId, kronospanBoardId(board))}
+                      selectedCode={kronospanCodeFromFinish({ id: current })}
+                      selectedId={current}
+                      onPick={(board) => swap(kronospanBoardId(board))}
                     />
                   </div>
                 </div>

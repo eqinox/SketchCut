@@ -4,7 +4,7 @@ import { KronospanColorGrid, KronospanFinishSelect } from '@/components/Kronospa
 import type { BoardFinish } from '@/lib/board-finishes'
 import { kronospanBoardId, kronospanCodeFromFinish, resolveBoardFinish } from '@/lib/kronospan-color'
 
-/** One colour with its name; „Смени“ opens the list of the entered colours. */
+/** One colour with its name; „Смени“ opens the list of colours. It stays open, to try one after another. */
 export function ColorRow({
   label,
   value,
@@ -12,6 +12,8 @@ export function ColorRow({
   finishes,
   plain,
   plainColor,
+  scope = '',
+  plainNote,
   onPick,
 }: {
   label: string
@@ -23,14 +25,22 @@ export function ColorRow({
   /** What '' is called and how it looks. */
   plain: string
   plainColor: string
-  onPick: (finishId: string) => void
+  /** Which cabinets the row is about. Another choice of them leaves the list open. */
+  scope?: string
+  /** Said in the open list when it was opened on the plain colour. */
+  plainNote?: string
+  /** `was`: the colour when the list was opened. */
+  onPick: (finishId: string, was: string) => void
 }) {
-  const [open, setOpen] = useState(false)
-  const finish = value ? resolveBoardFinish(finishes, value) : undefined
-  const pick = (id: string) => {
-    onPick(id)
-    setOpen(false)
+  const [was, setWas] = useState<string | null>(null)
+  const [ofScope, setOfScope] = useState(scope)
+  if (ofScope !== scope) {
+    setOfScope(scope)
+    if (was !== null) setWas(value)
   }
+  const open = was !== null
+  const finish = value ? resolveBoardFinish(finishes, value) : undefined
+  const pick = (id: string) => onPick(id, was ?? value)
   return (
     <div className="w-full rounded-md border border-[var(--color-border)] p-2 text-sm">
       <div className="flex items-center gap-2">
@@ -45,12 +55,13 @@ export function ColorRow({
           <p className="font-medium">{label}</p>
           <p className="text-xs text-[var(--color-muted-foreground)]">{mixed ? 'Различни цветове' : value ? (finish?.name ?? value) : plain}</p>
         </div>
-        <Button type="button" size="sm" variant={open ? 'default' : 'outline'} aria-expanded={open} aria-label={`Смени: ${label}`} onClick={() => setOpen(!open)}>
+        <Button type="button" size="sm" variant={open ? 'default' : 'outline'} aria-expanded={open} aria-label={`Смени: ${label}`} onClick={() => setWas(open ? null : value)}>
           {open ? 'Затвори' : 'Смени'}
         </Button>
       </div>
       {open && (
         <div className="mt-2 flex flex-col gap-2">
+          {plainNote && was === '' && <p className="text-xs text-[var(--color-muted-foreground)]">{plainNote}</p>}
           <KronospanFinishSelect ariaLabel={`Нов цвят: ${label}`} value={mixed ? null : value} placeholder="Избери цвят" onChange={pick} finishes={finishes} emptyLabel={plain} />
           <div className="max-h-72 overflow-y-auto rounded border border-[var(--color-border)] p-1.5">
             <KronospanColorGrid

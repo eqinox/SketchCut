@@ -126,6 +126,7 @@ export {
   DEFAULT_HOOD_DIAMETER_MM,
   DEFAULT_HOOD_RECT_W_MM,
   DEFAULT_HOOD_RECT_D_MM,
+  DEFAULT_HOOD_HEIGHT_MM,
   parseKitchenWallParams,
   wallBottomHole,
   wallShelfHole,

@@ -1,5 +1,6 @@
 import { generateCabinet } from '@/lib/cabinets'
 import { DISHWASHER_TYPE_ID } from '@/lib/cabinets/dishwasher'
+import { appliancePlaces } from '@/lib/cabinets/appliances'
 import { itemSize, sinkBowl, type WorktopHob, type WorktopItem, type WorktopSink } from '@/lib/cabinets/worktop-items'
 import type { RoomPiece } from '@/lib/room'
 import type { Standing } from '@/lib/room-place'
@@ -88,9 +89,11 @@ export function movedItem(seat: TopSeat, under: Standing[], items: WorktopItem[]
 const hasDrawers = (base: StandingCabinet) =>
   base.typeId !== DISHWASHER_TYPE_ID && generateCabinet(base.typeId, base.params).panels.some((panel) => panel.role === 'drawer-front')
 
+const hasAppliance = (base: StandingCabinet) => !!base.params.appliances && appliancePlaces(base.typeId, base.params).some((place) => place.kind)
+
 /**
  * Where a new hob or sink goes (`over`: only over this cabinet). A sink looks for a cabinet with
- * room for the bowl and no drawers, first one with nothing in it; neither goes over a dishwasher.
+ * room for the bowl and no drawers, first one with nothing in it; a hob goes over the oven. Neither goes over a dishwasher.
  */
 export function placeItem(
   seat: TopSeat,
@@ -110,6 +113,7 @@ export function placeItem(
     if (base.params.bottlePullout === true) bad += 20
     if (widthOf(seat, base) < inside + 2 * SIDE_MM) bad += 10
     if (taken.some((item) => item.on === base.id)) bad += 8
+    if (hasAppliance(base)) bad += what.kind === 'sink' ? 20 : -15
     if (what.kind === 'sink') {
       if (hasDrawers(base)) bad += 6
       if (base.params.hasBack !== false) bad += 2
@@ -153,6 +157,7 @@ export function itemWarnings(seat: TopSeat, under: StandingCabinet[], items: Wor
   if (met.some((base) => base.typeId === DISHWASHER_TYPE_ID)) out.push(`${name} са над миялната машина.`.replace('Коритото са', 'Коритото е'))
   if (item.kind === 'sink') {
     if (met.some((base) => base.params.bottlePullout === true)) out.push('Коритото е над шкафа за бутилки.')
+    if (met.some(hasAppliance)) out.push('Коритото е над фурната.')
     if (met.some(hasDrawers)) out.push('Под коритото има чекмеджета: горното ще опре в него.')
     const onSide = met.some((base) => {
       const mid = middleOf(seat, base)

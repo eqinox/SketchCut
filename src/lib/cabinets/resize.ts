@@ -19,6 +19,8 @@ import { mergeKneePartitions, parseVanityParams, vanityKneeError, vanityOpening,
 import { parseWardrobeParams } from './wardrobe'
 import { isWorktopType } from './worktop'
 import { dishwasherError, isDishwasherType } from './dishwasher'
+import { isFillerType } from './filler'
+import { fridgeError, isFridgeType } from './fridge'
 import {
   allDrawerFrontHeights,
   frontStackOpeningHeight,
@@ -109,7 +111,7 @@ function filledParams(typeId: string, raw: Params) {
 function measured(
   typeId: string,
   raw: Params,
-): { error: string | null; opening: number; bottom: number; zoneOpenings: Map<string, number> } {
+): { error: string | null; opening: number; bottom: number; zoneOpenings: Map<string, number>; layout?: InteriorLayout; depth?: number } {
   if (typeId === 'bed') return { error: bedError(parseBedParams(raw)), opening: 0, bottom: 0, zoneOpenings: new Map() }
   const base = typeId === 'kitchen-base' ? parseKitchenBaseParams(raw) : null
   const wall = typeId === 'kitchen-wall' ? parseKitchenWallParams(raw) : null
@@ -165,13 +167,34 @@ function measured(
   const zoneOpenings = new Map(
     layout.zones.map((zone) => [zone.id, zoneStackOpeningHeight(zone, inset.drawers === true, inset.doors === true)]),
   )
-  return { error, opening, bottom, zoneOpenings }
+  return { error, opening, bottom, zoneOpenings, layout, depth: m ? m.sideD : params.depth }
+}
+
+/** A compartment as an appliance sees it: its clear size, `open` with no door before it, `taken` by shelves or drawers. */
+export type AppliancePlace = { id: string; label: string; w: number; h: number; d: number; open: boolean; taken: boolean }
+
+/** The compartments of a kitchen cabinet or a box, from the bottom up. Other types hold no appliances. */
+export function appliancePlace(typeId: string, params: Params): AppliancePlace[] {
+  if (typeId !== 'kitchen-base' && typeId !== 'kitchen-wall' && typeId !== 'box') return []
+  const { layout, depth = 0 } = measured(typeId, params)
+  if (!layout || layout.error) return []
+  const full = layout.fullDrawerFrontHeights.some((h) => h > 0) || params.bottlePullout === true
+  return layout.zones.map((zone) => ({
+    id: zone.id,
+    label: zone.label,
+    w: zone.innerW,
+    h: zone.innerH,
+    d: depth,
+    open: zone.doorCount === 0 && layout.fullDoorCount === 0,
+    taken: full || zone.drawerFrontHeights.some((h) => h > 0) || zone.movable.length > 0 || zone.rails.length > 0,
+  }))
 }
 
 /** Whether the cabinet can be made as it is. */
 export function cabinetError(typeId: string, params: Params): string | null {
-  if (isCombinationType(typeId) || isWorktopType(typeId)) return null
+  if (isCombinationType(typeId) || isWorktopType(typeId) || isFillerType(typeId)) return null
   if (isDishwasherType(typeId)) return dishwasherError(params)
+  if (isFridgeType(typeId)) return fridgeError(params)
   return measured(typeId, params).error
 }
 
@@ -184,6 +207,11 @@ export function cabinetZones(typeId: string, params: Params): string[] {
 export function evenDrawerFronts(typeId: string, params: Params, count: number): number[] {
   const m = measured(typeId, params)
   return equalDrawerFrontHeights(m.opening, count, m.bottom)
+}
+
+/** The same for one compartment. */
+export function zoneDrawerFronts(typeId: string, params: Params, zoneId: string, count: number): number[] {
+  return equalDrawerFrontHeights(measured(typeId, params).zoneOpenings.get(zoneId) ?? 0, count)
 }
 
 /** A stack of drawer fronts made `by` mm taller (or lower), shared out in proportion. */
@@ -234,9 +262,9 @@ export function resizeCabinet(typeId: string, params: Params, to: Partial<Cabine
     return error ? { error } : { params: out }
   }
   const out: Params = { ...params, width: next.w, height: next.h, depth: next.d }
-  if (isWorktopType(typeId)) return { params: out }
-  if (isDishwasherType(typeId)) {
-    const error = dishwasherError(out)
+  if (isWorktopType(typeId) || isFillerType(typeId)) return { params: out }
+  if (isDishwasherType(typeId) || isFridgeType(typeId)) {
+    const error = isFridgeType(typeId) ? fridgeError(out) : dishwasherError(out)
     return error ? { error } : { params: out }
   }
   if (typeId === 'vanity') {

@@ -267,6 +267,27 @@ export interface AssemblyTimeSettings {
   /** Standing and fixing one leg under the worktop beside a dishwasher (minutes). */
   installEndLegMinutes: number
 
+  /** Fitting a cooker hood under a wall cabinet, with its pipe (minutes). */
+  installHoodMinutes: number
+
+  /** Fitting a built-in oven in its place (minutes). */
+  installOvenMinutes: number
+
+  /** Fitting a built-in microwave in its place (minutes). */
+  installMicrowaveMinutes: number
+
+  /** Putting a standing fridge in its place (minutes). */
+  installFridgeMinutes: number
+
+  /** Fitting a fridge in a cabinet and tying the door to its own (minutes). */
+  installFridgeInMinutes: number
+
+  /** Fitting the board between a cabinet and the wall (minutes). */
+  installFillerMinutes: number
+
+  /** An LED strip stuck under the back edge of one wall cabinet, with its cable (minutes). */
+  installLedMinutes: number
+
   /** Preparing both sides of a wall cabinet before carcass assembly (minutes). */
   prepareWallSidesMinutes: number
 
@@ -385,6 +406,13 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installBottlePulloutMinutes: 40,
   installDishwasherFrontMinutes: 20,
   installEndLegMinutes: 10,
+  installHoodMinutes: 60,
+  installOvenMinutes: 30,
+  installMicrowaveMinutes: 20,
+  installFridgeMinutes: 20,
+  installFridgeInMinutes: 60,
+  installFillerMinutes: 15,
+  installLedMinutes: 15,
   prepareWallSidesMinutes: 6,
   assembleWallCarcassMinutes: 10,
   shelfPinDeepMinDepthMm: SHELF_PIN_DEEP_MIN_DEPTH_MM,
@@ -779,6 +807,13 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
     installBottlePulloutMinutes: numPositive(src, 'installBottlePulloutMinutes', d.installBottlePulloutMinutes),
     installDishwasherFrontMinutes: numPositive(src, 'installDishwasherFrontMinutes', d.installDishwasherFrontMinutes),
     installEndLegMinutes: numPositive(src, 'installEndLegMinutes', d.installEndLegMinutes),
+    installHoodMinutes: numPositive(src, 'installHoodMinutes', d.installHoodMinutes),
+    installOvenMinutes: numPositive(src, 'installOvenMinutes', d.installOvenMinutes),
+    installMicrowaveMinutes: numPositive(src, 'installMicrowaveMinutes', d.installMicrowaveMinutes),
+    installFridgeMinutes: numPositive(src, 'installFridgeMinutes', d.installFridgeMinutes),
+    installFridgeInMinutes: numPositive(src, 'installFridgeInMinutes', d.installFridgeInMinutes),
+    installFillerMinutes: numPositive(src, 'installFillerMinutes', d.installFillerMinutes),
+    installLedMinutes: numPositive(src, 'installLedMinutes', d.installLedMinutes),
     prepareWallSidesMinutes: numPositive(src, 'prepareWallSidesMinutes', d.prepareWallSidesMinutes),
     assembleWallCarcassMinutes: numPositive(src, 'assembleWallCarcassMinutes', d.assembleWallCarcassMinutes),
     shelfPinDeepMinDepthMm: numMm(src, 'shelfPinDeepMinDepthMm', d.shelfPinDeepMinDepthMm),
@@ -1154,6 +1189,10 @@ export function collectCabinetAssembly(input: {
   bottlePullout?: boolean
   /** The place of a dishwasher: no carcass, only its front (when built in) and the legs beside it. */
   dishwasher?: { front: boolean; legs: number }
+  /** A wall cabinet with a cooker hood under it. */
+  hood?: boolean
+  /** An LED strip under it. */
+  led?: boolean
   drawerCount: number
   hasClothesRail: boolean
   clothesRailCount?: number
@@ -1766,6 +1805,28 @@ export function collectCabinetAssembly(input: {
       unitOne: 'крак',
       unitMany: 'крака',
       hint: 'изправя се под края на плота и се хваща за него',
+    })
+  }
+  if (input.hood) {
+    pushStep(steps, {
+      id: 'hood',
+      label: 'Слагане на абсорбатора',
+      minutes: s.installHoodMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHoodMinutes,
+      quantity: 1,
+      unitOne: 'абсорбатор',
+      unitMany: 'абсорбатора',
+      hint: 'хваща се под шкафа, с тръбата',
+    })
+  }
+  if (input.led) {
+    pushStep(steps, {
+      id: 'led',
+      label: 'Лед осветление под шкафа',
+      minutes: s.installLedMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes,
+      quantity: 1,
+      unitOne: 'лента',
+      unitMany: 'ленти',
+      hint: 'лайсната, лентата в нея и капачката, с кабела',
     })
   }
   if (input.bottlePullout) {

@@ -82,26 +82,27 @@ export function CabinetStrip({
   items,
   cabinets,
   finishes,
+  group,
+  onGroup,
   onDragOver,
   onDrop,
   onTap,
   onClose,
   actions,
-  options,
 }: {
   items: StripItem[]
   cabinets: CabinetInstance[]
   finishes: BoardFinish[]
+  /** The part that is open: base, wall… Unknown or empty: the first one. */
+  group: string
+  onGroup: (group: string) => void
   /** The finger is over the room (or left it: null), to show where the cabinet would go. */
   onDragOver: (item: StripItem, at: { x: number; y: number } | null) => void
   onDrop: (item: StripItem, at: { x: number; y: number }) => void
   onTap: (item: StripItem) => void
   onClose: () => void
   actions?: ReactNode
-  /** How the ready ones are made, under the title. */
-  options?: ReactNode
 }) {
-  const { next, onSolids, pictureOf } = useThumbnails(items)
   const [held, setHeld] = useState<{ item: StripItem; x: number; y: number } | null>(null)
   const stop = useRef<(() => void) | null>(null)
   useEffect(() => () => stop.current?.(), [])
@@ -110,6 +111,9 @@ export function CabinetStrip({
     for (const item of items) map.set(item.group, [...(map.get(item.group) ?? []), item])
     return [...map.entries()]
   }, [items])
+  const [shownGroup, shown] = groups.find(([name]) => name === group) ?? groups[0] ?? ['', []]
+  // The pictures of the open part are drawn first.
+  const { next, onSolids, pictureOf } = useThumbnails([...shown, ...items.filter((item) => item.group !== shownGroup)])
 
   const start = (item: StripItem) => (event: ReactPointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
@@ -165,44 +169,62 @@ export function CabinetStrip({
         </div>
         <p className="text-xs text-[var(--color-muted-foreground)]">Дръпни нагоре в стаята или само натисни.</p>
       </SheetBar>
-      {options}
-      <div className="flex gap-4 overflow-x-auto overscroll-x-contain pb-1" style={{ touchAction: 'pan-x' }}>
-        {groups.map(([group, list]) => (
-          <div key={group} className="shrink-0">
-            <p className="sticky left-0 mb-1 w-fit text-[11px] font-medium text-[var(--color-muted-foreground)]">{group}</p>
-            <div className="flex gap-2">
-              {list.map((item) => {
-                const picture = pictureOf(item)
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    className={`flex w-24 shrink-0 cursor-grab flex-col items-center rounded-lg border bg-[var(--color-background)] p-1 text-center select-none ${
-                      item.waiting ? 'border-orange-500' : 'border-[var(--color-border)]'
-                    } ${held?.item.key === item.key ? 'opacity-40' : ''}`}
-                    style={{ touchAction: 'pan-x', WebkitTouchCallout: 'none' }}
-                    onPointerDown={start(item)}
-                    onContextMenu={(event) => event.preventDefault()}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return
-                      event.preventDefault()
-                      onTap(item)
-                    }}
-                  >
-                    {picture ? (
-                      <img src={picture} alt="" draggable={false} className="pointer-events-none h-16 w-full rounded bg-white object-contain" />
-                    ) : (
-                      <span className="h-16 w-full rounded bg-white/80" aria-hidden />
-                    )}
-                    <span className="line-clamp-2 min-h-[2.2em] text-[11px] leading-tight font-medium">{item.name}</span>
-                    <span className="text-[10px] whitespace-nowrap text-[var(--color-muted-foreground)]">{item.size}</span>
-                    {item.waiting && <span className="text-[10px] font-medium text-orange-600">не е в стаята</span>}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ))}
+      <div role="group" aria-label="Вид шкафове" className="mb-2 flex flex-wrap gap-1.5">
+        {groups.map(([name, list]) => {
+          const waiting = list.filter((item) => item.waiting).length
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={name === shownGroup}
+              className={`h-9 rounded-full border px-3 text-xs font-medium whitespace-nowrap ${
+                name === shownGroup
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
+                  : 'border-[var(--color-border)] hover:bg-[var(--color-muted)]'
+              }`}
+              onClick={() => onGroup(name)}
+            >
+              {name}
+              {waiting > 0 && (
+                <span className="ml-1.5 rounded-full bg-orange-600 px-1.5 py-0.5 text-[10px] text-white" title="Не са в стаята">
+                  {waiting}
+                </span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+      {/* A list of its own for each part, so nothing of the one before is left in it. */}
+      <div key={shownGroup} className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1" style={{ touchAction: 'pan-x' }}>
+        {shown.map((item) => {
+          const picture = pictureOf(item)
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={`flex w-24 shrink-0 cursor-grab flex-col items-center rounded-lg border bg-[var(--color-background)] p-1 text-center select-none ${
+                item.waiting ? 'border-orange-500' : 'border-[var(--color-border)]'
+              } ${held?.item.key === item.key ? 'opacity-40' : ''}`}
+              style={{ touchAction: 'pan-x', WebkitTouchCallout: 'none' }}
+              onPointerDown={start(item)}
+              onContextMenu={(event) => event.preventDefault()}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                onTap(item)
+              }}
+            >
+              {picture ? (
+                <img src={picture} alt="" draggable={false} className="pointer-events-none h-16 w-full rounded bg-white object-contain" />
+              ) : (
+                <span className="h-16 w-full rounded bg-white/80" aria-hidden />
+              )}
+              <span className="line-clamp-3 min-h-[2.2em] text-[11px] leading-tight font-medium">{item.name}</span>
+              <span className="text-[10px] whitespace-nowrap text-[var(--color-muted-foreground)]">{item.size}</span>
+              {item.waiting && <span className="text-[10px] font-medium text-orange-600">не е в стаята</span>}
+            </button>
+          )
+        })}
       </div>
       {held && (
         <div

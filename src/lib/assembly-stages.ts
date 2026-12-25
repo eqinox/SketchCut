@@ -94,7 +94,7 @@ function share(steps: AssemblyStep[], part: number): AssemblyStep[] {
  */
 export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], groups: BenchGroup[]): AssemblyStage[] {
   // The film makes a drawer's bottom and the slides' fine parts itself; the 3D picture's are left out.
-  const shown = solids.filter((solid) => solid.kind !== 'dim' && !(solid.kind === 'box' && solid.assembly === 'detail'))
+  const shown = solids.filter((solid) => solid.kind !== 'dim' && !(solid.kind === 'box' && solid.assembly === 'detail') && !(solid.kind === 'door' && solid.appliance))
   const boxes = shown.filter(isBox)
   const pool = [...steps]
   const claim = (test: (step: AssemblyStep) => boolean) => {
@@ -674,8 +674,10 @@ export function assemblyStages(solids: SceneSolid[], steps: AssemblyStep[], grou
   if (doors.length > 0) build('doors', 'Врати', claimIds('door', 'tall-door', 'front-edge-take', 'sliding'), [{ solids: doors, from: [0, 0, -500] }])
   const lift = shown.filter((solid) => solid.kind === 'lift' && !used.has(solid))
   if (lift.length > 0) build('lift', 'Подматрачна рамка и механизъм', claim((step) => /lift|рамка|механиз/i.test(step.id + step.label)), [{ solids: lift }])
-  const mirror = shown.filter((solid) => !used.has(solid) && (solid.kind === 'glow' || (solid.kind === 'box' && (solid.mirrorGlass === true || solid.assembly === 'mirror' || starts(pieceOf(solid), 'mirror')))))
+  const mirror = shown.filter((solid) => !used.has(solid) && ((solid.kind === 'glow' && !solid.under) || (solid.kind === 'box' && (solid.mirrorGlass === true || solid.assembly === 'mirror' || starts(pieceOf(solid), 'mirror')))))
   if (mirror.length > 0) build('mirror', 'Огледало', claimIds('mirror'), [{ solids: mirror }])
+  const led = shown.filter((solid) => solid.kind === 'glow' && solid.under && !used.has(solid))
+  if (led.length > 0) build('led', 'Лед осветление: лайсна, лента и капачка', claimIds('led'), [{ solids: led }])
   const left = shown.filter((solid) => !used.has(solid))
   if (left.length > 0 || pool.length > 0) build('finish', 'Довършване', claim(() => true), left.length > 0 ? [{ solids: left }] : [])
 

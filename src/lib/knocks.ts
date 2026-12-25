@@ -21,7 +21,7 @@ export type Knock = {
   together?: boolean
 }
 
-export type KnockNote = { key: string; text: string; detail: string; ids: string[] }
+export type KnockNote = { key: string; text: string; detail: string; ids: string[]; /** A door stopped by something on the wall beside its cabinet. */ atWall?: boolean }
 
 const ONE = { door: 'вратата', drawer: 'чекмеджето', lift: 'подматрачната рамка' } as const
 const MANY = { door: 'врати', drawer: 'чекмеджета', lift: 'рамки' } as const
@@ -81,7 +81,8 @@ export function knockNotes(knocks: Knock[], nameOf: (pieceId: string) => string)
           : `${count > 1 ? 'Отварят се' : 'Отваря се'} само до ${Math.round(worst.reach)}°.`
     // A drawer stopped by its own door: that door is opened first.
     const first = what.kind === 'front' ? [what.front.id] : []
-    return { key, text: `„${name}“`, detail: `${who} ${whatText(what, front.pieceId, nameOf)}. ${how}`, ids: [...first, worst.front.id] }
+    const atWall = front.kind === 'door' && (what.kind === 'wall' || what.kind === 'sill' || what.kind === 'radiator' || what.kind === 'bump')
+    return { key, text: `„${name}“`, detail: `${who} ${whatText(what, front.pieceId, nameOf)}. ${how}`, ids: [...first, worst.front.id], ...(atWall ? { atWall } : {}) }
   })
 }
 

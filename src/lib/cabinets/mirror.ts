@@ -3,8 +3,24 @@ import { formatMm } from '@/lib/utils'
 import type { AssemblyStep } from '@/lib/assembly-time'
 import type { CabinetGeneratorResult, GeneratedPanel, HardwareItem } from './types'
 import { pricedLine } from './hardware'
-import { vanityMirrorArea } from './vanity'
 import { mirrorOnDoor } from './door-hinges'
+
+/**
+ * How far the mirror board rises above the top of the knee fascia
+ * (the underside of the top). The board itself starts at the bottom
+ * edge of the fascia, so its cut height is this plus the fascia height
+ * (700 + 280 = 980 on the default vanity). The top stays at 1432 mm
+ * from the floor: about 80 mm above a seated head.
+ */
+export const VANITY_MIRROR_BOARD_MM = 700
+
+/**
+ * The part of the mirror board above the top, where glass can go: below it the board is behind
+ * the top and the pedestals. The glass's gaps are measured inside it, so "bottom" is from the top.
+ */
+export function vanityMirrorArea(boardWidth: number, thickness: number): { width: number; height: number } {
+  return { width: boardWidth, height: Math.max(0, VANITY_MIRROR_BOARD_MM - thickness) }
+}
 
 /** 3 mm rectangular mirror, EUR per square metre. */
 export const MIRROR_EUR_PER_M2 = 38.4

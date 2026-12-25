@@ -15,6 +15,9 @@ import { vanityType } from './vanity'
 import { wardrobeType } from './wardrobe'
 import { worktopType } from './worktop'
 import { DISHWASHER_TYPE_ID, dishwasherOpening, dishwasherType } from './dishwasher'
+import { fridgeType } from './fridge'
+import { fillerType } from './filler'
+import { applyAppliances } from './appliances'
 import type { CabinetGeneratorResult, CabinetTypeDefinition } from './types'
 import {
   assemblyMinutesFromSteps,
@@ -35,6 +38,8 @@ export const CABINET_TYPES: CabinetTypeDefinition[] = [kitchenBaseType, kitchenW
 export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
   // The worktop and the dishwasher's place are made in the room, not picked as a new cabinet.
   if (id === dishwasherType.id) return dishwasherType
+  if (id === fridgeType.id) return fridgeType
+  if (id === fillerType.id) return fillerType
   return id === worktopType.id ? worktopType : CABINET_TYPES.find((t) => t.id === id)
 }
 
@@ -65,7 +70,7 @@ export function generateCabinet(
   const result = type.generate({ ...type.defaultParams, ...params }, settings)
   // The shop needs the colour of the shelf pins.
   const pinColor = shelfPinColor(params.shelfPinColor).label.toLowerCase()
-  return applyCabinetMirrors(
+  const mirrored = applyCabinetMirrors(
     {
       ...result,
       hardware: result.hardware.map((item) =>
@@ -81,6 +86,7 @@ export function generateCabinet(
     params,
     settings,
   )
+  return applyAppliances(mirrored, typeId, params, settings)
 }
 
 export function scaleCabinetResult(

@@ -153,6 +153,25 @@ function mod1(n: number): number {
  * drifted, then the joins are cross-faded so a door does not show a stamp.
  */
 export function synthesizeSheetPixels(source: RgbaImage): RgbaImage {
+  const { sheet, paint } = sheetPainter(source)
+  paint(0, sheet.height)
+  return sheet
+}
+
+/** The same a few rows at a time, so the 3D picture goes on moving meanwhile. */
+async function synthesizeSheetGently(source: RgbaImage): Promise<RgbaImage> {
+  const { sheet, paint } = sheetPainter(source)
+  let since = performance.now()
+  for (let row = 0; row < sheet.height; row += 16) {
+    paint(row, Math.min(sheet.height, row + 16))
+    if (performance.now() - since < 10 || document.hidden) continue
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+    since = performance.now()
+  }
+  return sheet
+}
+
+function sheetPainter(source: RgbaImage): { sheet: RgbaImage; paint: (from: number, to: number) => void } {
   const sw = source.width
   const sh = source.height
   const sd = source.data
@@ -160,7 +179,7 @@ export function synthesizeSheetPixels(source: RgbaImage): RgbaImage {
   const outW = Math.round(SHEET_MM * pxPerMm)
   const outH = Math.round(SHEET_MM * pxPerMm)
 
-  let tileAcross = Math.min(2000, Math.max(700, 1100 * (sw / sh)))
+  const tileAcross = Math.min(2000, Math.max(700, 1100 * (sw / sh)))
   let tileAlong = Math.max(1700, tileAcross * (sh / sw))
   if (tileAcross * (sh / sw) > tileAlong) tileAlong = tileAcross * (sh / sw)
 
@@ -179,37 +198,39 @@ export function synthesizeSheetPixels(source: RgbaImage): RgbaImage {
     return [sd[i], sd[i + 1], sd[i + 2]]
   }
 
-  for (let py = 0; py < outH; py++) {
-    const yMm = (py / (outH - 1)) * SHEET_MM
-    for (let px = 0; px < outW; px++) {
-      const xMm = (px / (outW - 1)) * SHEET_MM
-      const x = xMm + Math.sin(yMm / 340) * tileAcross * 0.045
-      const y = yMm + Math.sin(xMm / 390) * tileAlong * 0.04
-      const col = Math.floor(x / tileAcross)
-      const yBrick = y + ((col & 1) ? tileAlong * 0.47 : 0)
-      const row = Math.floor(yBrick / tileAlong)
-      const lu = (x - col * tileAcross) / tileAcross
-      const lv = (yBrick - row * tileAlong) / tileAlong
-      let [r, g, b] = sample(lu, lv, col, row)
-      const blend = (t: number, col2: number, row2: number, lu2: number, lv2: number) => {
-        const s = t * t * (3 - 2 * t)
-        const other = sample(lu2, lv2, col2, row2)
-        r = r * s + other[0] * (1 - s)
-        g = g * s + other[1] * (1 - s)
-        b = b * s + other[2] * (1 - s)
+  const paint = (from: number, to: number) => {
+    for (let py = from; py < to; py++) {
+      const yMm = (py / (outH - 1)) * SHEET_MM
+      for (let px = 0; px < outW; px++) {
+        const xMm = (px / (outW - 1)) * SHEET_MM
+        const x = xMm + Math.sin(yMm / 340) * tileAcross * 0.045
+        const y = yMm + Math.sin(xMm / 390) * tileAlong * 0.04
+        const col = Math.floor(x / tileAcross)
+        const yBrick = y + ((col & 1) ? tileAlong * 0.47 : 0)
+        const row = Math.floor(yBrick / tileAlong)
+        const lu = (x - col * tileAcross) / tileAcross
+        const lv = (yBrick - row * tileAlong) / tileAlong
+        let [r, g, b] = sample(lu, lv, col, row)
+        const blend = (t: number, col2: number, row2: number, lu2: number, lv2: number) => {
+          const s = t * t * (3 - 2 * t)
+          const other = sample(lu2, lv2, col2, row2)
+          r = r * s + other[0] * (1 - s)
+          g = g * s + other[1] * (1 - s)
+          b = b * s + other[2] * (1 - s)
+        }
+        if (lu < feather) blend(lu / feather, col - 1, row, lu, lv)
+        else if (lu > 1 - feather) blend((1 - lu) / feather, col + 1, row, lu, lv)
+        if (lv < feather) blend(lv / feather, col, row - 1, lu, lv)
+        else if (lv > 1 - feather) blend((1 - lv) / feather, col, row + 1, lu, lv)
+        const i = (py * outW + px) * 4
+        out[i] = r
+        out[i + 1] = g
+        out[i + 2] = b
+        out[i + 3] = 255
       }
-      if (lu < feather) blend(lu / feather, col - 1, row, lu, lv)
-      else if (lu > 1 - feather) blend((1 - lu) / feather, col + 1, row, lu, lv)
-      if (lv < feather) blend(lv / feather, col, row - 1, lu, lv)
-      else if (lv > 1 - feather) blend((1 - lv) / feather, col, row + 1, lu, lv)
-      const i = (py * outW + px) * 4
-      out[i] = r
-      out[i + 1] = g
-      out[i + 2] = b
-      out[i + 3] = 255
     }
   }
-  return { width: outW, height: outH, data: out }
+  return { sheet: { width: outW, height: outH, data: out }, paint }
 }
 
 function canvasFromImage(image: RgbaImage): HTMLCanvasElement {
@@ -288,7 +309,7 @@ export function decorSheetFor(imageUrl: string): Promise<DecorSheet> {
   const pending = (async () => {
     const img = await loadImage(imageUrl)
     const source = orientGrainVertical(readImageData(img, img.naturalWidth, img.naturalHeight))
-    const sheet = synthesizeSheetPixels(source)
+    const sheet = await synthesizeSheetGently(source)
     const canvas = canvasFromImage(sheet)
     return { url: canvas.toDataURL('image/jpeg', 0.86), acrossMm: SHEET_MM, alongMm: SHEET_MM }
   })()

@@ -80,7 +80,8 @@ import {
   type RoomOpening,
   type RoomWall,
 } from '@/lib/room-openings'
-import { buildCabinet, refreshMirrors } from '@/lib/view3d/assemble'
+import { buildCabinet, refreshMirrors, switchLed } from '@/lib/view3d/assemble'
+import { boardsToRecolor, createPulse, recolorCabinet } from '@/lib/view3d/recolor'
 import { addObb, meshObb, obbsHit, squareObb } from '@/lib/view3d/collide'
 import { DOOR_ENOUGH_DEG, type FrontRef, type Knock, type KnockWhat } from '@/lib/knocks'
 import type { OBB } from 'three/addons/math/OBB.js'
@@ -141,7 +142,7 @@ export type RoomHit =
 export type FloorRect = { x: number; y: number; w: number; d: number }
 
 /** Lamp on or off, day or night, and the windows' blinds down (true) or up. */
-export type RoomLighting = { lamp: boolean; night: boolean; blinds?: boolean }
+export type RoomLighting = { lamp: boolean; night: boolean; blinds?: boolean; /** The LED strips under the wall cabinets. Missing: on. */ led?: boolean }
 
 export type RoomView = { camera: [number, number, number]; target: [number, number, number]; fov: number }
 
@@ -172,6 +173,11 @@ export type RoomStudio = {
     sheets: ReadonlyMap<string, DecorSheet>,
     focusId?: string,
   ): void
+  /**
+   * What `setRoom` will get once its decors are ready: the boards that will change colour pulse
+   * until then. Null: nothing is on its way.
+   */
+  setComing(placements: RoomPlacement[] | null): void
   /** Opens a shut door or drawer, and shuts an open one. */
   toggle(id: string): void
   fronts(): RoomFront[]
@@ -354,13 +360,24 @@ function seamlessTile(img: HTMLImageElement, canvas: HTMLCanvasElement, onlyAlon
 
 /** A photo laid over a wall, the floor, the ceiling or a bump, as a seamless tile. Made once per picture. */
 const photoTextures = new Map<string, Texture>()
+const photoWaits = new Map<string, Promise<void>>()
 function photoTexture(url: string, onLoad: () => void, onlyAlong = false): Texture {
   const key = onlyAlong ? `${url}#along` : url
   const cached = photoTextures.get(key)
   if (cached) return cached
+  let done = () => {}
+  photoWaits.set(key, new Promise((resolve) => (done = resolve)))
   // The ready decors (the laminate) are tiles already, laid out board by board: used as they are.
   if (url.startsWith('/textures/') && !onlyAlong) {
-    const ready = new TextureLoader().load(url, onLoad)
+    const ready = new TextureLoader().load(
+      url,
+      () => {
+        done()
+        onLoad()
+      },
+      undefined,
+      () => done(),
+    )
     ready.colorSpace = SRGBColorSpace
     ready.wrapS = RepeatWrapping
     ready.wrapT = RepeatWrapping
@@ -381,11 +398,19 @@ function photoTexture(url: string, onLoad: () => void, onlyAlong = false): Textu
     // Copies made before the photo came (one per wall or bump) share this picture and update too.
     tex.image = canvas
     tex.needsUpdate = true
+    done()
     onLoad()
   }
+  img.onerror = () => done()
   img.src = url
   photoTextures.set(key, tex)
   return tex
+}
+
+/** Loads a photo for the floor, a wall or the ceiling before the room gets it. */
+export function loadRoomPicture(url: string): Promise<void> {
+  photoTexture(url, () => {})
+  return photoWaits.get(url) ?? Promise.resolve()
 }
 
 /** Texture coordinates in millimetres on every face of a box, so a pattern keeps its size on all sides. */
@@ -768,6 +793,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   let hingePlates = new Map<string, Mesh[]>()
   /** Each cabinet's boards that do not move, for the fronts of the others. Measured when first needed. */
   type PieceBody = { pieceId: string; meshes: Mesh[]; block: OBB | null; boards?: { obb: OBB; box: Box3 }[] }
+  /** What the furniture was last built from, to repaint only the boards when nothing but colours changes. */
+  let laid: { room: RoomPlan; placements: RoomPlacement[] } | null = null
+  let laidRoots = new Map<string, { root: Group; stand: Group; at: Vector3; solids: SceneSolid[] }>()
+  /** Something was dragged by hand since: then all is laid again. */
+  let handled = false
+  const pulse = createPulse()
   let pieceBodies: PieceBody[] = []
   let roomSolids: Solid[] = []
   /** What stands out of the walls: sockets, switches, window sills, a room door's handle and casing. */
@@ -1237,6 +1268,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       angle.now = step(angle.now + gap * (1 - Math.exp(-delta * 7)))
     }
     if (moving) applyMotion()
+    if (pulse.update(now)) invalidate(100)
     // Draw only when something changed: the camera turned, a door is moving, or the picture was
     // touched or updated a moment ago. A still picture costs nothing, which matters with mirrors.
     // While walking the orbit controls stay still: they would pull the camera back round their target.
@@ -1876,6 +1908,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   const onFloorUp = (event: PointerEvent) => {
     const held = floorDrag
     if (!held || event.pointerId !== held.pointerId) return
+    handled = true
     floorDrag = null
     renderer.domElement.style.cursor = ''
     if (held.kind === 'slide') {
@@ -2107,7 +2140,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
   const placeCabinet = (solids: SceneSolid[], piece: RoomPlacement, sheets: ReadonlyMap<string, DecorSheet>) => {
     const root = new Group()
-    const built = buildCabinet(root, solids, sheets, 8, bin)
+    const built = buildCabinet(root, solids, sheets, 8, bin, true, true)
+    if (lighting.led === false) switchLed(root, false)
     for (const door of built.doors) door.apply(0)
     for (const drawer of built.drawers) drawer.apply(0)
     root.updateMatrixWorld(true)
@@ -2138,7 +2172,6 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         ? { w: piece.size.d, d: piece.size.w }
         : { w: piece.size.w, d: piece.size.d }
       : { w: bounds.max.x - bounds.min.x, d: bounds.max.z - bounds.min.z }
-    stand.userData.roomFoot = { w: span.w, d: span.d, h: piece.solid === false && piece.size ? piece.size.h : bounds.max.y - bounds.min.y }
     // Line up by the cabinet's own boards, not by what sits above it or pokes out of it: a
     // vanity's mirror can be wider than the vanity, and small fittings (hinges, shelf pins) stick
     // out a few mm. Only boards (at least 100 mm in two directions) no higher than the cabinet count.
@@ -2148,6 +2181,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       ? Math.max(0, lowest(solids) - lowest(solids.filter((solid) => solid.kind !== 'box' || !solid.hangs)))
       : 0
     const bottom = bounds.min.y + hangs
+    stand.userData.roomFoot = { w: span.w, d: span.d, h: piece.solid === false && piece.size ? piece.size.h : bounds.max.y - bottom }
     const body = new Box3()
     if (piece.size) {
       const top = bottom + piece.size.h + 30
@@ -2257,6 +2291,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       block: piece.fullUpTo ? squareObb(placed.min.clone().addScalar(TOUCH_MM), placed.max.clone().addScalar(-TOUCH_MM)) : null,
     })
     furniture.add(stand)
+    laidRoots.set(piece.id, { root, stand, at: stand.position.clone(), solids })
   }
 
   function addSolid(
@@ -2279,6 +2314,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const { lamp: lampOn, night } = lighting
     lamp.visible = lampOn
     lampMat.emissiveIntensity = lampOn ? 1.6 : 0
+    switchLed(furniture, lighting.led !== false)
     lampMat.color.set(lampOn ? '#f7f5f0' : '#dcd9d3')
     sun.visible = hasWindow
     skyGlow.visible = hasWindow
@@ -2993,8 +3029,52 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     return api
   }
+  /** Only colours are different: they are put on the boards that change. False: all has to be laid again. */
+  const repaint = (room: RoomPlan, placements: RoomPlacement[], sheets: ReadonlyMap<string, DecorSheet>): boolean => {
+    if (!laid || handled || floorDrag || placements.length !== laid.placements.length) return false
+    const { pieces: _a, variants: _b, ...now } = room
+    const { pieces: _c, variants: _d, ...then } = laid.room
+    void [_a, _b, _c, _d]
+    const keys = new Set([...Object.keys(now), ...Object.keys(then)]) as Set<keyof typeof now>
+    for (const key of keys) if (now[key] !== then[key]) return false
+    const rest = (piece: RoomPlacement) => JSON.stringify({ ...piece, solids: null })
+    if (placements.some((piece, index) => rest(piece) !== rest(laid!.placements[index]!))) return false
+    const changed: Mesh[] = []
+    for (const piece of placements) {
+      const own = laidRoots.get(piece.id)
+      if (!own) {
+        if (piece.solids.length > 0) return false
+        continue
+      }
+      if (!own.stand.position.equals(own.at)) return false
+      const meshes = recolorCabinet(own.root, own.solids, piece.solids, sheets, 8, bin)
+      if (!meshes) return false
+      own.solids = piece.solids
+      changed.push(...meshes)
+    }
+    laid = { room, placements }
+    if (changed.length > 0) pulse.fade(changed)
+    return true
+  }
   return wakeOnCall({
+    setComing(placements) {
+      if (!placements) {
+        pulse.endWait()
+        return
+      }
+      pulse.wait(
+        placements.flatMap((piece) => {
+          const own = laidRoots.get(piece.id)
+          return own ? boardsToRecolor(own.root, own.solids, piece.solids) : []
+        }),
+      )
+    },
     setRoom(room, placements, sheets, focusId) {
+      if (repaint(room, placements, sheets)) return
+      pulse.stop()
+      laid = { room, placements }
+      laidRoots = new Map()
+      handled = false
       standingSolids = placements
         .flatMap(({ id, x, y, w, d, lift, turn, size, solid, on }) => (solid && size ? [{ id, x, y, w, d, lift, turn, h: size.h, ...(on ? { on } : {}) }] : []))
       const { width, depth, height } = room
@@ -3239,11 +3319,12 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     },
     setLighting(next) {
       const blinds = next.blinds !== false
-      if (next.lamp === lighting.lamp && next.night === lighting.night && blinds === (lighting.blinds !== false)) return
+      const led = next.led !== false
+      if (next.lamp === lighting.lamp && next.night === lighting.night && led === (lighting.led !== false) && blinds === (lighting.blinds !== false)) return
       const repaint = next.night !== lighting.night || blinds !== (lighting.blinds !== false)
       // The room-wide blinds button puts every window's blinds the same way again.
       if (blinds !== (lighting.blinds !== false)) blindsFlipped.clear()
-      lighting = { ...next, blinds }
+      lighting = { ...next, blinds, led }
       // The window pane changes colour between day and night; the blinds go up or down.
       if (repaint && paintedRoom) paintOpenings(paintedRoom, paintedList)
       else applyLighting()

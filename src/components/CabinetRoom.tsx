@@ -25,12 +25,13 @@ import {
   type SceneSolid,
 } from '@/lib/cabinets/scene-solids'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
-import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import type { ProjectRoom } from '@/lib/project-room'
 import { defaultLift, pieceSpan, type RoomPiece } from '@/lib/room'
 import { mountRoomStudio, type RoomPlacement, type RoomStudio } from '@/lib/view3d/room-photo'
 import type { CabinetInstance } from '@/types'
-import { Loading3D } from '@/components/Loading3D'
+import { Loading3D, Refreshing3D } from '@/components/Loading3D'
+import { DecorReadyContext } from '@/lib/cabinets/decor-ready'
+import { useDecorPictures, useDecorSheets, useFirstLoad, useSteady } from '@/lib/view3d/steady'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 
 function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
@@ -271,7 +272,6 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
   const studioRef = useRef<RoomStudio | null>(null)
   const [failed, setFailed] = useState(false)
   const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
-  const [finishSheets, setFinishSheets] = useState<ReadonlyMap<string, DecorSheet>>(new Map())
 
   const onSolids = useCallback((id: string, next: SceneSolid[]) => {
     setPacks((prev) => {
@@ -282,45 +282,17 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     })
   }, [])
 
-  // Which decor list the boards were last made from, to tell when they are still coming.
-  const [sheetsDone, setSheetsDone] = useState('')
-  const sheetKey = scene.finishes.map((finish) => `${finish.color}\n${finish.image ?? ''}`).join('|')
-  useEffect(() => {
-    let cancel = false
-    const unique = new Map<string, string>()
-    for (const finish of scene.finishes) {
-      if (!finish.color || !finish.image) continue
-      unique.set(finish.color.toLowerCase(), finish.image)
-    }
-    if (unique.size === 0) {
-      setFinishSheets(new Map())
-      return
-    }
-    void Promise.all([...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const))
-      .then((pairs) => {
-        if (cancel) return
-        setFinishSheets(new Map(pairs))
-        setSheetsDone(sheetKey)
-      })
-      .catch(() => {
-        if (cancel) return
-        setFinishSheets(new Map())
-        setSheetsDone(sheetKey)
-      })
-    return () => {
-      cancel = true
-    }
-  }, [sheetKey, scene.finishes])
-  // The decor photos are still being made into boards, or the pictures are still on their way.
   const texturesLoading = useTexturesLoading()
-  const needsSheets = scene.finishes.some((finish) => finish.color && finish.image)
-  const loading = solids.length === 0 || (needsSheets && sheetsDone !== sheetKey) || texturesLoading
+  const packList = useMemo(() => [solids, ...packs.values()], [solids, packs])
+  const { sheets: finishSheets, ready: sheetsReady } = useDecorSheets(scene.finishes, packList)
+  const liveReady = useContext(DecorReadyContext)
 
   const sheets = useMemo(() => {
     const merged = new Map(finishSheets)
     for (const [color, sheet] of liveSheets) merged.set(color, sheet)
     return merged
   }, [finishSheets, liveSheets])
+  const pictures = useDecorPictures(sheets)
 
   const neighbors = useMemo(
     () =>
@@ -383,6 +355,14 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
     })
     return { own, rest, anchored: spots.length > 0 }
   }, [neighbors, scene, solids, packs])
+  // The picture on screen stays until all of the next one is there.
+  const ready = solids.length > 0 && sheetsReady && liveReady && pictures && neighbors.every(({ cabinet }) => packs.has(cabinet.id))
+  const next = useMemo(
+    () => ({ room: scene.room, placements: [...placed.rest, ...placed.own], sheets, focus: placed.own[0]?.id }),
+    [scene.room, placed, sheets],
+  )
+  const shown = useSteady(next, ready)
+  const first = useFirstLoad(!!shown && ready, texturesLoading)
 
   useEffect(() => {
     const host = hostRef.current
@@ -402,9 +382,12 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
   }, [])
 
   useEffect(() => {
-    const focus = placed.own[0]?.id
-    studioRef.current?.setRoom(scene.room, [...placed.rest, ...placed.own], sheets, focus)
-  }, [scene.room, placed, sheets])
+    studioRef.current?.setComing(ready ? null : next.placements)
+  }, [ready, next])
+
+  useEffect(() => {
+    if (shown) studioRef.current?.setRoom(shown.room, shown.placements, shown.sheets, shown.focus)
+  }, [shown])
 
   if (failed) {
     return <p className="py-8 text-center text-sm text-neutral-600">Браузърът не пуска 3D картината.</p>
@@ -432,7 +415,8 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
       ))}
       <div className="relative h-[560px] w-full">
         <div ref={hostRef} className="h-full w-full" />
-        <Loading3D show={loading} />
+        <Loading3D show={first} />
+        <Refreshing3D show={!first && !ready} />
       </div>
       <p className="mt-1 text-center text-[11px] text-neutral-500">
         {placed.anchored

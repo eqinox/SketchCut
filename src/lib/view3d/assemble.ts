@@ -1,4 +1,5 @@
 import {
+  Box3,
   BoxGeometry,
   AdditiveBlending,
   CanvasTexture,
@@ -11,6 +12,7 @@ import {
   WebGLRenderer,
   CylinderGeometry,
   Group,
+  type Material,
   Mesh,
   MeshStandardMaterial,
   Vector3,
@@ -150,6 +152,20 @@ function mirrorFaces(bin: Disposable[]) {
   return [edge, edge, edge, edge, face, face]
 }
 
+/** What a box is painted with. */
+export function boxMaterials(solid: Extract<SceneSolid, { kind: 'box' }>, sheet: DecorSheet | undefined, anisotropy: number, bin: Disposable[]) {
+  if (solid.mirrorGlass) return mirrorFaces(bin)
+  if (solid.metal) return metalMaterial(solid.color, bin, 0.38)
+  if (solid.glass || solid.round) return smoothMaterial(solid.color, solid.glass === true, bin)
+  return boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor)
+}
+
+export function doorMaterials(solid: DoorSolid, sheet: DecorSheet | undefined, anisotropy: number, bin: Disposable[]) {
+  if (solid.metal) return metalMaterial(solid.color, bin, 0.38)
+  if (solid.glass) return smoothMaterial(solid.color, true, bin)
+  return boardMaterials(solid.color, sheet, solid.width, solid.height, solid.thickness, anisotropy, bin)
+}
+
 function addBox(
   parent: Group,
   solid: Extract<SceneSolid, { kind: 'box' }>,
@@ -167,16 +183,9 @@ function addBox(
         ? new BoxGeometry(solid.w, solid.h, solid.d)
         : boardGeometry(solid.w, solid.h, solid.d)
   if (solid.round === 'z') geo.rotateX(Math.PI / 2)
-  const mesh = new Mesh(
-    geo,
-    solid.mirrorGlass
-      ? mirrorFaces(bin)
-      : solid.metal
-        ? metalMaterial(solid.color, bin, 0.38)
-        : solid.glass || solid.round
-          ? smoothMaterial(solid.color, solid.glass === true, bin)
-          : boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor),
-  )
+  const mesh = new Mesh(geo, boxMaterials(solid, sheet, anisotropy, bin))
+  mesh.userData.solid = solid
+  mesh.userData.sheetUrl = sheet?.url
   mesh.position.set(solid.x + solid.w / 2, -(solid.y + solid.h / 2), -(solid.z + solid.d / 2))
   mesh.castShadow = true
   mesh.receiveShadow = true
@@ -248,6 +257,36 @@ function addFrontHandle(
   parent.add(stand)
 }
 
+/** The steel bar on an appliance's door, on two posts. */
+function addBar(group: Group, solid: DoorSolid, bin: Disposable[]) {
+  const flat = solid.bar === 'flat'
+  const length = flat ? solid.width * 0.8 : Math.min(600, solid.height * 0.7)
+  const out = 38
+  const stand = new Group()
+  const steel = metalMaterial('#c6cacd', bin, 0.3)
+  const rod = new CylinderGeometry(7, 7, length, 20)
+  const post = new CylinderGeometry(5, 5, out, 12)
+  const bar = new Mesh(rod, steel)
+  bar.position.z = -out
+  stand.add(bar)
+  for (const end of [-1, 1]) {
+    const leg = new Mesh(post, steel)
+    leg.rotation.x = Math.PI / 2
+    leg.position.set(0, end * (length / 2 - 25), -out / 2)
+    stand.add(leg)
+  }
+  if (flat) stand.rotation.z = Math.PI / 2
+  const free = solid.height / 2 - length / 2 - 40
+  stand.position.set(
+    flat ? 0 : solid.width / 2 - 35,
+    flat ? solid.height / 2 - 35 : solid.barAt === 'top' ? free : solid.barAt === 'bottom' ? -free : 0,
+    -solid.thickness / 2,
+  )
+  stand.traverse((part) => { part.castShadow = true })
+  group.add(stand)
+  bin.push({ dispose: () => { rod.dispose(); post.dispose() } })
+}
+
 function addDoor(
   parent: Group,
   solid: DoorSolid,
@@ -260,10 +299,9 @@ function addDoor(
   parent.add(group)
 
   const geo = boardGeometry(solid.width, solid.height, solid.thickness)
-  const board = new Mesh(
-    geo,
-    boardMaterials(solid.color, sheet, solid.width, solid.height, solid.thickness, anisotropy, bin),
-  )
+  const board = new Mesh(geo, doorMaterials(solid, sheet, anisotropy, bin))
+  board.userData.solid = solid
+  board.userData.sheetUrl = sheet?.url
   board.castShadow = true
   board.receiveShadow = true
   group.add(board)
@@ -313,6 +351,8 @@ function addDoor(
     stand.position.set(spot.x, spot.y, -solid.thickness / 2)
     group.add(stand)
   }
+
+  if (solid.bar) addBar(group, solid, bin)
 
   if (solid.number) {
     // On the outer face, so it turns with the door when it opens.
@@ -592,6 +632,84 @@ function addGlow(parent: Group, solid: Extract<SceneSolid, { kind: 'glow' }>, bi
   return { key, solid: asDoor, group: glow as unknown as Group, hinges: [], apply }
 }
 
+/** The light of one strip fades into the next one's over this much past its ends. */
+const LED_BLEND_MM = 60
+
+const LED_COVER_OFF = '#ecebe6'
+
+/** All the lights under the wall cabinets in this part of the scene, on or off. */
+export function switchLed(root: Object3D, on: boolean) {
+  root.traverse((child) => {
+    if (child.userData.ledLight) child.visible = on
+    if (!child.userData.ledCover) return
+    const mat = (child as Mesh).material as MeshStandardMaterial
+    mat.color.set(on ? '#000000' : LED_COVER_OFF)
+    mat.emissiveIntensity = on ? 1 : 0
+  })
+}
+
+/** The aluminium channel the strip lies in, and how thick its walls are. The cover closes it at the bottom. */
+const LED_CHANNEL = { w: 17, h: 8, wall: 1.2 }
+
+/**
+ * The light under the back edge of a wall cabinet, as it is fitted: an aluminium channel screwed to the
+ * bottom, the LED strip stuck in it and a milky cover clicked over. Then its light down the wall, only in
+ * the room. None of it counts in the cabinet's size or takes a click. `switchLed` puts it on and off.
+ */
+function addUnderLight(parent: Group, solid: Extract<SceneSolid, { kind: 'glow' }>, onWall: boolean, bin: Disposable[]) {
+  const add = <M extends Material>(geo: BoxGeometry | PlaneGeometry, mat: M) => {
+    geo.boundingBox = new Box3()
+    const mesh = new Mesh(geo, mat)
+    mesh.raycast = () => {}
+    parent.add(mesh)
+    bin.push({ dispose: () => geo.dispose() }, { dispose: () => mat.dispose() })
+    return mesh
+  }
+  const { w: across, h: high, wall } = LED_CHANNEL
+  /** `down` is from the cabinet's bottom, `out` from the wall. */
+  const part = (down: number, out: number, h: number, d: number, mat: Material, short = 0) => {
+    const mesh = add(new BoxGeometry(solid.w - short, h, d), mat)
+    mesh.position.set(solid.x + solid.w / 2, -(solid.y + down + h / 2), -solid.z + out + d / 2)
+    return mesh
+  }
+  const aluminium = metalMaterial('#c9ccce', bin, 0.38)
+  part(0, 0, wall, across, aluminium)
+  part(0, 0, high, wall, aluminium)
+  part(0, across - wall, high, wall, aluminium)
+  part(wall, (across - 8) / 2, 0.6, 8, smoothMaterial('#f4f1e4', false, bin))
+  const cover = part(high - 1.2, wall, 1.8, across - 2 * wall, new MeshStandardMaterial({ color: LED_COVER_OFF, emissive: solid.color, roughness: 0.55, toneMapped: false }))
+  cover.userData.ledCover = true
+  switchLed(cover, true)
+  if (!onWall) return
+  const w = solid.w + 2 * LED_BLEND_MM
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const image = ctx.createImageData(canvas.width, canvas.height)
+  for (let row = 0; row < canvas.height; row++) {
+    const far = row / (canvas.height - 1)
+    const down = 0.75 * Math.exp(-3.2 * far) * (1 - far)
+    for (let col = 0; col < canvas.width; col++) {
+      const at = ((col + 0.5) / canvas.width) * w
+      const across = Math.min(1, at / (2 * LED_BLEND_MM), (w - at) / (2 * LED_BLEND_MM))
+      image.data.set([255, 255, 255, Math.round(255 * down * across)], (row * canvas.width + col) * 4)
+    }
+  }
+  ctx.putImageData(image, 0, 0)
+  const map = new CanvasTexture(canvas)
+  map.colorSpace = SRGBColorSpace
+  bin.push({ dispose: () => map.dispose() })
+  const shine = new MeshBasicMaterial({ map, color: solid.color, transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
+  const light = add(new PlaneGeometry(w, solid.h), shine)
+  // Light is no board: the pass that darkens the corners must not see it.
+  light.onBeforeRender = (_renderer, _scene, _camera, geometry, used) => geometry.setDrawRange(0, used === shine ? Infinity : 0)
+  light.userData.ledLight = true
+  light.position.set(solid.x + solid.w / 2, -(solid.y + solid.h / 2), -solid.z + 0.6)
+  light.renderOrder = 3
+}
+
 export function buildCabinet(
   parent: Group,
   solids: SceneSolid[],
@@ -600,6 +718,8 @@ export function buildCabinet(
   bin: Disposable[],
   /** Darker inside the carcass toward the back. Off for loose pieces (the assembly film). */
   insideShade = true,
+  /** It stands in the room: light under it falls on the wall. */
+  onWall = false,
 ): { doors: AnimatedDoor[]; drawers: AnimatedDrawer[] } {
   const doors: AnimatedDoor[] = []
   const drawers: AnimatedDrawer[] = []
@@ -608,6 +728,10 @@ export function buildCabinet(
     if (solid.kind === 'dim') continue
     if (solid.kind === 'lift') {
       doors.push(addLift(parent, solid, bin))
+      continue
+    }
+    if (solid.kind === 'glow' && solid.under) {
+      addUnderLight(parent, solid, onWall, bin)
       continue
     }
     if (solid.kind === 'glow') {

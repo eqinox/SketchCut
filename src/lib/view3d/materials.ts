@@ -22,16 +22,27 @@ const textureLoader = new TextureLoader()
 
 export type Disposable = { dispose(): void }
 
+const textureWaits = new Map<string, Promise<void>>()
+
 function sharedTexture(url: string) {
   let tex = textureCache.get(url)
   if (!tex) {
-    tex = textureLoader.load(url)
+    let done = () => {}
+    textureWaits.set(url, new Promise((resolve) => (done = resolve)))
+    // A picture that does not come must not hold up the rest.
+    tex = textureLoader.load(url, () => done(), undefined, () => done())
     tex.colorSpace = SRGBColorSpace
     tex.wrapS = RepeatWrapping
     tex.wrapT = RepeatWrapping
     textureCache.set(url, tex)
   }
   return tex
+}
+
+/** Loads a decor before it is put on a board, so the board never shows without it. */
+export function loadDecorPicture(url: string): Promise<void> {
+  sharedTexture(url)
+  return textureWaits.get(url) ?? Promise.resolve()
 }
 
 /** Grain in the photo runs along its height. Map that onto the long axis of the face. */

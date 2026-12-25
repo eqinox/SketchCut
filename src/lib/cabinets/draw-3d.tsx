@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
 import { SketchStageContext } from './sketch-stage'
 import { bandsForBoard, EdgeBandsContext } from './edge-bands'
+import { DecorReadyContext } from '@/lib/cabinets/decor-ready'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { useCaptureSolid } from '@/lib/cabinets/scene-solids'
 import { PullChoiceContext, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
@@ -124,6 +125,7 @@ export function DecorTextureProvider({
 }) {
   const key = entries.map((entry) => `${entry.color}\n${entry.image}`).join('|')
   const [sheets, setSheets] = useState<ReadonlyMap<string, DecorSheet>>(new Map())
+  const [madeKey, setMadeKey] = useState('')
   useEffect(() => {
     let cancel = false
     const unique = new Map<string, string>()
@@ -133,16 +135,21 @@ export function DecorTextureProvider({
     }
     if (unique.size === 0) {
       setSheets(new Map())
+      setMadeKey(key)
       return
     }
     void Promise.all(
       [...unique.entries()].map(async ([color, image]) => [color, await decorSheetFor(image)] as const),
     )
       .then((pairs) => {
-        if (!cancel) setSheets(new Map(pairs))
+        if (cancel) return
+        setSheets(new Map(pairs))
+        setMadeKey(key)
       })
       .catch(() => {
-        if (!cancel) setSheets(new Map())
+        if (cancel) return
+        setSheets(new Map())
+        setMadeKey(key)
       })
     return () => {
       cancel = true
@@ -152,7 +159,12 @@ export function DecorTextureProvider({
   }, [key])
   // With no photos of its own it passes on whatever the outer picture already loaded.
   const outer = useContext(DecorSheetContext)
-  return <DecorSheetContext.Provider value={key ? sheets : outer}>{children}</DecorSheetContext.Provider>
+  const outerReady = useContext(DecorReadyContext)
+  return (
+    <DecorReadyContext.Provider value={key ? madeKey === key : outerReady}>
+      <DecorSheetContext.Provider value={key ? sheets : outer}>{children}</DecorSheetContext.Provider>
+    </DecorReadyContext.Provider>
+  )
 }
 
 function polyPts(...pts: DrawPt[]) {

@@ -4,8 +4,10 @@ import {
   fastenerLine,
   isSoftCloseSlide,
   SCREW_5X60,
+  pricedLine,
 } from './hardware'
 import { KITCHEN_WALL_JOINERY, measureCarcass } from './joinery'
+import { MIRROR_HALO_LABEL, type MirrorHalo } from './mirror'
 import { appendHardboard, appendZonedInterior, parseInteriorFittings, shelfFrontInsetMm, shelfPanelDepth } from './fronts'
 import {
   DEFAULT_PANEL_THICKNESS,
@@ -35,10 +37,13 @@ import type { InteriorFittings } from './fronts'
 
 export const KITCHEN_WALL_TYPE_ID = 'kitchen-wall'
 
-export const DEFAULT_HOOD_DIAMETER_MM = 150
-export const DEFAULT_HOOD_RECT_W_MM = 250
-export const DEFAULT_HOOD_RECT_D_MM = 170
+export const DEFAULT_HOOD_DIAMETER_MM = 120
+export const DEFAULT_HOOD_RECT_W_MM = 496
+export const DEFAULT_HOOD_RECT_D_MM = 264
+/** How high a usual hood under a cabinet is. Its depth is the cabinet's, with the doors. */
+export const DEFAULT_HOOD_HEIGHT_MM = 150
 
+/** 'round': the hood hangs under the cabinet, only its pipe goes in. 'rect': built in, the hood itself goes in. */
 export type HoodShape = 'round' | 'rect'
 
 export interface KitchenWallParams extends InteriorFittings {
@@ -52,6 +57,13 @@ export interface KitchenWallParams extends InteriorFittings {
   hoodDiameter: number
   hoodRectW: number
   hoodRectD: number
+  /** How high the hood under the cabinet is. */
+  hoodHeight: number
+  hoodMotors: 1 | 2
+  /** LED strip along the back edge under the bottom: its tone. Null: none. */
+  led: MirrorHalo | null
+  /** The power supply and the switch are counted here. The cabinets beside it take their light from it. */
+  ledPower: boolean
   colors: CabinetPartColors
 }
 
@@ -65,6 +77,10 @@ export const DEFAULT_KITCHEN_WALL_PARAMS: KitchenWallParams = {
   hoodDiameter: DEFAULT_HOOD_DIAMETER_MM,
   hoodRectW: DEFAULT_HOOD_RECT_W_MM,
   hoodRectD: DEFAULT_HOOD_RECT_D_MM,
+  hoodHeight: DEFAULT_HOOD_HEIGHT_MM,
+  hoodMotors: 1,
+  led: null,
+  ledPower: true,
   shelfCount: 0,
   movableShelves: [],
   hasBack: true,
@@ -120,12 +136,36 @@ export function parseKitchenWallParams(raw: Record<string, unknown>): KitchenWal
     hoodDiameter: num('hoodDiameter', d.hoodDiameter),
     hoodRectW: num('hoodRectW', d.hoodRectW),
     hoodRectD: num('hoodRectD', d.hoodRectD),
+    hoodHeight: num('hoodHeight', d.hoodHeight),
+    hoodMotors: raw.hoodMotors === 2 ? 2 : 1,
+    led: raw.led === 'warm' || raw.led === 'neutral' || raw.led === 'cool' ? raw.led : null,
+    ledPower: raw.ledPower !== false,
     ...parseInteriorFittings(
       { ...raw, shelfFrontInset: raw.shelfFrontInset ?? KITCHEN_WALL_SHELF_FRONT_INSET },
       depth,
     ),
     hasBack: typeof raw.hasBack === 'boolean' ? raw.hasBack : d.hasBack,
     colors: parsePartColors(raw.colors),
+  }
+}
+
+/** How far the hood comes below the cabinet: nothing for a built-in one. */
+export function hoodDrop(typeId: string, raw: Record<string, unknown>): number {
+  if (typeId !== KITCHEN_WALL_TYPE_ID) return 0
+  const p = parseKitchenWallParams(raw)
+  return p.hasHood && p.hoodShape === 'round' ? p.hoodHeight : 0
+}
+
+/** How long the LED strip under the cabinet is. A hood under it takes the whole bottom, so there is none. */
+export function wallLedLength(p: Pick<KitchenWallParams, 'led' | 'hasHood' | 'hoodShape' | 'width'>): number {
+  return p.led && !(p.hasHood && p.hoodShape === 'round') ? p.width : 0
+}
+
+/** The usual opening for a built-in hood, smaller when the bottom is. */
+export function builtInHoodHole(p: { width: number; depth: number; thickness: number }) {
+  return {
+    hoodRectW: Math.max(50, Math.min(DEFAULT_HOOD_RECT_W_MM, p.width - p.thickness * 2 - 32)),
+    hoodRectD: Math.max(50, Math.min(DEFAULT_HOOD_RECT_D_MM, p.depth - 32)),
   }
 }
 
@@ -173,6 +213,12 @@ export function generateKitchenWall(
   ]
 
   if (p.hasHood) {
+    const motors = p.hoodMotors === 2 ? 'двоен (2 мотора)' : 'единичен (1 мотор)'
+    notes.push(
+      p.hoodShape === 'rect'
+        ? `Абсорбаторът е за вграждане, ${motors}: влиза през изреза в дъното.`
+        : `Абсорбаторът е под шкафа, ${motors}, висок ${formatMm(p.hoodHeight)} мм.`,
+    )
     if (bottomHole) {
       notes.push(
         p.hoodShape === 'rect'
@@ -201,6 +247,35 @@ export function generateKitchenWall(
       `Плот — винтове през страниците (${perEnd} на страница)`,
     ),
   ]
+
+  const ledMm = wallLedLength(p)
+  if (p.led && ledMm > 0) {
+    const metres = Math.ceil(ledMm / 100) / 10
+    const length = metres.toFixed(1).replace('.', ',')
+    hardware.push(
+      pricedLine(
+        { id: 'led-strip', name: `LED лента, ${MIRROR_HALO_LABEL[p.led].toLowerCase()} светлина`, unitPriceEur: Math.round(metres * hardwareSettings.ledStripEurPerM * 100) / 100 },
+        1,
+        `${length} м под дъното × ${hardwareSettings.ledStripEurPerM.toFixed(2).replace('.', ',')} €/м`,
+      ),
+    )
+    const profile = pricedLine(
+      { id: 'led-profile', name: 'Лайсна за LED лента с капачка', unitPriceEur: Math.round(metres * hardwareSettings.ledProfileEurPerM * 100) / 100 },
+      1,
+      hardwareSettings.ledProfileEurPerM > 0
+        ? `${length} м под дъното × ${hardwareSettings.ledProfileEurPerM.toFixed(2).replace('.', ',')} €/м`
+        : `${length} м под дъното. Още е без цена: слага се в Настройки.`,
+    )
+    if (!(hardwareSettings.ledProfileEurPerM > 0)) delete profile.unitPriceEur
+    hardware.push(profile)
+    if (p.ledPower) {
+      hardware.push(
+        pricedLine({ id: 'led-driver', name: 'Захранване за LED лента', unitPriceEur: hardwareSettings.ledDriverEur }, 1, '1 за всички горни шкафове'),
+        pricedLine({ id: 'led-switch', name: 'Ключ за осветлението', unitPriceEur: hardwareSettings.ledSwitchEur }, 1, '1 за всички горни шкафове'),
+      )
+    }
+    notes.push(`Лед осветление: под дъното, в задния му край до стената, се хваща лайсна ${formatMm(ledMm)} мм, в нея се лепи лентата и се затваря с капачката. Свети надолу по гърба и плота.`)
+  }
 
   const panels: GeneratedPanel[] = [
     {
@@ -280,6 +355,8 @@ export function generateKitchenWall(
     hasTopRails: false,
     hasTop: true,
     isWallCabinet: true,
+    hood: p.hasHood,
+    led: ledMm > 0,
     plinthCount: 0,
     hasBack: p.hasBack,
     nailBack: p.nailBack === true,
@@ -319,7 +396,9 @@ export function hoodRuleBlock(): RuleBlock {
   return {
     title: 'Абсорбатор',
     lines: [
-      `Отвор в средата на дъното. По подразбиране кръг Ø${formatMm(DEFAULT_HOOD_DIAMETER_MM)} мм. Рафтовете над него имат същия отвор за въздуховода.`,
+      `Под шкафа: кръгъл отвор Ø${formatMm(DEFAULT_HOOD_DIAMETER_MM)} мм в средата на дъното за тръбата. За вграждане: изрез ${DEFAULT_HOOD_RECT_W_MM} × ${DEFAULT_HOOD_RECT_D_MM} мм за самия уред.`,
+      ` Рафтовете над него имат кръгъл отвор за въздуховода.`,
+      'Слагането е 1 час, сменя се в Настройки. Самият абсорбатор се купува отделно и не влиза в цената.',
     ],
   }
 }

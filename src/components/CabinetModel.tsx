@@ -1,4 +1,5 @@
-import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { DecorReadyContext } from '@/lib/cabinets/decor-ready'
 import { DecorSheetContext } from '@/lib/cabinets/draw-3d'
 import { PULL_CHOICES, PullChoiceContext, pullName, type PullSku } from '@/lib/cabinets/pulls'
 import { PullCatalog } from '@/components/PullPicker'
@@ -13,7 +14,8 @@ import { AssemblyFilmContext } from '@/lib/assembly-context'
 import { AssemblyFilm } from '@/components/AssemblyFilm'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { useGraphicsQuality } from '@/lib/view3d/quality'
-import { Loading3D } from '@/components/Loading3D'
+import { Loading3D, Refreshing3D } from '@/components/Loading3D'
+import { useDecorPictures, useFirstLoad, useSteady } from '@/lib/view3d/steady'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 
 export function CabinetModel({ store }: { store: CaptureStore }) {
@@ -30,8 +32,16 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   const [opened, setOpened] = useState(false)
   // A mirror lit from behind hides its frame, LED strip and driver; this shows them through the glass.
   const [seeThrough, setSeeThrough] = useState(false)
-  const hasHalo = solids.some((solid) => solid.kind === 'glow')
+  const [ledOn, setLedOn] = useState(true)
+  const hasLed = solids.some((solid) => solid.kind === 'glow' && solid.under)
+  const hasHalo = solids.some((solid) => solid.kind === 'glow' && !solid.under)
   const texturesLoading = useTexturesLoading()
+  const pictures = useDecorPictures(sheets)
+  const decorsReady = useContext(DecorReadyContext)
+  const ready = solids.length > 0 && decorsReady && pictures
+  const next = useMemo(() => ({ solids, sheets }), [solids, sheets])
+  const shown = useSteady(next, ready)
+  const first = useFirstLoad(!!shown && ready, texturesLoading)
 
   useEffect(() => {
     const host = hostRef.current
@@ -68,12 +78,20 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   }, [])
 
   useEffect(() => {
-    studioRef.current?.setContent(solids, sheets)
-  }, [solids, sheets])
+    studioRef.current?.setComing(ready ? null : solids)
+  }, [ready, solids])
+
+  useEffect(() => {
+    if (shown) studioRef.current?.setContent(shown.solids, shown.sheets)
+  }, [shown])
 
   useEffect(() => {
     studioRef.current?.setSeeThroughMirrors(seeThrough && hasHalo)
   }, [seeThrough, hasHalo])
+
+  useEffect(() => {
+    studioRef.current?.setLed(ledOn)
+  }, [ledOn])
 
   if (failed) {
     return <p className="py-8 text-center text-sm text-neutral-600">Браузърът не пуска 3D картината.</p>
@@ -97,7 +115,20 @@ export function CabinetModel({ store }: { store: CaptureStore }) {
   return (
     <div className="relative h-[520px] w-full">
       <div ref={hostRef} className="h-full w-full" />
-      <Loading3D show={solids.length === 0 || texturesLoading} />
+      <Loading3D show={first} />
+      <Refreshing3D show={!first && !ready} />
+      {hasLed && (
+        <button
+          type="button"
+          aria-pressed={ledOn}
+          className={`absolute right-2 z-10 rounded-md border px-2.5 py-1 text-xs shadow-sm ${hasHalo ? 'top-11' : 'top-2'} ${
+            ledOn ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-neutral-300 bg-white text-neutral-900'
+          }`}
+          onClick={() => setLedOn((on) => !on)}
+        >
+          {ledOn ? 'Лед: вкл.' : 'Лед: изкл.'}
+        </button>
+      )}
       {hasHalo && (
         <button
           type="button"

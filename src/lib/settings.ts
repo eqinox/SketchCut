@@ -80,6 +80,8 @@ export interface HardwareSettings {
   mirrorSiliconeEur: number
   /** LED strip behind a lit mirror, EUR per metre. */
   ledStripEurPerM: number
+  /** Aluminium channel with its cover for the LED strip under wall cabinets, EUR per metre. 0: not set yet. */
+  ledProfileEurPerM: number
   /** Power supply for the LED strip, EUR each. */
   ledDriverEur: number
   /** Switch for the mirror light, EUR each. */
@@ -197,6 +199,7 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   mirrorEdgeEurPerM: 1.79,
   mirrorSiliconeEur: 5,
   ledStripEurPerM: 6,
+  ledProfileEurPerM: 0,
   ledDriverEur: 12,
   ledSwitchEur: 8,
   bedLiftMechanismEur: 25,
@@ -315,6 +318,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     mirrorEdgeEurPerM: num(src, 'mirrorEdgeEurPerM', d.mirrorEdgeEurPerM),
     mirrorSiliconeEur: num(src, 'mirrorSiliconeEur', d.mirrorSiliconeEur),
     ledStripEurPerM: num(src, 'ledStripEurPerM', d.ledStripEurPerM),
+    ledProfileEurPerM: Math.max(0, num(src, 'ledProfileEurPerM', d.ledProfileEurPerM)),
     ledDriverEur: num(src, 'ledDriverEur', d.ledDriverEur),
     ledSwitchEur: num(src, 'ledSwitchEur', d.ledSwitchEur),
     // 0 meant the price was never set. The mechanism with dampers costs 25 €.

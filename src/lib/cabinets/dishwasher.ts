@@ -5,6 +5,8 @@ import { KITCHEN_BASE_JOINERY } from './joinery'
 import { generateKitchenBase } from './kitchen-base'
 import { DEFAULT_PANEL_THICKNESS, edges, emptyLabor, type CabinetGeneratorResult, type CabinetTypeDefinition, type GeneratedPanel } from './types'
 import { isWorktopType } from './worktop'
+import { isFridgeType } from './fridge'
+import { isFillerType } from './filler'
 
 /**
  * The place of a dishwasher in the row of base cabinets. The machine is bought by the client, so
@@ -19,7 +21,7 @@ export function isDishwasherType(typeId: string): boolean {
 
 /** Laid and changed only in the room: these have no form and no drawing of their own. */
 export function isRoomMadeType(typeId: string): boolean {
-  return isWorktopType(typeId) || isDishwasherType(typeId)
+  return isWorktopType(typeId) || isDishwasherType(typeId) || isFridgeType(typeId) || isFillerType(typeId)
 }
 
 /** The widths dishwashers are made in. */

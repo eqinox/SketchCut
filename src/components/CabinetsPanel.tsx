@@ -31,6 +31,7 @@ import {
   type CabinetInstance,
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
+import { isFillerType } from '@/lib/cabinets/filler'
 import { dishwasherLegsMm, isDishwasherType, isRoomMadeType, parseDishwasherParams } from '@/lib/cabinets/dishwasher'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
@@ -636,7 +637,7 @@ export function CabinetsPanel({
                       </p>
                     )}
                     <p className="truncate text-xs text-[var(--color-muted-foreground)]">
-                      {p.width} × {p.height} × {p.depth} мм
+                      {p.width} × {p.height} × {isFillerType(c.typeId) ? p.thickness : p.depth} мм
                       {washer ? (washer.builtIn ? ' · за вграждане' : ' · невградена') : ''}
                       {washer && dishwasherLegsMm(c.params) > 0 ? (washer.legLeft && washer.legRight ? ' · 2 крака' : ' · с крак') : ''}
                       {c.typeId === 'kitchen-base' && 'legHeight' in p ? ` · крачета ${p.legHeight} мм` : ''}

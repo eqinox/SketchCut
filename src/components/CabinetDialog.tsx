@@ -53,6 +53,7 @@ import {
   DEFAULT_HOOD_DIAMETER_MM,
   DEFAULT_HOOD_RECT_W_MM,
   DEFAULT_HOOD_RECT_D_MM,
+  DEFAULT_HOOD_HEIGHT_MM,
   DEFAULT_NIGHTSTAND_PARAMS,
   DEFAULT_PART_COLORS,
   DEFAULT_SECTION_PARAMS,
@@ -228,6 +229,9 @@ import {
 import { CabinetSizeBadge } from '@/components/CabinetSizeBadge'
 import { DraftNumber } from '@/components/DraftNumber'
 import type { Sheet } from '@/types'
+import { ApplianceChoice } from '@/components/ApplianceChoice'
+import { APPLIANCES, appliancePlaces, parseAppliances } from '@/lib/cabinets/appliances'
+import { LedTone } from '@/components/LedTone'
 import { cn, exactMm, formatMeters, formatMm, parseMm } from '@/lib/utils'
 import {
   DEFAULT_VANITY_PARAMS,
@@ -1921,6 +1925,7 @@ function CabinetDialogForm({
     [editing, projectCabinets],
   )
   // This cabinet's own hinges; empty keeps the choice in Настройки.
+  const [appliances, setAppliances] = useState(() => parseAppliances(editing?.params.appliances))
   const [hingeKind, setHingeKind] = useState<'' | 'soft' | 'normal'>(() => {
     const kind = editing?.params.hingeKind
     return kind === 'soft' || kind === 'normal' ? kind : ''
@@ -1967,6 +1972,10 @@ function CabinetDialogForm({
   const [hoodDiameter, setHoodDiameter] = useState(String(initialWall.hoodDiameter))
   const [hoodRectW, setHoodRectW] = useState(String(initialWall.hoodRectW))
   const [hoodRectD, setHoodRectD] = useState(String(initialWall.hoodRectD))
+  const [hoodHeight, setHoodHeight] = useState(String(initialWall.hoodHeight))
+  const [hoodMotors, setHoodMotors] = useState<1 | 2>(initialWall.hoodMotors)
+  const [led, setLed] = useState(initialWall.led)
+  const [ledPower, setLedPower] = useState(initialWall.ledPower)
   
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1))
   const [showDimLines, setShowDimLines] = useState(false)
@@ -2285,6 +2294,10 @@ function CabinetDialogForm({
         hoodDiameter: parseInt(hoodDiameter, 10),
         hoodRectW: parseInt(hoodRectW, 10),
         hoodRectD: parseInt(hoodRectD, 10),
+        hoodHeight: parseInt(hoodHeight, 10),
+        hoodMotors,
+        led: led ?? '',
+        ledPower,
         colors,
         ...fittings,
       })
@@ -2303,7 +2316,7 @@ function CabinetDialogForm({
       ...fittings,
       bottlePullout,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, bottlePullout, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, pullPlace, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, bottlePullout, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, pullPlace, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, hoodHeight, hoodMotors, led, ledPower, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   // Where the hinges of the doors over this and a joined cabinet sit: inner drawers beside them get a
   // filler. Only the main cabinet carries those doors.
@@ -2325,13 +2338,16 @@ function CabinetDialogForm({
       ...(spanHingeLines.length > 0 ? { spanDoorHingeLines: spanHingeLines } : {}),
       // Added after the type's own check of the settings, which keeps only what it knows.
       ...(hingeKind ? { hingeKind } : {}),
+      ...(Object.keys(appliances).length > 0 ? { appliances } : {}),
       ...(Object.keys(pieceFinishes).length > 0 ? { pieceFinishes } : {}),
       ...(carcassFinishId ? { carcassFinishId } : {}),
       ...(frontFinishId ? { frontFinishId } : {}),
       ...(stampAttached && attached.length > 0 ? { attached } : {}),
     }),
-    [builtParams, shelfPinColorId, spanHingeLines, hingeKind, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
+    [builtParams, shelfPinColorId, spanHingeLines, hingeKind, appliances, pieceFinishes, carcassFinishId, frontFinishId, attached, stampAttached],
   )
+
+  const places = useMemo(() => appliancePlaces(typeId, params).filter((place) => place.kinds.length > 0 || place.wanted), [typeId, params])
 
   const qty = Math.max(1, parseInt(quantity, 10) || 1)
 
@@ -4160,6 +4176,8 @@ function CabinetDialogForm({
                   setHoodDiameter(String(DEFAULT_HOOD_DIAMETER_MM))
                   setHoodRectW(String(DEFAULT_HOOD_RECT_W_MM))
                   setHoodRectD(String(DEFAULT_HOOD_RECT_D_MM))
+                  setHoodHeight(String(DEFAULT_HOOD_HEIGHT_MM))
+                  setHoodMotors(1)
                   setShelfCount(0)
                   setMovableShelves([])
                   setDoorCount(0)
@@ -4509,10 +4527,36 @@ function CabinetDialogForm({
             </FormSection>
             )}
 
+            {places.length > 0 && (
+            <FormSection defaultOpen={false} title="Уреди" summary={places.flatMap((place) => (place.kind ? [APPLIANCES[place.kind].name] : [])).join(', ') || 'Без'}>
+              <ApplianceChoice typeId={typeId} params={params} onChange={setAppliances} />
+              <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">Уредите ги купува клиентът и не са в цената. Смята се само слагането.</p>
+            </FormSection>
+            )}
+
+            {typeId === 'kitchen-wall' && (
+            <FormSection defaultOpen={false} title="Лед осветление" summary={led ? `${MIRROR_HALO_LABEL[led]} светлина` : 'Без'}>
+              <LedTone tone={led} onPick={setLed} />
+              {led && hasHood && hoodShape === 'round' ? (
+                <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">Под този шкаф е абсорбаторът, затова тук лента няма.</p>
+              ) : led ? (
+                <>
+                  <label className="mt-3 flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="h-5 w-5" checked={ledPower} onChange={(e) => setLedPower(e.target.checked)} />
+                    Захранването и ключът се смятат тук
+                  </label>
+                  <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+                    Лентата е под дъното, в задния край до стената. Захранването и ключът са по 1 за всички горни, затова ги остави само на един шкаф. Щом шкафовете са в стаята, това става само.
+                  </p>
+                </>
+              ) : null}
+            </FormSection>
+            )}
+
             {typeId === 'kitchen-wall' && (
             <FormSection defaultOpen={false}
               title="Абсорбатор"
-              summary={!hasHood ? 'Без' : hoodShape === 'round' ? 'Кръгъл отвор' : 'Правоъгълен отвор'}
+              summary={!hasHood ? 'Без' : `${hoodShape === 'round' ? 'Под шкафа' : 'За вграждане'}, ${hoodMotors === 2 ? 'двоен' : 'единичен'}`}
             >
               <div className="mt-1 flex flex-wrap gap-2">
                 <Button
@@ -4532,7 +4576,7 @@ function CabinetDialogForm({
                     setHoodShape('round')
                   }}
                 >
-                  Кръгъл отвор
+                  Под шкафа
                 </Button>
                 <Button
                   type="button"
@@ -4543,9 +4587,18 @@ function CabinetDialogForm({
                     setHoodShape('rect')
                   }}
                 >
-                  Правоъгълен отвор
+                  За вграждане
                 </Button>
               </div>
+              {hasHood && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {([1, 2] as const).map((n) => (
+                    <Button key={n} type="button" size="sm" variant={hoodMotors === n ? 'default' : 'outline'} onClick={() => setHoodMotors(n)}>
+                      {n === 1 ? 'Единичен (1 мотор)' : 'Двоен (2 мотора)'}
+                    </Button>
+                  ))}
+                </div>
+              )}
               {hasHood && hoodShape === 'round' && (
                 <>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -4561,11 +4614,12 @@ function CabinetDialogForm({
                       </Button>
                     ))}
                   </div>
-                  <div className="mt-2 max-w-40">
+                  <div className="mt-2 grid max-w-sm grid-cols-2 gap-3">
                     <NumField id="hood-d" label="Диаметър мм" value={hoodDiameter} onChange={setHoodDiameter} />
+                    <NumField id="hood-h" label="Височина на уреда" value={hoodHeight} onChange={setHoodHeight} />
                   </div>
                   <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                    Кръгъл отвор в средата на дъното. Същият отвор минава през рафтовете за въздуховода.
+                    Уредът виси целият под шкафа, а вратите са наравно с предницата му: дълбочината на шкафа върви по уреда. В дъното и рафтовете има само кръгъл отвор за тръбата.
                   </p>
                 </>
               )}
@@ -4592,7 +4646,7 @@ function CabinetDialogForm({
                     </div>
                   </div>
                   <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-                    Правоъгълен отвор на дъното за абсорбатора. Рафтовете над него имат кръгъл отвор за въздуховода.
+                    Дъното се изрязва и вътре влиза самият уред. Рафтовете над него имат кръгъл отвор за въздуховода.
                   </p>
                 </>
               )}

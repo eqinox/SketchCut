@@ -31,22 +31,8 @@ export const VANITY_BACK_RAIL_MM = 280
 /** Putting in the rear fascia across the knee opening. */
 export const VANITY_KNEE_FASCIA_MINUTES = 15
 
-/**
- * How far the mirror board rises above the top of the knee fascia
- * (the underside of the top). The board itself starts at the bottom
- * edge of the fascia, so its cut height is this plus the fascia height
- * (700 + 280 = 980 on the default vanity). The top stays at 1432 mm
- * from the floor: about 80 mm above a seated head.
- */
-export const VANITY_MIRROR_BOARD_MM = 700
-
-/**
- * The part of the mirror board above the top, where glass can go: below it the board is behind
- * the top and the pedestals. The glass's gaps are measured inside it, so "bottom" is from the top.
- */
-export function vanityMirrorArea(boardWidth: number, thickness: number): { width: number; height: number } {
-  return { width: boardWidth, height: Math.max(0, VANITY_MIRROR_BOARD_MM - thickness) }
-}
+import { VANITY_MIRROR_BOARD_MM, vanityMirrorArea } from './mirror'
+export { VANITY_MIRROR_BOARD_MM, vanityMirrorArea }
 
 /**
  * A new vanity mirror: 120 mm above the top, so things on it do not touch the glass and a light
