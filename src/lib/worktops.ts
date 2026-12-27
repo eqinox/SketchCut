@@ -1,4 +1,5 @@
 import { parseWorktopParams, WORKTOP_TYPE_ID, type WorktopParams } from '@/lib/cabinets/worktop'
+import { followsCabinets } from '@/lib/cabinets/kick'
 import { isFillerType, parseFillerParams } from '@/lib/cabinets/filler'
 import { DISHWASHER_TYPE_ID } from '@/lib/cabinets/dishwasher'
 import type { WorktopItem } from '@/lib/cabinets/worktop-items'
@@ -34,7 +35,7 @@ export function planWorktops(room: RoomPlan, standing: StandingCabinet[], everyw
     return (row.typeId === 'kitchen-base' || row.typeId === DISHWASHER_TYPE_ID) && !carries(row)
   }
   const bases = standing.filter(isBase)
-  const others = standing.filter((row) => !isBase(row) && row.typeId !== WORKTOP_TYPE_ID)
+  const others = standing.filter((row) => !isBase(row) && !followsCabinets(row.typeId))
   const share = (top: (typeof tops)[number], over: string[]) => top.params.over.filter((id) => over.includes(id)).length
   const bestFor = (over: string[], from: typeof tops) =>
     from.reduce<(typeof tops)[number] | null>((best, top) => (share(top, over) > (best ? share(best, over) : 0) ? top : best), null)

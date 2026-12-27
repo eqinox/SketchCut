@@ -1,3 +1,4 @@
+import type { Duct } from '@/lib/cabinets/duct'
 import { type KitchenWallParams } from '@/lib/cabinets/kitchen-wall'
 import { useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
 
@@ -17,6 +18,33 @@ const PIPE = '#d3d6d8'
 /** How high a built-in hood is inside the cabinet, and how far its rim goes past the opening. */
 const BUILT_IN_BODY_MM = 180
 const RIM_MM = 12
+
+/** The hood's pipe where it goes through this cabinet, bent toward the hole in the wall. */
+export function DuctSolid({ duct, floor, depth }: { duct: Duct; floor: number; depth: number }) {
+  const r = duct.dia / 2
+  return (
+    <>
+      {duct.paths.map(({ points }, i) => {
+        const at = points.map((point) => [point.x, floor - point.y, depth - point.b] as const)
+        const min = [0, 1, 2].map((axis) => Math.min(...at.map((point) => point[axis]!)) - r)
+        const size = [0, 1, 2].map((axis) => Math.max(...at.map((point) => point[axis]!)) + r - min[axis]!)
+        return (
+          <Part
+            key={i}
+            x={min[0]!}
+            y={min[1]!}
+            z={min[2]!}
+            w={size[0]!}
+            h={size[1]!}
+            d={size[2]!}
+            color={PIPE}
+            tube={{ r, points: at.map((point) => [point[0] - min[0]!, point[1] - min[1]!, point[2] - min[2]!]) }}
+          />
+        )
+      })}
+    </>
+  )
+}
 
 /**
  * The hood of a wall cabinet and its pipe up through the shelves. Bought by the client: only for the 3D.
@@ -59,7 +87,7 @@ export function HoodSolid({ p, top, floor, depth }: { p: KitchenWallParams; top:
       {builtIn && (
         <Part x={(p.width - p.hoodRectW) / 2 + 2} y={floor - T - body} z={(depth - p.hoodRectD) / 2 + 2} w={p.hoodRectW - 4} h={body} d={p.hoodRectD - 4} color={STEEL} />
       )}
-      {pipeEnd - top - T > 10 && (
+      {!p.duct && pipeEnd - top - T > 10 && (
         <Part x={p.width / 2 - duct / 2} y={top + T} z={depth / 2 - duct / 2} w={duct} h={pipeEnd - top - T} d={duct} color={PIPE} round="y" />
       )}
     </>

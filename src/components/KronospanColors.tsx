@@ -16,6 +16,7 @@ import {
   type KronospanBoard,
   type KronospanSwatch,
 } from '@/lib/kronospan-color'
+import { colorMatcher } from '@/lib/color-search'
 import { cn } from '@/lib/utils'
 
 function SwatchButton({
@@ -227,72 +228,13 @@ export function KronospanCombinationRow({
   )
 }
 
-/** Lower case, no spaces or dots, so "k 110", "K110" and "к110" all find K110. */
-function searchKey(text: string): string {
-  const latin: Record<string, string> = { к: 'k', а: 'a', е: 'e', о: 'o', р: 'p', с: 'c', т: 't', х: 'x', в: 'b', м: 'm', н: 'h' }
-  return text
-    .toLowerCase()
-    .replace(/[\s.·-]+/g, '')
-    .replace(/[каеорстхвмн]/g, (ch) => latin[ch] ?? ch)
-}
-
-/** The decor names are English (White, Oak). A Bulgarian word finds them too. */
-const BULGARIAN_COLOR_WORDS: [string, string[]][] = [
-  ['бял', ['white']],
-  ['бел', ['white']],
-  ['сив', ['grey', 'gray']],
-  ['черн', ['black']],
-  ['черен', ['black']],
-  ['антрацит', ['anthracite']],
-  ['граф', ['graphite']],
-  ['беж', ['beige']],
-  ['кафяв', ['brown']],
-  ['крем', ['cream']],
-  ['кашмир', ['cashmere']],
-  ['пясъ', ['sand']],
-  ['зелен', ['green']],
-  ['син', ['blue']],
-  ['червен', ['red']],
-  ['жълт', ['yellow']],
-  ['розов', ['pink', 'rose']],
-  ['дъб', ['oak']],
-  ['орех', ['walnut']],
-  ['бук', ['beech']],
-  ['ясен', ['ash']],
-  ['череш', ['cherry']],
-  ['бор', ['pine']],
-  ['бетон', ['concrete', 'beton']],
-  ['мрамор', ['marble']],
-  ['камък', ['stone']],
-  ['метал', ['metal']],
-  ['злат', ['gold']],
-  ['сребр', ['silver']],
-]
-
-function bulgarianAliases(raw: string): string[] {
-  const word = raw.replace(/[\s.·-]+/g, '')
-  if (word.length < 3) return []
-  const out: string[] = []
-  for (const [stem, english] of BULGARIAN_COLOR_WORDS) {
-    if (word.startsWith(stem) || stem.startsWith(word)) out.push(...english)
-  }
-  return out
-}
-
 const UNCHOSEN = '__choose__'
 
 type FinishHit = { id: string; label: string; detail: string; color: string; image?: string }
 
 function finishHits(finishes: BoardFinish[], query: string): FinishHit[] {
-  const words = query.split(/\s+/).map(searchKey).filter(Boolean)
-  if (words.length === 0) return []
-  // Both sides go through the same key, so Cyrillic and Latin look-alikes meet.
-  const rawWords = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const wanted = rawWords.map((raw, i) => [words[i], ...bulgarianAliases(raw)].filter(Boolean))
-  const matches = (...texts: string[]) => {
-    const keys = texts.map(searchKey)
-    return wanted.every((options) => options.some((word) => keys.some((key) => key.includes(word))))
-  }
+  const matches = colorMatcher(query)
+  if (!matches) return []
   const hits: FinishHit[] = []
   // A catalogue colour stays in its place once it is saved: the list must not move while colours are tried.
   const saved = new Map(finishes.map((finish) => [finish.id, finish]))

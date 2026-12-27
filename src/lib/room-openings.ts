@@ -4,12 +4,13 @@
  */
 
 export type RoomWall = 'front' | 'back' | 'left' | 'right'
-export type RoomOpeningKind = 'window' | 'door' | 'niche' | 'bump' | 'socket' | 'socket2' | 'socket3' | 'switch' | 'radiator'
-export type FixtureKind = 'socket' | 'socket2' | 'socket3' | 'switch'
+export type RoomOpeningKind = 'window' | 'door' | 'niche' | 'bump' | 'socket' | 'socket2' | 'socket3' | 'switch' | 'vent' | 'radiator'
+/** `vent`: the hole in the wall for a cooker hood's pipe. */
+export type FixtureKind = 'socket' | 'socket2' | 'socket3' | 'switch' | 'vent'
 
 /** A socket or a switch: it sits on the wall, it cuts no hole, and its size is fixed. */
 export function isFixture(kind: RoomOpeningKind): kind is FixtureKind {
-  return kind === 'socket' || kind === 'socket2' || kind === 'socket3' || kind === 'switch'
+  return kind === 'socket' || kind === 'socket2' || kind === 'socket3' || kind === 'switch' || kind === 'vent'
 }
 
 /** Plate size: width along the wall and height. */
@@ -18,10 +19,11 @@ export const FIXTURE_SIZE: Record<FixtureKind, { span: number; height: number }>
   socket2: { span: 153, height: 82 },
   socket3: { span: 224, height: 82 },
   switch: { span: 82, height: 82 },
+  vent: { span: 120, height: 120 },
 }
 
 /** How high it usually goes, to the bottom of the plate. */
-const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, socket3: 260, switch: 1060 }
+const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, socket3: 260, switch: 1060, vent: 2100 }
 
 export interface RoomOpening {
   id: string
@@ -143,7 +145,7 @@ export interface RoomBox {
 }
 
 const WALLS: RoomWall[] = ['front', 'back', 'left', 'right']
-const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche', 'bump', 'socket', 'socket2', 'socket3', 'switch', 'radiator']
+const KINDS: RoomOpeningKind[] = ['window', 'door', 'niche', 'bump', 'socket', 'socket2', 'socket3', 'switch', 'vent', 'radiator']
 
 /**
  * A bump: part of the wall stands out into the room (a column, a chimney breast, a pipe box).
@@ -334,6 +336,7 @@ export const OPENING_NAME: Record<RoomOpeningKind, string> = {
   socket3: 'Троен контакт',
   radiator: 'Радиатор',
   switch: 'Ключ за лампата',
+  vent: 'Тръба за абсорбатора',
 }
 
 export const OPENING_COLOR: Record<RoomOpeningKind, string> = {
@@ -346,6 +349,7 @@ export const OPENING_COLOR: Record<RoomOpeningKind, string> = {
   socket3: '#f5f5f4',
   radiator: '#f4f4f2',
   switch: '#f5f5f4',
+  vent: '#6b7075',
 }
 
 export const OPENING_SWATCHES = [

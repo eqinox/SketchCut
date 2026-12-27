@@ -65,8 +65,20 @@ function faceTexture(sheet: DecorSheet, faceW: number, faceH: number, anisotropy
   return tex
 }
 
-function laminate(color: string, map: Texture | undefined, bin: Disposable[]) {
+function laminate(color: string, map: Texture | undefined, bin: Disposable[], dull = false) {
   const quality = graphicsQuality()
+  if (dull) {
+    const top = new MeshStandardMaterial({
+      color: map ? '#ffffff' : color,
+      ...(map ? { map } : {}),
+      ...(map && quality === 'high' ? { bumpMap: map, bumpScale: 0.35 } : {}),
+      roughness: 0.78,
+      metalness: 0,
+      envMapIntensity: 0.6,
+    })
+    bin.push({ dispose: () => top.dispose() })
+    return top
+  }
   // Light: the plain material, no lacquer layer to work out.
   if (quality === 'low') {
     const plain = new MeshStandardMaterial({
@@ -240,7 +252,7 @@ export function boardMaterials(
   const big = thin === 0 ? [0, 1] : thin === 1 ? [2, 3] : [4, 5]
 
   // Hardboard: its cut edge is the pale fibre, the far face (the back's outside, a bottom's underside) bare.
-  const band = rearColor ? matte(HARDBOARD_EDGE_COLOR, bin) : laminate(color, undefined, bin)
+  const band = rearColor ? matte(HARDBOARD_EDGE_COLOR, bin) : laminate(color, undefined, bin, sheet?.matte)
   // The edge band is the same decor as the board: its grain runs along the edge.
   const decorEdges = !!sheet && !rearColor && graphicsQuality() !== 'low'
   const broad = new Map<number, Material>()
@@ -255,7 +267,7 @@ export function boardMaterials(
     }
     const [faceW, faceH] = faceSize[index]!
     const map = sheet ? faceTexture(sheet, faceW, faceH, anisotropy, bin) : undefined
-    broad.set(index, laminate(color, map, bin))
+    broad.set(index, laminate(color, map, bin, sheet?.matte))
   }
 
   return [0, 1, 2, 3, 4, 5].map((index) => {
@@ -263,6 +275,6 @@ export function boardMaterials(
     if (face) return face
     if (!decorEdges) return band
     const [faceW, faceH] = faceSize[index]!
-    return laminate(color, faceTexture(sheet!, faceW, faceH, anisotropy, bin), bin)
+    return laminate(color, faceTexture(sheet!, faceW, faceH, anisotropy, bin), bin, sheet!.matte)
   })
 }

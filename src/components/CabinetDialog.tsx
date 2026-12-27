@@ -1976,6 +1976,8 @@ function CabinetDialogForm({
   const [hoodMotors, setHoodMotors] = useState<1 | 2>(initialWall.hoodMotors)
   const [led, setLed] = useState(initialWall.led)
   const [ledPower, setLedPower] = useState(initialWall.ledPower)
+  // A hood's pipe is laid from the room: kept here as it is, or dropped together with its own hood.
+  const [laidDuct] = useState(() => ({ duct: initialWall.duct, own: initialWall.hasHood }))
   
   const [quantity, setQuantity] = useState(String(editing?.quantity ?? 1))
   const [showDimLines, setShowDimLines] = useState(false)
@@ -2298,6 +2300,7 @@ function CabinetDialogForm({
         hoodMotors,
         led: led ?? '',
         ledPower,
+        duct: laidDuct.own && !hasHood ? null : laidDuct.duct,
         colors,
         ...fittings,
       })
@@ -2316,7 +2319,7 @@ function CabinetDialogForm({
       ...fittings,
       bottlePullout,
     })
-  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, bottlePullout, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, pullPlace, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, hoodHeight, hoodMotors, led, ledPower, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
+  }, [typeId, width, height, depth, depthMode, thickness, legHeight, doorTopGap, bottlePullout, shelfCount, movableShelves, hasBack, nailBack, clothesRails, doorCount, doorStyle, slidingDoorCount, slidingEdges, slidingUpperTrackColor, slidingLowerTrackColor, slidingHandleSkuId, slidingCapSkuId, slidingSoftCloseLeft, slidingSoftCloseRight, drawerFrontHeights, cutFromOneBoard, includeHandles, handleSku, handleOverrides, pullPlace, slideKind, slideLength, drawerMeasureLevel, useLegs, noBase, topOver, bottomOver, bottomRaise, hangers, plinthCount, plinthHeight, colors, topStyle, hasHood, hoodShape, hoodDiameter, hoodRectW, hoodRectD, hoodHeight, hoodMotors, led, ledPower, laidDuct, fixedShelves, partitions, doorSpan, zoneUi, externalDoors, innerDrawerFronts, innerDrawerSetback, innerDoors, dimFontScale, shelfFrontInset, knee, kneeWidth, legSide, backRailHeight, doorMirror, doorHinges, boardMirror, bedMattressLength, bedMattressWidth, bedSideHeight, bedLift, bedLiftDampers, bedHeadboard, bedHeadboardHeight])
 
   // Where the hinges of the doors over this and a joined cabinet sit: inner drawers beside them get a
   // filler. Only the main cabinet carries those doors.

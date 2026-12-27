@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { BoardFinish } from '@/lib/board-finishes'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
+import { worktopPictureByColor } from '@/lib/worktop-decors'
 import { loadDecorPicture } from '@/lib/view3d/materials'
 
 /**
@@ -52,6 +53,11 @@ export function useDecorSheets(finishes: BoardFinish[], packs: Iterable<SceneSol
     for (const finish of finishes) {
       const color = finish.color?.toLowerCase()
       if (color && finish.image && used.has(color)) images.set(color, finish.image)
+    }
+    // A worktop has no saved colour: its decor is known by the catalogue.
+    for (const color of used) {
+      const picture = images.has(color) ? undefined : worktopPictureByColor(color)
+      if (picture) images.set(color, picture)
     }
     return [...images.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
   }, [finishes, packs])

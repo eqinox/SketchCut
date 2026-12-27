@@ -107,6 +107,8 @@ export type RoomPlacement = {
   dims?: 'outer' | 'detail' | 'none' | 'picked'
   /** A short note written over the cabinet, such as its price for the client. */
   tag?: string
+  /** Boards at the front of its place, with nothing behind them (a plinth, a filler). */
+  byFront?: boolean
   /** A bed: how high the mattress reaches from its bottom. Nothing slides or swings in below that. */
   fullUpTo?: number
   /** Real furniture: no other cabinet is dragged through it (a worktop only follows its cabinets). */
@@ -826,6 +828,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       if (!(mesh instanceof Mesh)) return
       const opening = paintedList.find((item) => item.id === mesh.userData.openingId)
       if (!opening || opening.id === '__draft__') return
+      // The hole for a hood's pipe is level with the wall.
+      if (opening.kind === 'vent') return
       const kind = isFixture(opening.kind)
         ? opening.kind === 'switch' ? 'switch' : 'socket'
         : opening.kind === 'window' ? 'sill' : opening.kind === 'door' ? 'roomDoor' : null
@@ -2155,7 +2159,18 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     stand.userData.roomLift = piece.lift
     stand.add(root)
     root.updateMatrixWorld(true)
-    const outer = new Box3().setFromObject(root)
+    // A hood's pipe may go out of its cabinet: it does not count for where the cabinet stands.
+    const isPipe = (object: Object3D) => !!(object.userData.solid as { tube?: unknown } | undefined)?.tube
+    const boards = solids.filter((solid) => solid.kind !== 'box' || !solid.tube)
+    const boardsBox = (object: Object3D) => {
+      if (boards.length === solids.length) return new Box3().setFromObject(object)
+      const box = new Box3()
+      object.traverse((child) => {
+        if ((child as Mesh).isMesh && !isPipe(child)) box.union(new Box3().setFromObject(child))
+      })
+      return box
+    }
+    const outer = boardsBox(root)
     stand.scale.z = -1
     // Scale Z turns the door face toward the front wall. A positive quarter
     // turn then matches the plan: front, left, back, right.
@@ -2163,7 +2178,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     stand.updateMatrixWorld(true)
     // Measured before the size lines are added: they stand off the cabinet and would push it
     // away from the wall it is meant to touch.
-    const bounds = new Box3().setFromObject(stand)
+    const bounds = boardsBox(stand)
     // The plan's footprint is the carcass with its doors. Handles stick out in front of it, so the
     // cabinet is lined up by its back: when the plan says the back is at the wall, so does the picture.
     const turn = piece.turn
@@ -2178,7 +2193,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     // What hangs under it (a sink's bowl) does not lift it: it lies on its own bottom.
     const lowest = (list: SceneSolid[]) => Math.max(...list.map((solid) => (solid.kind === 'box' ? solid.y + solid.h : -Infinity)))
     const hangs = solids.some((solid) => solid.kind === 'box' && solid.hangs)
-      ? Math.max(0, lowest(solids) - lowest(solids.filter((solid) => solid.kind !== 'box' || !solid.hangs)))
+      ? Math.max(0, lowest(boards) - lowest(boards.filter((solid) => solid.kind !== 'box' || !solid.hangs)))
       : 0
     const bottom = bounds.min.y + hangs
     stand.userData.roomFoot = { w: span.w, d: span.d, h: piece.solid === false && piece.size ? piece.size.h : bounds.max.y - bottom }
@@ -2188,7 +2203,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       const part = new Box3()
       const extent = new Vector3()
       stand.traverse((child) => {
-        if (!(child as Mesh).isMesh) return
+        if (!(child as Mesh).isMesh || isPipe(child)) return
         part.setFromObject(child)
         if (part.isEmpty() || part.max.y > top) return
         part.getSize(extent)
@@ -2201,6 +2216,14 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     let pz = piece.y - line.min.z
     if (piece.size && turn === 0) pz = piece.y + span.d - line.max.z
     if (piece.size && turn === 1) px = piece.x + span.w - line.max.x
+    if (piece.byFront) {
+      // Only boards at the front of its place: lined up by them, the back of the place is empty.
+      const out = Math.min(...solids.map((solid) => (solid.kind === 'box' ? solid.z : Infinity)))
+      if (turn === 0) pz = piece.y + out - line.min.z
+      else if (turn === 1) px = piece.x + out - line.min.x
+      else if (turn === 2) pz = piece.y + span.d - out - line.max.z
+      else px = piece.x + span.w - out - line.max.x
+    }
     stand.position.set(px, piece.lift + 1 - bottom, pz)
     if (piece.tag && !outer.isEmpty()) {
       const el = document.createElement('div')
@@ -2770,6 +2793,13 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
           mesh.userData.openingId = opening.id
           features.add(mesh)
           featureBin.push(geo)
+        }
+        if (opening.kind === 'vent') {
+          // The end of a pipe in the wall: a thin ring, dark inside.
+          const out = opening.offset ?? 0
+          disc(midA, midY, opening.span / 2 + 6, 3, -out - 1.5, new MeshStandardMaterial({ color: '#d3d6d8', roughness: 0.4, metalness: 0.4 }))
+          disc(midA, midY, opening.span / 2, 1, -out - 3.2, hole)
+          continue
         }
         const gang = opening.kind === 'socket3' ? 3 : opening.kind === 'socket2' ? 2 : 1
         const cell = opening.span / gang

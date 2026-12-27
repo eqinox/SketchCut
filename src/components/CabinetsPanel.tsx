@@ -32,6 +32,8 @@ import {
 } from '@/lib/cabinets'
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
 import { isFillerType } from '@/lib/cabinets/filler'
+import { isKickType } from '@/lib/cabinets/kick'
+import { isWorktopType } from '@/lib/cabinets/worktop'
 import { dishwasherLegsMm, isDishwasherType, isRoomMadeType, parseDishwasherParams } from '@/lib/cabinets/dishwasher'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
@@ -221,6 +223,9 @@ export function CabinetsPanel({
       settings: {
         billWholeSheets: h.billWholeSheets,
         billWholeHardboardSheets: h.billWholeHardboardSheets,
+        billWholeWorktops: h.billWholeWorktops,
+        billWholeSplashes: h.billWholeSplashes,
+        billWholeKicks: h.billWholeKicks,
         skipBoardAndEdgeCost: h.skipBoardAndEdgeCost,
         edgeMm2Eur: h.edgeMm2Eur,
         edgeMm05Eur: h.edgeMm05Eur,
@@ -392,6 +397,45 @@ export function CabinetsPanel({
                 </span>
               </span>
             </label>
+            {cabinets.some((cabinet) => isWorktopType(cabinet.typeId)) && (
+              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={settings.hardware.billWholeWorktops}
+                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeWorktops: c === true })}
+                />
+                <span>
+                  Цял кухненски плот
+                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от плота → цена за целия</span>
+                </span>
+              </label>
+            )}
+            {cabinets.some((cabinet) => isWorktopType(cabinet.typeId) && cabinet.params.splash === true) && (
+              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={settings.hardware.billWholeSplashes}
+                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeSplashes: c === true })}
+                />
+                <span>
+                  Цял гръб за кухня
+                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от гърба → цена за целия</span>
+                </span>
+              </label>
+            )}
+            {cabinets.some((cabinet) => isKickType(cabinet.typeId)) && (
+              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={settings.hardware.billWholeKicks}
+                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeKicks: c === true })}
+                />
+                <span>
+                  Цял цокъл
+                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от цокъла → цена за целия</span>
+                </span>
+              </label>
+            )}
             <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
               <Checkbox
                 className="mt-0.5"
@@ -637,7 +681,7 @@ export function CabinetsPanel({
                       </p>
                     )}
                     <p className="truncate text-xs text-[var(--color-muted-foreground)]">
-                      {p.width} × {p.height} × {isFillerType(c.typeId) ? p.thickness : p.depth} мм
+                      {p.width} × {p.height} × {isFillerType(c.typeId) || isKickType(c.typeId) ? p.thickness : p.depth} мм
                       {washer ? (washer.builtIn ? ' · за вграждане' : ' · невградена') : ''}
                       {washer && dishwasherLegsMm(c.params) > 0 ? (washer.legLeft && washer.legRight ? ' · 2 крака' : ' · с крак') : ''}
                       {c.typeId === 'kitchen-base' && 'legHeight' in p ? ` · крачета ${p.legHeight} мм` : ''}

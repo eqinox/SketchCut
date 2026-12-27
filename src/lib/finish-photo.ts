@@ -4,12 +4,16 @@
  * single board: grain runs the long way, and the swatch is not stamped in a grid.
  */
 
+import { isWorktopPicture } from '@/lib/worktop-decors'
+
 export type RgbaImage = { width: number; height: number; data: Uint8ClampedArray }
 
 export type DecorSheet = {
   url: string
   acrossMm: number
   alongMm: number
+  /** A worktop: it does not shine like a board, or the lamp would hide its pattern. */
+  matte?: boolean
 }
 
 const SHEET_MM = 3200
@@ -302,12 +306,73 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   })
 }
 
+/** A worktop's picture is this wide: the whole depth of a worktop, 1 px to the millimetre. */
+const WORKTOP_PICTURE_MM = 700
+/** What is left of it across, once one side runs into the other. */
+const WORKTOP_ACROSS_MM = 650
+
+/**
+ * A worktop is seen from close by and shows its real pattern, so its picture is laid as it is. Along the
+ * worktop it goes on turned another way each time and runs into the one before, so nothing repeats for 3.5 m.
+ */
+function worktopSheet(img: HTMLImageElement): DecorSheet {
+  const canvasOf = (w: number, h: number) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    return { canvas, ctx: canvas.getContext('2d')! }
+  }
+  /** Shows only from `from` on, a little more with each pixel until `to`. */
+  const fade = (ctx: CanvasRenderingContext2D, from: [number, number], to: [number, number], w: number, h: number) => {
+    const shade = ctx.createLinearGradient(...from, ...to)
+    shade.addColorStop(0, 'rgba(0,0,0,0)')
+    shade.addColorStop(1, 'rgba(0,0,0,1)')
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.fillStyle = shade
+    ctx.fillRect(0, 0, w, h)
+  }
+  const across = WORKTOP_ACROSS_MM
+  const spare = WORKTOP_PICTURE_MM - across
+  const tileH = Math.round((WORKTOP_PICTURE_MM * img.naturalHeight) / img.naturalWidth)
+  const tile = canvasOf(across, tileH)
+  tile.ctx.drawImage(img, 0, 0, WORKTOP_PICTURE_MM, tileH)
+  // What is past the right side comes in again from the left one.
+  const strip = canvasOf(spare, tileH)
+  strip.ctx.drawImage(img, -across, 0, WORKTOP_PICTURE_MM, tileH)
+  fade(strip.ctx, [spare, 0], [0, 0], spare, tileH)
+  tile.ctx.drawImage(strip.canvas, 0, 0)
+
+  const lap = Math.round(tileH * 0.18)
+  const step = tileH - lap
+  const turns = [
+    [1, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+  ] as const
+  const along = step * turns.length
+  const sheet = canvasOf(across, along)
+  const turned = ([sx, sy]: readonly [number, number], faded: boolean) => {
+    const { canvas, ctx } = canvasOf(across, tileH)
+    ctx.setTransform(sx, 0, 0, sy, sx < 0 ? across : 0, sy < 0 ? tileH : 0)
+    ctx.drawImage(tile.canvas, 0, 0)
+    if (faded) fade(ctx, [0, 0], [0, lap], across, tileH)
+    return canvas
+  }
+  // The end of the last one is under the start of the first.
+  sheet.ctx.drawImage(turned(turns[turns.length - 1]!, false), 0, -step)
+  turns.forEach((turn, index) => sheet.ctx.drawImage(turned(turn, true), 0, index * step))
+  return { url: sheet.canvas.toDataURL('image/jpeg', 0.86), acrossMm: across, alongMm: along, matte: true }
+}
+
 /** One sheet bitmap for this swatch. Built once and reused for every cabinet. */
 export function decorSheetFor(imageUrl: string): Promise<DecorSheet> {
   const cached = sheetCache.get(imageUrl)
   if (cached) return cached
   const pending = (async () => {
     const img = await loadImage(imageUrl)
+    if (isWorktopPicture(imageUrl)) return worktopSheet(img)
     const source = orientGrainVertical(readImageData(img, img.naturalWidth, img.naturalHeight))
     const sheet = await synthesizeSheetGently(source)
     const canvas = canvasFromImage(sheet)

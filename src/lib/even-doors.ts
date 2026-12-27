@@ -1,6 +1,6 @@
 import { KITCHEN_WALL_TYPE_ID, parseKitchenWallParams } from '@/lib/cabinets/kitchen-wall'
 import { isDishwasherType } from '@/lib/cabinets/dishwasher'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { followsCabinets } from '@/lib/cabinets/kick'
 import type { RoomPiece, RoomPlan } from '@/lib/room'
 import { openingsIn, type RoomWall } from '@/lib/room-openings'
 import { columnOf } from '@/lib/room-place'
@@ -53,7 +53,7 @@ function partOf(row: StandingCabinet, standing: StandingCabinet[], inRow: Set<st
 
 /** The rows of wall cabinets in the room, each with the lengths it could have. */
 export function evenRows(room: RoomPlan, standing: StandingCabinet[]): EvenRow[] {
-  const solid = standing.filter((row) => !isWorktopType(row.typeId))
+  const solid = standing.filter((row) => !followsCabinets(row.typeId))
   const rows: StandingCabinet[][] = []
   for (const turn of [0, 1, 2, 3] as const) {
     const [along, len] = turn % 2 === 0 ? (['x', 'w'] as const) : (['y', 'd'] as const)

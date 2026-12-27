@@ -16,6 +16,8 @@ export interface BalkanPull {
   img: string
   /** The product page, after /bg/product/. */
   page: string
+  /** The shop no longer sells it: it stays only where it is already chosen. */
+  gone?: boolean
 }
 
 const SITE = 'https://balkanyug.bg'
@@ -25,11 +27,12 @@ export const BALKAN_SOURCE_URL: string = data.sourceUrl
 /** The day the list last changed (prices or handles), as YYYY-MM-DD. */
 export const BALKAN_UPDATED_AT: string = data.updatedAt
 
-export const BALKAN_PULLS: readonly BalkanPull[] = (data.pulls as unknown as BalkanPull[]).filter(
-  (pull) => typeof pull.code === 'string' && pull.code !== '' && typeof pull.priceEur === 'number',
-)
+const ALL_PULLS = (data.pulls as unknown as BalkanPull[]).filter((pull) => typeof pull.code === 'string' && pull.code !== '' && typeof pull.priceEur === 'number')
 
-const BY_CODE = new Map(BALKAN_PULLS.map((pull) => [pull.code, pull]))
+/** Those to choose from. */
+export const BALKAN_PULLS: readonly BalkanPull[] = ALL_PULLS.filter((pull) => !pull.gone)
+
+const BY_CODE = new Map(ALL_PULLS.map((pull) => [pull.code, pull]))
 
 export function balkanPull(code: string): BalkanPull | undefined {
   return BY_CODE.get(code)
@@ -39,11 +42,16 @@ export function balkanImage(pull: BalkanPull): string {
   return pull.img ? `${SITE}/api/uploads/shop/products/${pull.img}` : ''
 }
 
-export function balkanThumb(pull: BalkanPull): string {
-  return pull.img ? `${SITE}/api/uploads/shop/products/${pull.img.replace(/\/(p-[^/]+)$/, '/thumb_$1')}` : ''
+/** The small picture, from the shop's picture path. */
+export function balkanThumbOf(img: string): string {
+  return img ? `${SITE}/api/uploads/shop/products/${img.replace(/\/(p-[^/]+)$/, '/thumb_$1')}` : ''
 }
 
-export function balkanUrl(pull: BalkanPull): string {
+export function balkanThumb(pull: BalkanPull): string {
+  return balkanThumbOf(pull.img)
+}
+
+export function balkanUrl(pull: { page: string }): string {
   return `${SITE}/bg/product/${pull.page}/`
 }
 
@@ -77,6 +85,7 @@ export function balkanFinish(color: string): { color: string; metalness: number;
   if (/антик|бронз/.test(c)) return { color: '#6d5338', metalness: 1, roughness: 0.5 }
   if (/бакър|мед/.test(c)) return { color: '#b4693e', metalness: 1, roughness: 0.35 }
   if (/злат|месинг|жълт/.test(c)) return { color: '#c9a24a', metalness: 1, roughness: 0.3 }
+  if (/крем/.test(c)) return { color: '#efe6d0', metalness: 0, roughness: 0.4 }
   if (/бял|бяло|албифрин|бежов/.test(c)) return { color: '#f1efea', metalness: 0, roughness: 0.4 }
   if (/кафяв|череша|венге|орех/.test(c)) return { color: '#5a3b26', metalness: 0, roughness: 0.55 }
   return { color: '#c5c8ce', metalness: 1, roughness: 0.3 }

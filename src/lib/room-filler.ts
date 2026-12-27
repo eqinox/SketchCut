@@ -1,12 +1,12 @@
 import { DEFAULT_FILLER_PARAMS, FILLER_LIMITS_MM, FILLER_TYPE_ID, isFillerType, parseFillerParams, type FillerParams, type FillerSide } from '@/lib/cabinets/filler'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { followsCabinets } from '@/lib/cabinets/kick'
 import type { RoomPlan } from '@/lib/room'
 import { columnBox, columnOf, isFree, type Standing } from '@/lib/room-place'
 import type { StandingCabinet, WorktopPlan } from '@/lib/worktops'
 
 const backOf = (p: Standing) => (p.turn === 0 ? p.y + p.d : p.turn === 1 ? p.x + p.w : p.turn === 2 ? p.y : p.x)
 /** Its worktops follow by themselves and are never in the way. */
-const solidOf = (standing: StandingCabinet[]) => standing.filter((row) => !isWorktopType(row.typeId))
+const solidOf = (standing: StandingCabinet[]) => standing.filter((row) => !followsCabinets(row.typeId))
 
 function axes(turn: Standing['turn'], side: FillerSide) {
   const flat = turn % 2 === 0

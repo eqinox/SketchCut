@@ -7,6 +7,7 @@ import { DEFAULT_PANEL_THICKNESS, edges, emptyLabor, type CabinetGeneratorResult
 import { isWorktopType } from './worktop'
 import { isFridgeType } from './fridge'
 import { isFillerType } from './filler'
+import { isKickType } from './kick'
 
 /**
  * The place of a dishwasher in the row of base cabinets. The machine is bought by the client, so
@@ -21,7 +22,7 @@ export function isDishwasherType(typeId: string): boolean {
 
 /** Laid and changed only in the room: these have no form and no drawing of their own. */
 export function isRoomMadeType(typeId: string): boolean {
-  return isWorktopType(typeId) || isDishwasherType(typeId) || isFridgeType(typeId) || isFillerType(typeId)
+  return isWorktopType(typeId) || isDishwasherType(typeId) || isFridgeType(typeId) || isFillerType(typeId) || isKickType(typeId)
 }
 
 /** The widths dishwashers are made in. */

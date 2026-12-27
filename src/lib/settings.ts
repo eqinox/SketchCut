@@ -1,4 +1,5 @@
 import { parseBoardFinishes, type BoardFinish } from './board-finishes'
+import { withShopBoards } from './kronospan-color'
 import {
   DEFAULT_SLIDING_CAP_SKUS,
   DEFAULT_SLIDING_HANDLE_SKUS,
@@ -28,6 +29,19 @@ export interface HardwareSettings {
   worktopEurPerM: number
   /** Kitchen splashback, per metre of length. 0: not set yet. */
   splashEurPerM: number
+  /** The price of a worktop is for whole ones, as they are bought. Off: only for the part that is used. */
+  billWholeWorktops: boolean
+  /** The same for the splashback. */
+  billWholeSplashes: boolean
+  /** His own price for a whole one, in place of the shop's. By the shop's number, or by the decor's id. */
+  worktopPricesEur: PriceByLength
+  /** The plinth is paid by whole ones, as it is sold. Off: only for the part that is used. */
+  billWholeKicks: boolean
+  /**
+   * Only in a client's link: what the shops asked when it was sent, by `balkan-` and the code or `gstroy-` and the id.
+   * The prices in the app change every week, the client's price must not.
+   */
+  shopPricesEur: PriceByLength
   /** The kitchen's base cabinets from the ready ones: from the floor to their top, with the legs, without the worktop. */
   kitchenBaseHeightMm: number
   /** Their sides, without the door. */
@@ -82,6 +96,8 @@ export interface HardwareSettings {
   ledStripEurPerM: number
   /** Aluminium channel with its cover for the LED strip under wall cabinets, EUR per metre. 0: not set yet. */
   ledProfileEurPerM: number
+  /** Water strip on the worktop along the wall, EUR per metre. 0: not set yet. */
+  waterStripEurPerM: number
   /** Power supply for the LED strip, EUR each. */
   ledDriverEur: number
   /** Switch for the mirror light, EUR each. */
@@ -170,6 +186,11 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   hingeSoftCloseEur: 0.7,
   worktopEurPerM: 0,
   splashEurPerM: 0,
+  billWholeWorktops: true,
+  billWholeSplashes: true,
+  worktopPricesEur: {},
+  billWholeKicks: true,
+  shopPricesEur: {},
   kitchenBaseHeightMm: 820,
   kitchenBaseDepthMm: 560,
   kitchenSplashMm: 600,
@@ -200,6 +221,7 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   mirrorSiliconeEur: 5,
   ledStripEurPerM: 6,
   ledProfileEurPerM: 0,
+  waterStripEurPerM: 0,
   ledDriverEur: 12,
   ledSwitchEur: 8,
   bedLiftMechanismEur: 25,
@@ -256,6 +278,13 @@ function parseWorkDays(raw: unknown, fallback: number[]): number[] {
   return days.length > 0 ? days : [...fallback]
 }
 
+export type WorktopBilling = Pick<HardwareSettings, 'billWholeWorktops' | 'billWholeSplashes' | 'billWholeKicks' | 'worktopPricesEur'>
+
+/** A shop's price: today's, or in a client's link the one from the day it was sent. */
+export function shopPrice<T extends number | null>(settings: Partial<Pick<HardwareSettings, 'shopPricesEur'>>, key: string, now: T): number | T {
+  return settings.shopPricesEur?.[key] ?? now
+}
+
 export type KitchenSizes = Pick<HardwareSettings, 'kitchenBaseHeightMm' | 'kitchenBaseDepthMm' | 'kitchenSplashMm' | 'kitchenWallHeightMm' | 'kitchenWallDepthMm'>
 
 const KITCHEN_LIMITS: Record<keyof KitchenSizes, [least: number, most: number]> = {
@@ -289,6 +318,11 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
     worktopEurPerM: Math.max(0, num(src, 'worktopEurPerM', d.worktopEurPerM)),
     splashEurPerM: Math.max(0, num(src, 'splashEurPerM', d.splashEurPerM)),
+    billWholeWorktops: flag(src, 'billWholeWorktops', d.billWholeWorktops),
+    billWholeSplashes: flag(src, 'billWholeSplashes', d.billWholeSplashes),
+    worktopPricesEur: mergePriceMap(d.worktopPricesEur, src.worktopPricesEur),
+    billWholeKicks: flag(src, 'billWholeKicks', d.billWholeKicks),
+    shopPricesEur: mergePriceMap(d.shopPricesEur, src.shopPricesEur),
     kitchenBaseHeightMm: clampKitchenSize('kitchenBaseHeightMm', num(src, 'kitchenBaseHeightMm', d.kitchenBaseHeightMm)),
     kitchenBaseDepthMm: clampKitchenSize('kitchenBaseDepthMm', num(src, 'kitchenBaseDepthMm', d.kitchenBaseDepthMm)),
     kitchenSplashMm: clampKitchenSize('kitchenSplashMm', num(src, 'kitchenSplashMm', d.kitchenSplashMm)),
@@ -319,6 +353,7 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
     mirrorSiliconeEur: num(src, 'mirrorSiliconeEur', d.mirrorSiliconeEur),
     ledStripEurPerM: num(src, 'ledStripEurPerM', d.ledStripEurPerM),
     ledProfileEurPerM: Math.max(0, num(src, 'ledProfileEurPerM', d.ledProfileEurPerM)),
+    waterStripEurPerM: Math.max(0, num(src, 'waterStripEurPerM', d.waterStripEurPerM)),
     ledDriverEur: num(src, 'ledDriverEur', d.ledDriverEur),
     ledSwitchEur: num(src, 'ledSwitchEur', d.ledSwitchEur),
     // 0 meant the price was never set. The mechanism with dampers costs 25 €.
@@ -340,10 +375,15 @@ export function parseHardwareSettings(raw: unknown): HardwareSettings {
   }
 }
 
+/** The workshop's own settings follow the shops. Not for a client's link: its prices are from the day it was sent. */
+export function withTodaysPrices(settings: HardwareSettings): HardwareSettings {
+  return { ...settings, boardFinishes: withShopBoards(settings.boardFinishes) }
+}
+
 export function loadSettings(): HardwareSettings {
   try {
     const stored = localStorage.getItem(SETTINGS_KEY)
-    if (stored) return parseHardwareSettings(JSON.parse(stored))
+    if (stored) return withTodaysPrices(parseHardwareSettings(JSON.parse(stored)))
   } catch (e) {
     console.error('Failed to load settings:', e)
   }

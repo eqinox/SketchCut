@@ -29,6 +29,7 @@ import {
   FASCIA_SETBACK_MM,
   kitchenClearInnerH,
   wallBottomHole,
+  wallInterior,
   wallShelfHole,
   drawerBoxRails,
   isSoftCloseSlide,
@@ -70,10 +71,13 @@ import { WorktopSolid } from '@/components/WorktopSolid'
 import { isWorktopType, parseWorktopParams } from '@/lib/cabinets/worktop'
 import { isDishwasherType } from '@/lib/cabinets/dishwasher'
 import { DishwasherSolid } from '@/components/DishwasherSolid'
-import { HoodSolid } from '@/components/HoodSolid'
+import { DuctSolid, HoodSolid } from '@/components/HoodSolid'
+import { ductHoles, type Duct, type DuctHole } from '@/lib/cabinets/duct'
 import { ApplianceSolids, FridgeSolid } from '@/components/ApplianceSolid'
 import { isFridgeType } from '@/lib/cabinets/fridge'
 import { FillerSolid } from '@/components/FillerSolid'
+import { KickSolid } from '@/components/KickSolid'
+import { isKickType } from '@/lib/cabinets/kick'
 import { isFillerType } from '@/lib/cabinets/filler'
 import { wallLedLength } from '@/lib/cabinets/kitchen-wall'
 import {
@@ -971,6 +975,13 @@ function CabinetPreviewView({
     return (
       <WithDecor entries={textureEntries}>
         <FillerSolid params={drawnParams} />
+      </WithDecor>
+    )
+  }
+  if (isKickType(typeId)) {
+    return (
+      <WithDecor entries={textureEntries}>
+        <KickSolid params={drawnParams} />
       </WithDecor>
     )
   }
@@ -2176,6 +2187,26 @@ function PanelHoleMark({
       stroke={DRAW_STROKE}
       strokeWidth={1.6}
     />
+  )
+}
+
+/** The holes for a hood's pipe, each where it is on its own board. */
+function DuctHoleMarks({ duct, holes, floor, depth, cam }: { duct: Duct; holes: DuctHole[]; floor: number; depth: number; cam: ReturnType<typeof createDrawCam> }) {
+  const r = duct.dia / 2
+  return (
+    <>
+      {holes.map(({ piece, at }, i) => {
+        const points = Array.from({ length: 28 }, (_, step) => {
+          const turn = (step / 28) * Math.PI * 2
+          const [u, v] = [Math.cos(turn) * r, Math.sin(turn) * r]
+          const [y, z] = [floor - at.y, depth - at.b]
+          if (piece === 'back') return cam.proj(at.x + u, y + v, z)
+          if (piece.startsWith('side') || piece.startsWith('divider')) return cam.proj(at.x, y + v, z + u)
+          return cam.proj(at.x + u, y, z + v)
+        })
+        return <polygon key={i} points={points.map((point) => `${point.x},${point.y}`).join(' ')} fill="none" stroke={DRAW_STROKE} strokeWidth={1.6} />
+      })}
+    </>
   )
 }
 
@@ -3941,23 +3972,7 @@ function KitchenWallPreview({
     KITCHEN_WALL_JOINERY,
   )
   const { colors } = p
-  const layout = layoutInterior({
-    innerH: m.innerH,
-    innerW: m.innerW,
-    thickness: p.thickness,
-    fixedShelves: p.fixedShelves,
-    partitions: p.partitions,
-    doorSpan: p.doorSpan,
-    doorCount: p.doorCount,
-    shelfCount: p.shelfCount,
-    movableShelves: p.movableShelves,
-    drawerFrontHeights: p.drawerFrontHeights,
-    cutFromOneBoard: p.cutFromOneBoard,
-    hasClothesRail: p.hasClothesRail,
-    clothesRails: p.clothesRails,
-    zones: p.zones,
-    overlayCovers: { top: true, bottom: true },
-  })
+  const layout = wallInterior(p)
   const drawerViews = uniqueDrawerViews(p, layout)
   const counts = layoutCounts(layout)
   const bottomHole = wallBottomHole(p, m.bottomW, m.bottomD)
@@ -4142,6 +4157,7 @@ function WallFront3DView({
         <PanelHoleMark x={T} y={innerFloorY} z={0} w={m.bottomW} d={D} hole={bottomHole} cam={view} />
       )}
       {p.hasHood && <HoodSolid p={p} top={topY} floor={floor} depth={D} />}
+      {p.duct && <DuctSolid duct={p.duct} floor={floor} depth={D} />}
       {p.led && wallLedLength(p) > 0 && (
         // In front of the splashback, which is 10 mm thick.
         <GlowCapture solid={{ kind: 'glow', key: 'led-under', under: true, x: 0, y: floor, z: D - 11, w: W, h: LED_REACH_MM, color: MIRROR_HALO_COLOR[p.led] }} />
@@ -4219,6 +4235,8 @@ function WallFront3DView({
         cam={view}
         faces={BETWEEN_FACES}
       />
+      {/* After the boards: a shelf drawn later would cover its own hole. */}
+      {p.duct && <DuctHoleMarks duct={p.duct} holes={ductHoles(p.duct, p, layout)} floor={floor} depth={D} cam={view} />}
 
       {showFronts && (
         <FrontsOnCabinet

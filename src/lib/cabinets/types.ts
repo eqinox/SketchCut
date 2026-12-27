@@ -268,7 +268,8 @@ export interface CabinetTypeDefinition {
   category: CabinetCategory
   description: string
   defaultParams: Record<string, unknown>
-  generate: (params: Record<string, unknown>, settings?: unknown) => CabinetGeneratorResult
+  /** `cabinets`: all of the project, for what is bought for several of them at once. */
+  generate: (params: Record<string, unknown>, settings?: unknown, cabinets?: readonly { typeId: string; params: Record<string, unknown> }[]) => CabinetGeneratorResult
 }
 
 export interface KitchenBaseParams {

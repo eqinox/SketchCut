@@ -1,4 +1,4 @@
-import { SPLASH_THICKNESS_MM, type SplashCut, type WorktopParams } from '@/lib/cabinets/worktop'
+import { splashThickness, type SplashCut, type WorktopParams } from '@/lib/cabinets/worktop'
 import type { RoomPiece, RoomPlan } from '@/lib/room'
 import { isFixture, openingsIn, type RoomWall } from '@/lib/room-openings'
 
@@ -45,7 +45,7 @@ export function splashShape(room: RoomPlan, top: Laid, others: Laid[]): Pick<Wor
       return touches && that[cross] - 2 <= back && that[cross] + that[deep] + 2 >= back && Math.abs(that[len] - gap) <= 30
     })
     if (!corner) return 0
-    return Math.round(gap - (corner.params.splash && backOnWall(room, corner) ? SPLASH_THICKNESS_MM : 0))
+    return Math.round(gap - (corner.params.splash && backOnWall(room, corner) ? splashThickness(corner.params) : 0))
   }
   // Seen from the front, the left end is the low one for turns 0 and 3.
   const leftIsLow = piece.turn === 0 || piece.turn === 3

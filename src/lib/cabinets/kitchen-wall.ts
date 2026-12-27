@@ -34,6 +34,8 @@ import {
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
 import type { CabinetPartColors } from './colors'
 import type { InteriorFittings } from './fronts'
+import { cutDuctHoles, ductHoles, parseDuct, type Duct } from './duct'
+import { layoutInterior, type InteriorLayout } from './zones'
 
 export const KITCHEN_WALL_TYPE_ID = 'kitchen-wall'
 
@@ -64,6 +66,8 @@ export interface KitchenWallParams extends InteriorFittings {
   led: MirrorHalo | null
   /** The power supply and the switch are counted here. The cabinets beside it take their light from it. */
   ledPower: boolean
+  /** The hood's pipe where it goes through this cabinet, to the hole in the wall. Laid in the room. */
+  duct: Duct | null
   colors: CabinetPartColors
 }
 
@@ -81,6 +85,7 @@ export const DEFAULT_KITCHEN_WALL_PARAMS: KitchenWallParams = {
   hoodMotors: 1,
   led: null,
   ledPower: true,
+  duct: null,
   shelfCount: 0,
   movableShelves: [],
   hasBack: true,
@@ -140,6 +145,7 @@ export function parseKitchenWallParams(raw: Record<string, unknown>): KitchenWal
     hoodMotors: raw.hoodMotors === 2 ? 2 : 1,
     led: raw.led === 'warm' || raw.led === 'neutral' || raw.led === 'cool' ? raw.led : null,
     ledPower: raw.ledPower !== false,
+    duct: parseDuct(raw.duct),
     ...parseInteriorFittings(
       { ...raw, shelfFrontInset: raw.shelfFrontInset ?? KITCHEN_WALL_SHELF_FRONT_INSET },
       depth,
@@ -147,6 +153,33 @@ export function parseKitchenWallParams(raw: Record<string, unknown>): KitchenWal
     hasBack: typeof raw.hasBack === 'boolean' ? raw.hasBack : d.hasBack,
     colors: parsePartColors(raw.colors),
   }
+}
+
+/** The depth of the sides, however the cabinet's was typed. */
+export function wallCarcassDepth(raw: Record<string, unknown>): number {
+  const p = parseKitchenWallParams(raw)
+  return flushCarcassDepth(p.depth, p.thickness, p.depthMode)
+}
+
+/** Where its shelves and uprights are. */
+export function wallInterior(p: KitchenWallParams): InteriorLayout {
+  return layoutInterior({
+    innerH: p.height - 2 * p.thickness,
+    innerW: p.width - 2 * p.thickness,
+    thickness: p.thickness,
+    fixedShelves: p.fixedShelves,
+    partitions: p.partitions,
+    doorSpan: p.doorSpan,
+    doorCount: p.doorCount,
+    shelfCount: p.shelfCount,
+    movableShelves: p.movableShelves,
+    drawerFrontHeights: p.drawerFrontHeights,
+    cutFromOneBoard: p.cutFromOneBoard,
+    hasClothesRail: p.hasClothesRail,
+    clothesRails: p.clothesRails,
+    zones: p.zones,
+    overlayCovers: { top: true, bottom: true },
+  })
 }
 
 /** How far the hood comes below the cabinet: nothing for a built-in one. */
@@ -180,7 +213,8 @@ export function wallBottomHole(p: KitchenWallParams, panelW: number, panelD: num
 
 /** Shelves above the hood always get a round duct hole. */
 export function wallShelfHole(p: KitchenWallParams, panelW: number, panelD: number): PanelHole | undefined {
-  if (!p.hasHood) return undefined
+  // With a pipe laid to the wall only the shelves on its way are cut.
+  if (!p.hasHood || p.duct) return undefined
   const hole: PanelHole = { kind: 'round', diameter: p.hoodDiameter }
   return panelHoleFits(panelW, panelD, hole) ? hole : undefined
 }
@@ -222,15 +256,17 @@ export function generateKitchenWall(
     if (bottomHole) {
       notes.push(
         p.hoodShape === 'rect'
-          ? `Абсорбатор: ${panelHoleNote(bottomHole)} На рафтовете над него — кръгъл отвор Ø${formatMm(p.hoodDiameter)} мм за въздуховода.`
-          : `Абсорбатор: ${panelHoleNote(bottomHole)} Същият кръгъл отвор минава и през рафтовете над него.`,
+          ? `Абсорбатор: ${panelHoleNote(bottomHole)}${p.duct ? '' : ` На рафтовете над него — кръгъл отвор Ø${formatMm(p.hoodDiameter)} мм за въздуховода.`}`
+          : p.duct
+            ? `Абсорбатор: ${panelHoleNote(bottomHole)}`
+            : `Абсорбатор: ${panelHoleNote(bottomHole)} Същият кръгъл отвор минава и през рафтовете над него.`,
       )
     } else {
       notes.push(
         'Абсорбаторът е включен, но отворът не събира в дъното — увеличи шкафа или намалели отвора.',
       )
     }
-    if (p.shelfCount + (p.fixedShelves?.length ?? 0) > 0 && !shelfHole) {
+    if (p.shelfCount + (p.fixedShelves?.length ?? 0) > 0 && !shelfHole && !p.duct) {
       notes.push('Отвор Ø' + formatMm(p.hoodDiameter) + ' мм не събира в рафтовете.')
     }
   }
@@ -379,6 +415,8 @@ export function generateKitchenWall(
     skipEdgeFinishing: omitsCuttingEdgingLabor(hardwareSettings),
   })
 
+  // The same boards, some of them with a hole: cut only now, so the work is counted as before.
+  const holes = p.duct ? ductHoles(p.duct, p, wallInterior(p)) : []
   return {
     joinery: KITCHEN_WALL_JOINERY,
     labor: {
@@ -387,10 +425,12 @@ export function generateKitchenWall(
       assemblySteps: assembly.steps,
     },
     hardware,
-    notes,
-    panels,
+    notes: [...notes, ...holes.map((hole) => `${DUCT_PIECE[hole.piece] ?? (hole.piece.startsWith('divider') ? 'Разделителна страница' : 'Рафт')}: ${hole.text}`)],
+    panels: p.duct ? cutDuctHoles(panels, holes, p.duct.dia) : panels,
   }
 }
+
+const DUCT_PIECE: Record<string, string> = { 'side-left': 'Лява страница', 'side-right': 'Дясна страница', top: 'Плот', back: 'Гръб' }
 
 export function hoodRuleBlock(): RuleBlock {
   return {

@@ -22,7 +22,7 @@ export type SceneSolid =
       slide?: { id: string; travel: number; soft?: boolean }
       /** Bow or bar on this front. The key stays put when the cabinet is moved in a group. */
       /** `upright`: on a front that slides out, the handle stands in the middle near the top edge. */
-      pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center'; upright?: boolean; place?: DoorPullPlace }
+      pull?: { key: string; sku: PullSku; at?: 'left' | 'right' | 'center'; upright?: boolean; place?: DoorPullPlace; raise?: number }
       /** Bought mirror glass. Drawn shiny, not as a chipboard face. */
       mirrorGlass?: boolean
       /** Which piece of the cabinet this is, so a click can give it its own board. */
@@ -39,6 +39,8 @@ export type SceneSolid =
       glass?: boolean
       /** Round instead of square, about this axis: a tap, a burner. */
       round?: 'y' | 'z'
+      /** A bent pipe through these points, from the box's own corner. */
+      tube?: { r: number; points: [number, number, number][] }
       /** Openings through a flat board, from its left and front edge (a sink in a worktop). */
       holes?: { x: number; z: number; w: number; d: number }[]
       /** Openings through a standing board, from its left and top edge (a splashback's sockets). */
@@ -66,7 +68,8 @@ export type SceneSolid =
       /** The door sits between the sides, so the plate is on the face just outside the hinge edge. */
       inset?: boolean
       /** Bow or bar on the outer face. */
-      pull?: { key: string; sku: PullSku; place?: DoorPullPlace }
+      /** `raise`: this much higher than usual, to be level with the cabinets beside it. */
+      pull?: { key: string; sku: PullSku; place?: DoorPullPlace; raise?: number }
       /** Glass on the outer face. x and y are from the top-left of the door, y downward. */
       mirror?: { x: number; y: number; width: number; height: number }
       /** Which piece of the cabinet this is, so a click can give it its own board. */

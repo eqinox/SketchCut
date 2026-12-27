@@ -1,0 +1,73 @@
+# Every Monday: prices, new products and pictures from the shops, for everything the app takes from them:
+# boards, worktops and backs, handles, plinths. The new lists go into main and Vercel puts the new version up.
+# One shop that cannot be read does not stop the others: its old list stays.
+name: Цени от магазините
+
+on:
+  schedule:
+    # Monday 05:00 UTC (07:00 or 08:00 in Bulgaria).
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Плочи Kronospan от G-Stroy
+        id: gstroy-boards
+        continue-on-error: true
+        run: node scripts/fetch-gstroy-boards.mjs
+      - name: Плочи Kastamonu от Asko
+        id: asko-boards
+        continue-on-error: true
+        run: node scripts/fetch-asko-boards.mjs
+      - name: Цветове за плотове и гърбове от Kronospan
+        id: kronospan-worktops
+        continue-on-error: true
+        run: node scripts/fetch-kronospan-worktops.mjs
+      - name: Плотове и гърбове от G-Stroy
+        id: gstroy-worktops
+        continue-on-error: true
+        run: node scripts/fetch-gstroy-worktops.mjs --prices
+      - name: Цокли от Балкан Юг
+        id: balkan-kicks
+        continue-on-error: true
+        run: node scripts/fetch-balkanyug-kicks.mjs
+      - name: Дръжки от Балкан Юг
+        id: balkan-pulls
+        continue-on-error: true
+        run: node scripts/fetch-balkanyug-pulls.mjs
+      - name: Приложението се сглобява с новите списъци
+        run: npm run build
+      - name: Запиши
+        run: |
+          git add src/data public/kronospan public/kaindl
+          if git diff --cached --quiet; then
+            echo "Нищо ново."
+            exit 0
+          fi
+          if git diff --cached --quiet -- . ':!src/data/shop-checks.json'; then
+            title="Цени от магазините: проверени, без промяна ($(date +%d.%m.%Y))"
+          else
+            title="Цени от магазините: нови цени и продукти ($(date +%d.%m.%Y))"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "$title"
+          git pull --rebase origin main
+          git push origin HEAD:main
+      - name: Кой магазин не се прочете
+        if: contains(steps.*.outcome, 'failure')
+        run: |
+          echo "::error::Някой магазин не се прочете: виж стъпките по-горе. Старият му списък остава."
+          exit 1

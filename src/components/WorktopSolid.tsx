@@ -1,4 +1,4 @@
-import { SPLASH_THICKNESS_MM, splashLength, type WorktopParams } from '@/lib/cabinets/worktop'
+import { splashLength, splashThickness, STRIP_MM, stripLengths, type WorktopParams } from '@/lib/cabinets/worktop'
 import { isSteelSink, itemFront, itemSize, SINK_DEPTH_MM, sinkBowl, type WorktopItem } from '@/lib/cabinets/worktop-items'
 import { useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
 
@@ -83,14 +83,28 @@ function Splash({ params: p }: { params: WorktopParams }) {
     <Part
       x={-p.splashLeft}
       y={-p.splashHeight}
-      z={p.depth - SPLASH_THICKNESS_MM}
+      z={p.depth - splashThickness(p)}
       w={splashLength(p)}
       h={p.splashHeight}
-      d={SPLASH_THICKNESS_MM}
+      d={splashThickness(p)}
       color={p.splashFinishId && p.splashColor ? p.splashColor : p.color}
       piece="splash"
       {...(cuts.length > 0 ? { faceHoles: cuts } : {})}
     />
+  )
+}
+
+/** The water strip along the wall, on the sides that were chosen. */
+function Strips({ params: p }: { params: WorktopParams }) {
+  const long = stripLengths(p)
+  const back = p.depth - (p.splash ? splashThickness(p) : 0)
+  const own = { y: -STRIP_MM, h: STRIP_MM, color: '#c4c8cb', metal: true, piece: 'strip' }
+  return (
+    <>
+      {long.stripBack != null && <Part x={0} z={back - STRIP_MM} w={long.stripBack} d={STRIP_MM} {...own} />}
+      {long.stripLeft != null && <Part x={0} z={0} w={STRIP_MM} d={long.stripLeft} {...own} />}
+      {long.stripRight != null && <Part x={p.width - STRIP_MM} z={0} w={STRIP_MM} d={long.stripRight} {...own} />}
+    </>
   )
 }
 
@@ -109,6 +123,7 @@ export function WorktopSolid({ params }: { params: WorktopParams }) {
   return (
     <>
       {params.splash && <Splash params={params} />}
+      <Strips params={params} />
       {placed.map(({ item, ...at }) => (item.kind === 'hob' ? <Hob key={item.id} item={item} {...at} /> : <Sink key={item.id} item={item} {...at} />))}
     </>
   )

@@ -16,6 +16,7 @@ import { wardrobeType } from './wardrobe'
 import { worktopType } from './worktop'
 import { DISHWASHER_TYPE_ID, dishwasherOpening, dishwasherType } from './dishwasher'
 import { fridgeType } from './fridge'
+import { kickType } from './kick'
 import { fillerType } from './filler'
 import { applyAppliances } from './appliances'
 import type { CabinetGeneratorResult, CabinetTypeDefinition } from './types'
@@ -40,6 +41,7 @@ export function getCabinetType(id: string): CabinetTypeDefinition | undefined {
   if (id === dishwasherType.id) return dishwasherType
   if (id === fridgeType.id) return fridgeType
   if (id === fillerType.id) return fillerType
+  if (id === kickType.id) return kickType
   return id === worktopType.id ? worktopType : CABINET_TYPES.find((t) => t.id === id)
 }
 
@@ -67,7 +69,7 @@ export function generateCabinet(
   }
   // A cabinet may have its own kind of hinge (the client chose it); else the workshop's setting.
   settings = withHingeKind(settings, params.hingeKind)
-  const result = type.generate({ ...type.defaultParams, ...params }, settings)
+  const result = type.generate({ ...type.defaultParams, ...params }, settings, cabinets)
   // The shop needs the colour of the shelf pins.
   const pinColor = shelfPinColor(params.shelfPinColor).label.toLowerCase()
   const mirrored = applyCabinetMirrors(

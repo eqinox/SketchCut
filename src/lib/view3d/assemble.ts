@@ -10,7 +10,11 @@ import {
   Object3D,
   Scene,
   WebGLRenderer,
+  CurvePath,
   CylinderGeometry,
+  LineCurve3,
+  QuadraticBezierCurve3,
+  TubeGeometry,
   Group,
   type Material,
   Mesh,
@@ -166,6 +170,28 @@ export function doorMaterials(solid: DoorSolid, sheet: DecorSheet | undefined, a
   return boardMaterials(solid.color, sheet, solid.width, solid.height, solid.thickness, anisotropy, bin)
 }
 
+/** A pipe along these points, its corners bent round. */
+function pipeGeometry(box: { w: number; h: number; d: number }, tube: { r: number; points: [number, number, number][] }) {
+  const at = tube.points.map(([x, y, z]) => new Vector3(x - box.w / 2, box.h / 2 - y, box.d / 2 - z))
+  const path = new CurvePath<Vector3>()
+  let from = at[0]!
+  for (let i = 1; i < at.length; i++) {
+    const corner = at[i]!
+    const next = at[i + 1]
+    if (!next) {
+      path.add(new LineCurve3(from, corner))
+      break
+    }
+    const bend = Math.min(tube.r * 1.7, corner.distanceTo(at[i - 1]!) * 0.49, next.distanceTo(corner) * 0.49)
+    const enter = corner.clone().add(at[i - 1]!.clone().sub(corner).setLength(bend))
+    const leave = corner.clone().add(next.clone().sub(corner).setLength(bend))
+    path.add(new LineCurve3(from, enter))
+    path.add(new QuadraticBezierCurve3(enter, corner, leave))
+    from = leave
+  }
+  return new TubeGeometry(path, Math.min(240, Math.max(24, Math.round(path.getLength() / 12))), tube.r, 28)
+}
+
 function addBox(
   parent: Group,
   solid: Extract<SceneSolid, { kind: 'box' }>,
@@ -173,7 +199,9 @@ function addBox(
   anisotropy: number,
   bin: Disposable[],
 ) {
-  const geo = solid.round
+  const geo = solid.tube
+    ? pipeGeometry(solid, solid.tube)
+    : solid.round
     ? new CylinderGeometry(solid.w / 2, solid.w / 2, solid.round === 'y' ? solid.h : solid.d, 32)
     : solid.holes?.length
       ? boardWithHoles(solid.w, solid.h, solid.d, solid.holes)
@@ -253,7 +281,7 @@ function addFrontHandle(
   if (pull) fitPullLength(pull, length, spot.upright ? solid.h : solid.w)
   const x = solid.x + solid.w / 2 + (at === 'left' ? -spot.x : at === 'center' ? 0 : spot.x)
   // Drawing z grows into the cabinet, so the outer face is the larger three.js z.
-  stand.position.set(x, -(solid.y + solid.h / 2) + spot.y, -solid.z)
+  stand.position.set(x, -(solid.y + solid.h / 2) + spot.y + (solid.pull.raise ?? 0), -solid.z)
   parent.add(stand)
 }
 
@@ -348,7 +376,7 @@ function addDoor(
     const spot = doorPullSpot(solid.pull.place, length, solid.width, solid.height, inset)
     if (spot.upright) stand.rotation.z = Math.PI / 2
     if (pull) fitPullLength(pull, length, spot.upright ? solid.height : solid.width)
-    stand.position.set(spot.x, spot.y, -solid.thickness / 2)
+    stand.position.set(spot.x, spot.y + (solid.pull.raise ?? 0), -solid.thickness / 2)
     group.add(stand)
   }
 
@@ -440,7 +468,7 @@ function addDrawer(
     const length = pullLengthMm(front.pull.sku)
     if (pull) fitPullLength(pull, length, upright ? front.h : front.w)
     const down = upright ? Math.min(front.h / 2, UPRIGHT_PULL_FROM_TOP_MM + length / 2) : front.h / 2
-    stand.position.set(front.x + front.w / 2, -(front.y + down), -front.z)
+    stand.position.set(front.x + front.w / 2, -(front.y + down) + (front.pull.raise ?? 0), -front.z)
   }
   const pullKey = front?.pull?.key ?? id.replace(/@-?\d+:-?\d+$/, '')
   group.userData.drawerKey = id

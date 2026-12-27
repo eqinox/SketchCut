@@ -17,7 +17,7 @@ import { SLIDING_DRAWER_FROM_BOTTOM_MM, type DoorStyle } from './sliding-doors'
 import { kitchenClearInnerH, kitchenTopBetweenSides } from './types'
 import { mergeKneePartitions, parseVanityParams, vanityKneeError, vanityOpening, type VanityParams } from './vanity'
 import { parseWardrobeParams } from './wardrobe'
-import { isWorktopType } from './worktop'
+import { followsCabinets } from './kick'
 import { dishwasherError, isDishwasherType } from './dishwasher'
 import { isFillerType } from './filler'
 import { fridgeError, isFridgeType } from './fridge'
@@ -192,7 +192,7 @@ export function appliancePlace(typeId: string, params: Params): AppliancePlace[]
 
 /** Whether the cabinet can be made as it is. */
 export function cabinetError(typeId: string, params: Params): string | null {
-  if (isCombinationType(typeId) || isWorktopType(typeId) || isFillerType(typeId)) return null
+  if (isCombinationType(typeId) || followsCabinets(typeId) || isFillerType(typeId)) return null
   if (isDishwasherType(typeId)) return dishwasherError(params)
   if (isFridgeType(typeId)) return fridgeError(params)
   return measured(typeId, params).error
@@ -262,7 +262,7 @@ export function resizeCabinet(typeId: string, params: Params, to: Partial<Cabine
     return error ? { error } : { params: out }
   }
   const out: Params = { ...params, width: next.w, height: next.h, depth: next.d }
-  if (isWorktopType(typeId) || isFillerType(typeId)) return { params: out }
+  if (followsCabinets(typeId) || isFillerType(typeId)) return { params: out }
   if (isDishwasherType(typeId) || isFridgeType(typeId)) {
     const error = isFridgeType(typeId) ? fridgeError(out) : dishwasherError(out)
     return error ? { error } : { params: out }

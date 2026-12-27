@@ -57,6 +57,7 @@ import {
   type RoomOpeningKind,
   type RoomWall,
 } from '@/lib/room-openings'
+import { pullRaises, withRaisedPulls } from '@/lib/room-pulls'
 import { pullChoiceFrom, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import { generateId } from '@/lib/utils'
 import { DraftNumber } from '@/components/DraftNumber'
@@ -69,7 +70,8 @@ import { useRoomPictures } from '@/lib/view3d/room-pictures'
 import { RoomNotices } from '@/components/RoomNotices'
 import { BED_MATTRESS_ABOVE_SIDES_MM, parseBedParams } from '@/lib/cabinets/bed'
 import { getCabinetType } from '@/lib/cabinets'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { followsCabinets, isKickType } from '@/lib/cabinets/kick'
+import { isFillerType } from '@/lib/cabinets/filler'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 import type { CabinetInstance } from '@/types'
 
@@ -406,6 +408,16 @@ export function RoomPhoto({
   const roomPictures = useRoomPictures(room)
   // The picture on screen stays until all of the next one is there: the decors, every cabinet's boards.
   const complete = sheetsReady && pictures && roomPictures && placed.every(({ cabinet }) => packs.has(cabinet.id))
+  const raises = useMemo(
+    () =>
+      pullRaises(
+        placed.map(({ piece, cabinet }) => {
+          const outer = cabinetOuterSize(cabinet.typeId, cabinet.params)
+          return { id: piece.id, typeId: cabinet.typeId, turn: piece.turn, top: piece.lift + outer.feet + outer.h - outer.doorTop }
+        }),
+      ),
+    [placed],
+  )
   const next = useMemo(
     () => ({
       room,
@@ -422,17 +434,18 @@ export function RoomPhoto({
           w: box.w,
           d: box.d,
           size: { w: outer.w, h: outer.h + outer.feet, d: outer.d },
-          solids: packs.get(piece.cabinetId) ?? [],
-          solid: !isWorktopType(cabinet.typeId),
+          solids: withRaisedPulls(packs.get(piece.cabinetId) ?? [], raises.get(piece.id) ?? 0),
+          solid: !followsCabinets(cabinet.typeId),
+          ...(isKickType(cabinet.typeId) || isFillerType(cabinet.typeId) ? { byFront: true } : {}),
           ...(piece.on ? { on: piece.on } : {}),
           // With many cabinets the sizes would cover the picture: then only the picked one has them.
-          dims: !sizes || isWorktopType(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
+          dims: !sizes || followsCabinets(cabinet.typeId) ? ('none' as const) : editOpenings && placed.length > 2 ? ('picked' as const) : ('outer' as const),
           ...(cabinet.typeId === 'bed' ? { fullUpTo: parseBedParams(cabinet.params).sideHeight + BED_MATTRESS_ABOVE_SIDES_MM } : {}),
           ...(tags?.[piece.cabinetId] ? { tag: tags[piece.cabinetId] } : {}),
         }
       }),
     }),
-    [room, placed, cabinets, packs, sheets, sizes, tags, editOpenings],
+    [room, placed, cabinets, packs, raises, sheets, sizes, tags, editOpenings],
   )
   const shown = useSteady(next, complete)
   const first = useFirstLoad(!!shown && complete && (placed.length === 0 || packList.some((solids) => solids.length > 0)), texturesLoading) && !failed
@@ -1006,7 +1019,7 @@ export function OpeningFields({
             {field('Шарката през (мм)', opening.imageSize ?? 1000, (imageSize) => onPatch({ imageSize }))}
           </div>
         )}
-        {isFixture(opening.kind) && (
+        {isFixture(opening.kind) && opening.kind !== 'vent' && (
           <div className="mt-2">
             <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'switch' ? 'Клавиш' : 'Вътрешна част'}</p>
             <RoomSwatchPicker

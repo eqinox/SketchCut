@@ -1,10 +1,10 @@
 /**
- * Kastamonu 18 mm boards from asko.bg, one row per surface (taken 2026-12-04).
- * `priceEur` 0: the shop gives no price, the workshop asks for it and types it in.
- * `color` is the average of the shop's photo. `url` is the product page on asko.bg.
+ * Kastamonu 18 mm boards from asko.bg, one row per surface, from scripts/fetch-asko-boards.mjs.
+ * `priceEur` 0: the shop gives no price, the workshop asks for it and types it in. `was`: its earlier prices.
+ * `color` is the average of the shop's photo. `url` is the product page on asko.bg. `gone`: no longer sold.
  * `sheetWidth` × `sheetHeight` only where the sheet is not 2800 × 2070.
  */
-export const KASTAMONU_BOARDS = [
+export const KASTAMONU_BOARDS: { brand: 'kastamonu'; code: string; name: string; surface: string; surfaceLabel: string; priceEur: number; was?: number[]; group: string; color: string; url: string; sheetWidth?: number; sheetHeight?: number; gone?: boolean }[] = [
   {"brand":"kastamonu","code":"D246","name":"Сафари","surface":"PS30","surfaceLabel":"структура PS30","priceEur":90.02,"group":"Бежови и кафяви","color":"#a09480","url":"/produkt/лпдч-кастамону-246d-сафари/"},
   {"brand":"kastamonu","code":"D253","name":"Тупе","surface":"PS30","surfaceLabel":"структура PS30","priceEur":85.81,"group":"Бежови и кафяви","color":"#817a71","url":"/produkt/лпдч-кастамону-253d-тупе/"},
   {"brand":"kastamonu","code":"D259","name":"Пепелно Зелено","surface":"PS30","surfaceLabel":"структура PS30","priceEur":90.02,"group":"Цветни","color":"#9a9b90","url":"/produkt/лпдч-кастамону-259d-пепелно-зелено/"},
@@ -102,4 +102,4 @@ export const KASTAMONU_BOARDS = [
   {"brand":"kastamonu","code":"A896","name":"Ясен","surface":"PS37","surfaceLabel":"дърво VNR","priceEur":82.08,"group":"Дървесни","color":"#caad7f","url":"/produkt/пдч-кастамону-896a-ясен-vnr-ps37/"},
   {"brand":"kastamonu","code":"A905","name":"Дъб Келтски","surface":"PS37","surfaceLabel":"дърво VNR","priceEur":86.82,"group":"Дървесни","color":"#b1956b","url":"/produkt/пдч-кастамону-905а-дъб-келтски-vnr-ps37/"},
   {"brand":"kastamonu","code":"A303","name":"Бук","surface":"PS14","surfaceLabel":"шагре","priceEur":84,"group":"Дървесни","color":"#bb9d73","url":"/produkt/лпдч-кастамону-а303-бук/"},
-] as const
+]

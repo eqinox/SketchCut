@@ -130,6 +130,7 @@ export {
   parseKitchenWallParams,
   wallBottomHole,
   wallShelfHole,
+  wallInterior,
   generateKitchenWall,
   kitchenWallType,
 } from './kitchen-wall'

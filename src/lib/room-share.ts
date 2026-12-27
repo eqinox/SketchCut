@@ -6,6 +6,7 @@ import { generateId } from '@/lib/utils'
 import { parseAssemblyTimeSettings, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { normalizeSheet } from '@/lib/cabinets/materials'
 import { parseHardwareSettings, type HardwareSettings } from '@/lib/settings'
+import { usedShopPrices } from '@/lib/shop-prices'
 import { clientNote, parseShoppingList, type ShoppingList } from '@/lib/shopping-list'
 import { parseOffer, type Offer } from '@/lib/offer'
 import type { CabinetInstance, Sheet } from '@/types'
@@ -148,6 +149,7 @@ export function buildRoomShare(
     if (client.showPrice || client.showCabinetPrices) {
       pricing.hardware = {
         ...owner.hardware,
+        shopPricesEur: usedShopPrices(kept, owner.hardware),
         // Only the colours, not their photos: the link stays small.
         boardFinishes: owner.hardware.boardFinishes.map((finish) => ({
           id: finish.id,
@@ -293,8 +295,10 @@ function parsePricing(raw: unknown): SharePricing | undefined {
     : []
   const out: SharePricing = { sheets }
   if (row.hardware && typeof row.hardware === 'object') {
-    out.hardware = parseHardwareSettings(row.hardware)
-    out.assemblyTime = parseAssemblyTimeSettings(row.assemblyTime)
+    // A link sent before whole worktops were counted keeps the price the client has seen.
+    out.hardware = parseHardwareSettings({ billWholeWorktops: false, billWholeSplashes: false, ...row.hardware })
+    // The same for fitting the sink and the hob: older links did not count it.
+    out.assemblyTime = parseAssemblyTimeSettings({ installSinkMinutes: 0, installHobMinutes: 0, ...(row.assemblyTime as object | undefined) })
     out.dailyRateEur = typeof row.dailyRateEur === 'number' && Number.isFinite(row.dailyRateEur) ? row.dailyRateEur : 0
   }
   return out

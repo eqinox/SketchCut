@@ -3,8 +3,8 @@
 // A GitHub workflow runs it every Monday, so prices and new handles come on their own.
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { enough, get as fetched, ROOT, several, shopChecked } from './shop.mjs'
 
-const ROOT = path.resolve(import.meta.dirname, '..')
 const OUT = path.join(ROOT, 'src', 'data', 'balkanyug-pulls.json')
 const SITE = 'https://balkanyug.bg'
 const CATEGORY = '/bg/category/125-mebelni-drujki/'
@@ -19,25 +19,12 @@ const SUBCATEGORIES = [
   { path: '/bg/category/130-nadlujni-drujki/', brand: '', kind: 'profile' },
   { path: '/bg/category/131-vkopani-drujki/', brand: '', kind: 'recessed' },
 ]
-const headers = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Accept-Language': 'bg,en;q=0.8',
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function get(url, tries = 3) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const res = await fetch(url, { headers })
-      if (!res.ok) throw new Error(`${res.status} ${url}`)
-      return await res.text()
-    } catch (error) {
-      if (attempt >= tries) throw error
-      await sleep(1500 * attempt)
-    }
-  }
+/** Every page once: the colours of a handle point to each other. Their links have no slash at the end, and the shop answers 404 to those. */
+const pages = new Map()
+function get(link) {
+  const url = /[/?]/.test(link.slice(-1)) || link.includes('?') ? link : `${link}/`
+  if (!pages.has(url)) pages.set(url, fetched(url).then((res) => res.text()))
+  return pages.get(url)
 }
 
 const decode = (text) =>
@@ -60,7 +47,6 @@ async function listing(category) {
     const fresh = found.filter((link) => !links.includes(link))
     links.push(...fresh)
     if (fresh.length === 0) break
-    await sleep(300)
   }
   return links
 }
@@ -173,50 +159,11 @@ async function pageFacts(link) {
 const all = await listing(CATEGORY)
 console.log(`listing: ${all.length} handles`)
 const subOf = new Map()
-for (const sub of SUBCATEGORIES) {
-  const links = await listing(sub.path)
+const listed = await several(SUBCATEGORIES, (sub) => listing(sub.path))
+for (const [index, sub] of SUBCATEGORIES.entries()) {
+  const links = listed[index]
   for (const link of links) if (!subOf.has(productId(link))) subOf.set(productId(link), sub)
   console.log(`${sub.path}: ${links.length}`)
-}
-
-const pulls = []
-for (const [index, link] of all.entries()) {
-  try {
-    const found = await product(link)
-    for (const row of found) {
-      if (!row.code || row.priceEur == null) {
-        console.warn(`skip ${link}: no code or price`)
-        continue
-      }
-      let { title, size } = row
-      if (row.page) {
-        // A colour of its own page: its full name and size are there.
-        // A broken link on the shop's side: the name from the table is enough.
-        const facts = await pageFacts(row.page).catch(() => ({ title: '', size: '' }))
-        title = facts.title || title
-        size = facts.size || size
-        await sleep(200)
-      }
-      const sub = subOf.get(row.id)
-      const sizeMm = mm(size) ?? mm(title)
-      pulls.push({
-        code: row.code,
-        name: title,
-        priceEur: row.priceEur,
-        color: row.color,
-        sizeMm,
-        kind: kindOf(title, sizeMm, sub),
-        brand: sub?.brand || '',
-        // Shorter in the file: the shop's picture path and product page, without the address.
-        img: row.image.replace(`${SITE}/api/uploads/shop/products/`, ''),
-        page: (row.page ?? row.url.replace(SITE, '')).replace(/^\/bg\/product\//, '').replace(/\/$/, ''),
-      })
-    }
-  } catch (error) {
-    console.warn(`skip ${link}: ${error.message}`)
-  }
-  if (index % 20 === 19) console.log(`${index + 1}/${all.length}`)
-  await sleep(250)
 }
 
 // Keep the old list when the shop could not be read: better last week's prices than none.
@@ -224,15 +171,65 @@ let previous = null
 try {
   previous = JSON.parse(readFileSync(OUT, 'utf8'))
 } catch {
-  previous = null
-}
-if (pulls.length < 20 && previous?.pulls?.length > pulls.length) {
-  console.error(`only ${pulls.length} handles read, keeping the old list`)
-  process.exit(1)
+  // The first time there is none.
 }
 
+let unread = 0
+const pulls = (
+  await several(all, async (link) => {
+    try {
+      const found = await product(link)
+      const rows = []
+      for (const row of found) {
+        // „По запитване“: the last known price stays.
+        const old = previous?.pulls.find((pull) => pull.code === row.code)
+        const priceEur = row.priceEur ?? old?.priceEur
+        if (!row.code || priceEur == null) {
+          console.warn(`skip ${link}: no code or price`)
+          continue
+        }
+        let { title, size } = row
+        if (row.page) {
+          // A colour of its own page: its full name and size are there.
+          // A broken link on the shop's side: the name from the table is enough.
+          const facts = await pageFacts(row.page).catch(() => ({ title: '', size: '' }))
+          title = facts.title || title
+          size = facts.size || size
+        }
+        const sub = subOf.get(row.id)
+        const sizeMm = mm(size) ?? mm(title)
+        rows.push({
+          code: row.code,
+          name: title,
+          priceEur,
+          color: row.color,
+          sizeMm,
+          kind: kindOf(title, sizeMm, sub),
+          brand: sub?.brand || '',
+          // Shorter in the file: the shop's picture path and product page, without the address.
+          img: row.image.replace(`${SITE}/api/uploads/shop/products/`, '') || (old?.img ?? ''),
+          page: (row.page ?? row.url.replace(SITE, '')).replace(/^\/bg\/product\//, '').replace(/\/$/, ''),
+        })
+      }
+      return rows
+    } catch (error) {
+      unread++
+      console.warn(`skip ${link}: ${error.message}`)
+      return []
+    }
+  })
+).flat()
+
+const before = (previous?.pulls ?? []).filter((pull) => !pull.gone)
+enough(pulls.length, Math.max(20, before.length), 'handles')
+
 pulls.sort((a, b) => a.code.localeCompare(b.code))
-const unique = pulls.filter((pull, index) => pulls.findIndex((other) => other.code === pull.code) === index)
+const sold = pulls.filter((pull, index) => pulls.findIndex((other) => other.code === pull.code) === index)
+// A handle the shop no longer sells stays for the projects that have it, with its last price, but is not offered.
+// When a page could not be read, a missing one may be from there: then it stays as it was.
+const missing = (previous?.pulls ?? []).filter((pull) => !sold.some((other) => other.code === pull.code))
+const gone = unread > 0 ? missing : missing.map((pull) => ({ ...pull, gone: true }))
+const unique = [...sold, ...gone]
 const same =
   previous &&
   JSON.stringify(previous.pulls) === JSON.stringify(unique)
@@ -247,4 +244,5 @@ const out = {
 const head = { source: out.source, sourceUrl: out.sourceUrl, updatedAt: out.updatedAt }
 const lines = out.pulls.map((pull) => JSON.stringify(pull)).join(',\n')
 writeFileSync(OUT, `${JSON.stringify(head).slice(0, -1)},"pulls":[\n${lines}\n]}\n`)
-console.log(`wrote ${unique.length} handles${same ? ' (no change)' : ''}`)
+const priced = (rows) => rows.map((pull) => ({ key: pull.code, name: `${pull.name}${pull.color && !pull.name.toLowerCase().includes(pull.color.toLowerCase()) ? ` ${pull.color}` : ''}, код ${pull.code}`, eur: pull.priceEur }))
+shopChecked('balkan-pulls', priced(before), priced(unique.filter((pull) => !pull.gone)))

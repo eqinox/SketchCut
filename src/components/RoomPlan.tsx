@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
 import { usePhoneFold } from '@/lib/phone-fold'
-import { Blinds, Camera, Check, ClipboardCopy, BrickWall, Columns3, CookingPot, Droplets, Eye, Footprints, House, LayoutGrid, Lightbulb, LightbulbOff, Moon, Move, Palette, Plus, Redo2, RotateCw, Ruler, SquareDashed, Sun, Trash2, Undo2, X, ZoomIn, type LucideIcon } from 'lucide-react'
+import { AlignEndHorizontal, Blinds, Camera, Check, ClipboardCopy, BrickWall, Columns3, CookingPot, Droplets, Eye, Footprints, House, LayoutGrid, Lightbulb, LightbulbOff, Minus, Moon, Move, Palette, PanelLeft, Plus, Redo2, RotateCw, Ruler, SquareDashed, Sun, Trash2, Undo2, X, ZoomIn, type LucideIcon } from 'lucide-react'
 import { GraphicsQualityButton } from '@/components/GraphicsQualityButton'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import type { RoomSlide, RoomStretch, RoomStudio } from '@/lib/view3d/room-photo'
@@ -13,7 +13,7 @@ import { ProjectColors } from '@/components/ProjectColors'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DraftNumber } from '@/components/DraftNumber'
-import { clampKitchenSize, DEFAULT_HARDWARE_SETTINGS, kitchenSizes, type KitchenSizes } from '@/lib/settings'
+import { clampKitchenSize, DEFAULT_HARDWARE_SETTINGS, kitchenSizes, type HardwareSettings, type KitchenSizes, type WorktopBilling } from '@/lib/settings'
 import { CabinetStrip, type StripItem } from '@/components/CabinetStrip'
 import { kitchenPartOf, type KitchenPart } from '@/lib/kitchen-part'
 import { EvenDoors } from '@/components/EvenDoors'
@@ -24,8 +24,13 @@ import { cabinetPresets } from '@/lib/cabinets/presets'
 import { builtInHoodHole, hoodDrop, KITCHEN_WALL_TYPE_ID, parseKitchenWallParams, wallBottomHole, type KitchenWallParams } from '@/lib/cabinets/kitchen-wall'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
 import { cabinetSizes, resizeCabinet, type CabinetSizes } from '@/lib/cabinets/resize'
+import { KickEditor, KickRow } from '@/components/KickPicker'
+import { SplashStockNote, WholePrice, WorktopPrice, WorktopStockNote } from '@/components/WorktopColors'
 import { changeFiller, fillersOf, planFillers } from '@/lib/room-filler'
 import { fillerBoard, FILLER_LIMITS_MM, FILLER_WIDTHS_MM, isFillerType, parseFillerParams, type FillerSide } from '@/lib/cabinets/filler'
+import { followsCabinets, isKickType, parseKickParams, type KickParams } from '@/lib/cabinets/kick'
+import { planKicks } from '@/lib/room-kick'
+import { ductHood, firstPipe, layDuct, pipeFromLeft, pipeStart, planDuct, wallPipe, wallsAround, type DuctPlan } from '@/lib/room-duct'
 import { isRoomMadeType } from '@/lib/cabinets/dishwasher'
 import { ApplianceChoice } from '@/components/ApplianceChoice'
 import { appliancePlaces } from '@/lib/cabinets/appliances'
@@ -37,7 +42,7 @@ import { LedTone } from '@/components/LedTone'
 import type { MirrorHalo } from '@/lib/cabinets/mirror'
 import { planLed, planLedPower, roomLed } from '@/lib/room-led'
 import { hoodDepthOf, hoodSeat, leadingHood, planHoodDepth, planHoodSeat, type HoodSeen } from '@/lib/hood-seat'
-import { DEFAULT_WORKTOP_PARAMS, isWorktopType, DEFAULT_WORKTOP_COLOR, parseWorktopParams, SPLASH_THICKNESS_MM, splashLength, type WorktopParams } from '@/lib/cabinets/worktop'
+import { DEFAULT_WORKTOP_PARAMS, isWorktopType, DEFAULT_WORKTOP_COLOR, parseWorktopParams, splashLength, splashThickness, STRIP_NAMES, stripLengths, worktopCosts, type WorktopParams } from '@/lib/cabinets/worktop'
 import { itemFront, itemName, itemSize, SINK_COLORS, sinkBowl, type WorktopHob, type WorktopItem, type WorktopSink } from '@/lib/cabinets/worktop-items'
 import { backOnWall } from '@/lib/splash'
 import { itemWarnings, movedItem, placeItem } from '@/lib/worktop-place'
@@ -71,6 +76,7 @@ import type { OwnerPricing } from '@/lib/room-share'
 import type { ClientChoices } from '@/lib/client-room'
 import type { ColorVariant } from '@/lib/color-variants'
 import {
+  FIXTURE_SIZE,
   OPENING_NAME,
   WALL_NAME,
   clampOpening,
@@ -188,6 +194,8 @@ interface Placed {
   h: number
   /** A kitchen worktop: lies over the cabinets. */
   worktop: boolean
+  /** A plinth: under the cabinets, not drawn on the plan. */
+  kick?: boolean
   /** Its length, depth and what is built into it. */
   top?: WorktopParams
 }
@@ -295,7 +303,9 @@ export function RoomPlanView({
   onResizeCabinet,
   onLayWorktops,
   onWorktopPrice,
+  onWorktopBilling,
   onSplashPrice,
+  onWaterStripPrice,
   onLedProfilePrice,
   onKitchenSizes,
   onSwapColor,
@@ -341,12 +351,16 @@ export function RoomPlanView({
   onWorktopPrice?: (eurPerMeter: number) => void
   /** The same for the splashback. */
   onSplashPrice?: (eurPerMeter: number) => void
+  /** The same for the water strip. */
+  onWaterStripPrice?: (eurPerMeter: number) => void
   /** Saves the price of the channel the LED strip lies in. */
   onLedProfilePrice?: (eurPerMeter: number) => void
   /** Saves how big the ready kitchen cabinets are made and how high they hang. */
   onKitchenSizes?: (sizes: Partial<KitchenSizes>) => void
   /** Puts one board colour in place of another across the whole project. */
   onSwapColor?: (from: string, to: string, start: ColorStart) => void
+  /** Saves how a worktop and a splashback are priced: whole or only the part, and his own prices. */
+  onWorktopBilling?: (patch: Partial<WorktopBilling>) => void
   /** Gives these cabinets a colour: all of the board parts, only the carcass or only the fronts; or a worktop its own. */
   onSetFinish?: (cabinetIds: string[], part: 'all' | 'carcass' | 'front' | 'worktop' | 'splash', finishId: string) => void
   /** Puts a client's choice from the shared room (colours and handle) on the whole project. */
@@ -566,6 +580,7 @@ export function RoomPlanView({
         d: box.d,
         h: outer.h + outer.feet,
         worktop: isWorktopType(cabinet.typeId),
+        kick: isKickType(cabinet.typeId),
         ...(isWorktopType(cabinet.typeId) ? { top: parseWorktopParams(cabinet.params) } : {}),
       })
     }
@@ -604,7 +619,7 @@ export function RoomPlanView({
     onChange({ ...room, pieces })
   }, [byId, cabinets, room, onChange])
 
-  const choices = cabinets.filter((cabinet) => groupOuterSize(cabinet, cabinets) && !isWorktopType(cabinet.typeId) && !isFillerType(cabinet.typeId))
+  const choices = cabinets.filter((cabinet) => groupOuterSize(cabinet, cabinets) && !followsCabinets(cabinet.typeId) && !isFillerType(cabinet.typeId))
 
   const standing = useMemo(
     (): StandingCabinet[] =>
@@ -615,6 +630,7 @@ export function RoomPlanView({
       }),
     [placed, byId],
   )
+  const nameOfCabinet = useCallback((id: string) => `Ш${cabinets.findIndex((cabinet) => cabinet.id === id) + 1}`, [cabinets])
   // The worktops follow their cabinets: moved, resized, added beside or taken away.
   const layRef = useRef(onLayWorktops)
   const legRef = useRef(onResizeCabinet)
@@ -629,10 +645,12 @@ export function RoomPlanView({
   const depthAsked = useRef('')
   const ledAsked = useRef('')
   const hoodSeen = useRef<HoodSeen>(new Map())
+  const kicksAsked = useRef('')
+  const ductAsked = useRef('')
   const splashMm = (pricing?.hardware ?? DEFAULT_HARDWARE_SETTINGS).kitchenSplashMm
   useEffect(() => {
     // First the legs beside a dishwasher: the worktop ends at them, so it is laid after that.
-    const legs = planEndLegs(room, standing.filter((row) => !isWorktopType(row.typeId)))
+    const legs = planEndLegs(room, standing.filter((row) => !followsCabinets(row.typeId)))
     const legsKey = legs ? JSON.stringify([legs.cabinetId, legs.params, [...legs.spots]]) : ''
     if (!legs) legsAsked.current = ''
     if (legs && legRef.current && legsKey !== legsAsked.current) {
@@ -679,6 +697,29 @@ export function RoomPlanView({
       }, 200)
       return () => window.clearTimeout(timer)
     }
+    // The plinths go with their cabinets too.
+    const kicks = planKicks(room, standing, false, generateId)
+    const kicksKey = kicks ? JSON.stringify([kicks.remove, kicks.lay.map((item) => [item.cabinetId, item.params, item.piece.x, item.piece.y])]) : ''
+    if (!kicks) kicksAsked.current = ''
+    if (kicks && layRef.current && kicksKey !== kicksAsked.current) {
+      const timer = window.setTimeout(() => {
+        kicksAsked.current = kicksKey
+        layRef.current?.(kicks, false)
+      }, 200)
+      return () => window.clearTimeout(timer)
+    }
+    // The hood's pipe goes to the hole in the wall, through the cabinets on its way.
+    const ducts = planDuct(layDuct(room, standing, nameOfCabinet), cabinets)
+    const ductKey = ducts ? JSON.stringify(ducts) : ''
+    if (!ducts) ductAsked.current = ''
+    if (ducts && legRef.current && ductKey !== ductAsked.current) {
+      const timer = window.setTimeout(() => {
+        ductAsked.current = ductKey
+        const [first, ...more] = ducts
+        legRef.current?.(first!.cabinetId, first!.params, room.pieces, more, true)
+      }, 200)
+      return () => window.clearTimeout(timer)
+    }
     // The lights under the wall cabinets always have one power supply for all of them.
     const led = planLedPower(standing)
     const ledKey = led ? JSON.stringify(led) : ''
@@ -704,11 +745,11 @@ export function RoomPlanView({
       layRef.current?.(plan, false)
     }, 200)
     return () => window.clearTimeout(timer)
-  }, [room, standing, splashMm])
+  }, [room, standing, splashMm, cabinets, nameOfCabinet])
   /** What a cabinet can bump into: everything but the worktops, which move out of the way by themselves. */
   const solidOthers = (without?: string) => {
     const own = without ? columnOf(without, standing) : []
-    return standing.filter((row) => !own.includes(row) && !isWorktopType(row.typeId))
+    return standing.filter((row) => !own.includes(row) && !followsCabinets(row.typeId))
   }
 
   const setRoom = (next: RoomPlan) => {
@@ -726,7 +767,7 @@ export function RoomPlanView({
 
   // From above a column is one cabinet: only its top one is drawn, under one name.
   const seenFromAbove = placed.flatMap((row): (Placed & { under?: string[] })[] => {
-    if (row.worktop || placed.some((other) => other.piece.on === row.piece.id)) return []
+    if (row.worktop || row.kick || placed.some((other) => other.piece.on === row.piece.id)) return []
     const column = columnOf(row.piece.id, standing)
     if (column.length < 2) return [row]
     return [{ ...row, name: `Колона ${formatMm(Math.max(...column.map((piece) => (piece.turn % 2 === 0 ? piece.w : piece.d))))}`, under: column.map((piece) => piece.id) }]
@@ -786,7 +827,7 @@ export function RoomPlanView({
     const hit = placed.some(
       (row) =>
         row.piece.id !== id &&
-        !isWorktopType(byId.get(row.piece.cabinetId)?.typeId ?? '') &&
+        !followsCabinets(byId.get(row.piece.cabinetId)?.typeId ?? '') &&
         boxesOverlap({ x: seated.x, y: seated.y, w: box.w, d: box.d }, { x: row.piece.x, y: row.piece.y, w: row.w, d: row.d }) &&
         seated.lift < row.piece.lift + row.h &&
         row.piece.lift < seated.lift + tall,
@@ -809,6 +850,10 @@ export function RoomPlanView({
     if (!row) return
     if (isWorktopType(row.typeId)) {
       setNote('Плотът следва шкафовете под него. Мести шкафовете.')
+      return
+    }
+    if (isKickType(row.typeId)) {
+      setNote('Цокълът следва шкафовете над него. Мести шкафовете.')
       return
     }
     if (isFillerType(row.typeId)) {
@@ -936,7 +981,7 @@ export function RoomPlanView({
         index,
         waiting: room.pieces.filter((piece) => piece.cabinetId === cabinet.id).length < cabinet.quantity,
       }))
-      .filter(({ cabinet, waiting }) => !isWorktopType(cabinet.typeId) && !isFillerType(cabinet.typeId) && groupOuterSize(cabinet, cabinets) && (waiting || !isCombinationType(cabinet.typeId)))
+      .filter(({ cabinet, waiting }) => !followsCabinets(cabinet.typeId) && !isFillerType(cabinet.typeId) && groupOuterSize(cabinet, cabinets) && (waiting || !isCombinationType(cabinet.typeId)))
     // Those not in the room yet come first; the same cabinet twice is one picture.
     for (const { cabinet, index, waiting } of [...rows.filter((row) => row.waiting), ...rows.filter((row) => !row.waiting)]) {
       const like = JSON.stringify([cabinet.typeId, cabinet.params])
@@ -1089,7 +1134,7 @@ export function RoomPlanView({
   /** The sides of the selected cabinet that can be pulled. */
   const stretchSides = (row: Placed): Side[] => {
     const cabinet = byId.get(row.piece.cabinetId)
-    if (!cabinet || !onResizeCabinet || isWorktopType(cabinet.typeId) || isFillerType(cabinet.typeId) || !cabinetSizes(cabinet.typeId, cabinet.params)) return []
+    if (!cabinet || !onResizeCabinet || followsCabinets(cabinet.typeId) || isFillerType(cabinet.typeId) || !cabinetSizes(cabinet.typeId, cabinet.params)) return []
     const { x, y, lift, turn } = row.piece
     const walls: [Side, number][] = [
       ['back', room.depth - y - row.d],
@@ -1271,6 +1316,12 @@ export function RoomPlanView({
   const kitchenTops = cabinets.filter((cabinet) => isWorktopType(cabinet.typeId))
   const splashTops = kitchenTops.filter((cabinet) => parseWorktopParams(cabinet.params).splash)
   const splashFinishes = splashTops.map((cabinet) => parseWorktopParams(cabinet.params).splashFinishId)
+  const topThickness = [...new Set(kitchenTops.map((cabinet) => parseWorktopParams(cabinet.params).height))]
+  /** All the worktops of the kitchen, in one step. */
+  const setTopsThickness = (height: number) => {
+    const [first, ...more] = kitchenTops.map((cabinet) => ({ cabinetId: cabinet.id, params: { ...cabinet.params, height } }))
+    if (first) onResizeCabinet?.(first.cabinetId, first.params, room.pieces, more)
+  }
   const topFinishes = kitchenTops.map((cabinet) => parseWorktopParams(cabinet.params).finishId)
   const pickedPart = twoParts ? colorPart : 'all'
   const kitchenLook = lookOf(kitchenParts[pickedPart])
@@ -1282,6 +1333,15 @@ export function RoomPlanView({
     kitchenParts.upper.some(inColumn) ? 'Колона от два шкафа: долният е към долните, а този над него е към горните.' : '',
     kitchenParts.upper.some((cabinet) => cabinet.typeId === 'box' && !inColumn(cabinet)) ? 'Колоната за пералня е един шкаф и е към горните.' : '',
   ].join(' ').trim()
+  const kicks = standing.flatMap((row) => {
+    const cabinet = isKickType(row.typeId) && cabinets.find((item) => item.id === row.cabinetId)
+    return cabinet ? [cabinet] : []
+  })
+  /** Another plinth, the same for every row. */
+  const pickKick = (kickId: string) => {
+    const [first, ...more] = kicks.map((cabinet) => ({ cabinetId: cabinet.id, params: { ...cabinet.params, kickId } }))
+    if (first) onResizeCabinet?.(first.cabinetId, first.params, room.pieces, more)
+  }
   const kitchenColors = onSetFinish && (kitchenLook || kitchenTops.length > 0) && (
     <div className="mb-4 flex flex-col gap-2">
       <h4 className="text-sm font-semibold">Кухня</h4>
@@ -1359,6 +1419,19 @@ export function RoomPlanView({
           finishes={finishes}
           plain="Дъб"
           plainColor={DEFAULT_WORKTOP_COLOR}
+          from="worktops"
+          note={
+            <>
+              {topThickness.length === 1 && (
+                <WorktopStockNote
+                  finishId={topFinishes[0]!}
+                  thickness={topThickness[0]!}
+                  onThickness={onResizeCabinet && setTopsThickness}
+                />
+              )}
+              {pricing && onWorktopBilling && <WholePrice word="плот" whole={pricing.hardware.billWholeWorktops} onWhole={(billWholeWorktops) => onWorktopBilling({ billWholeWorktops })} />}
+            </>
+          }
           onPick={(id) => onSetFinish(kitchenTops.map((cabinet) => cabinet.id), 'worktop', id)}
         />
       )}
@@ -1370,9 +1443,21 @@ export function RoomPlanView({
           finishes={finishes}
           plain="Като плота"
           plainColor={parseWorktopParams(splashTops[0]!.params).color}
+          from="panels"
+          note={
+            <>
+              <SplashStockNote
+                finishId={splashFinishes[0] || parseWorktopParams(splashTops[0]!.params).finishId}
+                height={parseWorktopParams(splashTops[0]!.params).splashHeight}
+                likeWorktop={!splashFinishes[0]}
+              />
+              {pricing && onWorktopBilling && <WholePrice word="гръб" whole={pricing.hardware.billWholeSplashes} onWhole={(billWholeSplashes) => onWorktopBilling({ billWholeSplashes })} />}
+            </>
+          }
           onPick={(id) => onSetFinish(splashTops.map((cabinet) => cabinet.id), 'splash', id)}
         />
       )}
+      {kicks.length > 0 && onResizeCabinet && <KickRow kickId={parseKickParams(kicks[0]!.params).kickId} high={parseKickParams(kicks[0]!.params).height} onPick={pickKick} />}
     </div>
   )
 
@@ -1487,6 +1572,100 @@ export function RoomPlanView({
       setPanel('pick')
       if (window.innerWidth < 768) setStripOpen(false)
     }
+  }
+
+  /** From the menu: a plinth under every row of base cabinets that has none. */
+  const layKicks = () => {
+    const plan = planKicks(room, standing, true, generateId)
+    const has = standing.find((row) => isKickType(row.typeId))
+    if (!plan && !has) {
+      setNote('Първо сложи долни кухненски шкафове на крачета. Цокълът е пред крачетата им.')
+      return
+    }
+    setNote('')
+    if (plan) onLayWorktops?.(plan, true)
+    const fresh = plan?.lay.find((item) => !item.cabinetId)?.piece.id ?? has?.id ?? plan?.lay[0]?.piece.id
+    if (!fresh) return
+    setSelected(fresh)
+    setSelectedOpening(null)
+    setPanel('pick')
+    if (window.innerWidth < 768) setStripOpen(false)
+  }
+  /** From the menu: a water strip along the wall on every worktop that has none. The sides are changed in its panel. */
+  const addStrip = () => {
+    const tops = standing.flatMap((row) => topOf(row) ?? [])
+    if (tops.length === 0) {
+      setNote('Първо сложи плот. Водобранът е върху него.')
+      return
+    }
+    const bare = tops.filter(({ params }) => !params.stripBack && !params.stripLeft && !params.stripRight)
+    setNote('')
+    if (bare.length > 0) {
+      onLayWorktops?.(
+        {
+          lay: bare.map(({ row, params }) => ({
+            cabinetId: row.cabinetId,
+            params: { ...params, stripBack: true },
+            piece: { id: row.id, x: row.x, y: row.y, lift: row.lift, turn: row.turn },
+          })),
+          remove: [],
+        },
+        true,
+      )
+    }
+    const show = tops.find((top) => top.row.id === selected) ?? tops[0]!
+    setSelected(show.row.id)
+    setSelectedOpening(null)
+    setPanel('pick')
+    // Its buttons are low in the worktop's panel: straight to them.
+    window.setTimeout(() => document.getElementById('water-strip')?.scrollIntoView({ block: 'center' }), 150)
+    if (window.innerWidth < 768) setStripOpen(false)
+  }
+
+  /** From the menu: the choice of a board to the wall, for the picked cabinet or for the one nearest to a side wall. */
+  const showFiller = () => {
+    const fits = (row: StandingCabinet) => row.typeId !== 'bed' && !isRoomMadeType(row.typeId) && !isCombinationType(row.typeId)
+    const toWall = (row: StandingCabinet) => (row.turn % 2 === 0 ? Math.min(row.x, room.width - row.x - row.w) : Math.min(row.y, room.depth - row.y - row.d))
+    // An oven's door is the one that meets the skirting, so its column goes first.
+    const rank = (row: StandingCabinet) => toWall(row) - (columnOf(row.id, standing).some((mate) => mate.params.appliances) ? 100 : 0)
+    const row = standing.find((item) => item.id === selected && fits(item)) ?? standing.filter((item) => item.lift < 1 && fits(item)).sort((a, b) => rank(a) - rank(b))[0]
+    if (!row) {
+      setNote('Първо сложи шкаф. Парчето е между него и стената.')
+      return
+    }
+    setNote('')
+    setSelected(row.id)
+    setSelectedOpening(null)
+    setPanel('pick')
+    if (window.innerWidth < 768) setStripOpen(false)
+    window.setTimeout(() => document.getElementById('wall-filler')?.scrollIntoView({ block: 'center' }), 150)
+  }
+
+  // ── The hood's pipe in the wall ─────────────────────────────────────────────
+  const duct = layDuct(room, standing, nameOfCabinet)
+  const vent = wallPipe(room)
+  /** Puts the pipe's middle here: `left` from the left end of its wall as one looks at it, `up` from the floor. */
+  const setPipe = (to: { wall?: RoomWall; left?: number; up?: number } | null) => {
+    const rest = openings.filter((opening) => opening.kind !== 'vent')
+    if (!to) {
+      onChange({ ...room, openings: rest })
+      return
+    }
+    const size = FIXTURE_SIZE.vent
+    const first = vent ? null : firstPipe(standing)
+    const old: RoomOpening | null =
+      vent ?? (first && { id: generateId(), kind: 'vent', wall: first.wall, along: first.along - size.span / 2, sill: first.up - size.height / 2, ...size, depth: 0 })
+    if (!old) return
+    const wall = to.wall ?? old.wall
+    let along = old.along
+    if (wall !== old.wall) {
+      // On a side wall the pipe starts level with the middle of the hood.
+      const hood = ductHood(standing)
+      if (hood) along = pipeStart(hood, wall) - size.span / 2
+    }
+    if (to.left != null) along = pipeFromLeft(room, { ...old, wall }, to.left) - size.span / 2
+    const next = clampOpening(room, { ...old, wall, along, ...(to.up != null ? { sill: to.up - size.height / 2 } : {}) })
+    onChange({ ...room, openings: [...rest, next] })
   }
 
   // ── The same doors on the wall cabinets ─────────────────────────────────────
@@ -1808,7 +1987,7 @@ export function RoomPlanView({
       return local.x >= sx && local.x <= sx + item.w && local.y >= sy && local.y <= sy + item.d
     })
     // The cabinets lie under their worktop, yet they are what is picked and moved.
-    const row = under.find((item) => !item.worktop) ?? under[0]
+    const row = under.find((item) => !item.worktop && !item.kick) ?? under[0]
     const opening = row
       ? undefined
       : [...openingsRef.current].reverse().find((item) => {
@@ -1983,11 +2162,11 @@ export function RoomPlanView({
   }
 
   const xStations = chainStations(
-    placed.filter((row) => !row.worktop).map((row) => ({ a: row.piece.x, b: row.piece.x + row.w })),
+    placed.filter((row) => !row.worktop && !row.kick).map((row) => ({ a: row.piece.x, b: row.piece.x + row.w })),
     room.width,
   )
   const yStations = chainStations(
-    placed.filter((row) => !row.worktop).map((row) => ({ a: row.piece.y, b: row.piece.y + row.d })),
+    placed.filter((row) => !row.worktop && !row.kick).map((row) => ({ a: row.piece.y, b: row.piece.y + row.d })),
     room.depth,
   )
 
@@ -2073,6 +2252,7 @@ export function RoomPlanView({
         ['socket2', 'Двоен контакт'],
         ['socket3', 'Троен контакт'],
         ['switch', 'Ключ'],
+        ['vent', 'Тръба'],
         ['radiator', 'Радиатор'],
       ] as const
     ).map(([kind, label]) => (
@@ -2098,7 +2278,7 @@ export function RoomPlanView({
     ))
 
   const selectedOnPlan = placed.find((row) => row.piece.id === selected)
-  const picked = standing.find((row) => row.id === selected && !isWorktopType(row.typeId))
+  const picked = standing.find((row) => row.id === selected && !followsCabinets(row.typeId))
   // While a side is pulled the joints are those of the new size.
   const seams = picked ? seamsOf(ghost && ghostText ? { ...picked, ...ghost } : picked, solidOthers(picked.id)) : []
   const planBox = (fill: boolean) => (
@@ -2324,7 +2504,7 @@ export function RoomPlanView({
   const removeSelected = () => {
     if (!selected) return
     // A worktop is only in the room: it leaves the project with it.
-    if (selectedCabinet && (isWorktopType(selectedCabinet.typeId) || isFillerType(selectedCabinet.typeId))) removeEverywhere(selected)
+    if (selectedCabinet && (followsCabinets(selectedCabinet.typeId) || isFillerType(selectedCabinet.typeId))) removeEverywhere(selected)
     else setConfirmRemove(selected)
   }
   const removeFromRoom = (pieceId: string) => {
@@ -2413,7 +2593,7 @@ export function RoomPlanView({
         event.preventDefault()
         const row = standing.find((item) => item.id === selectedRow.piece.id)
         // Against another cabinet the arrow stops it right beside it.
-        const side = row && !isWorktopType(row.typeId) && move.lift == null
+        const side = row && !followsCabinets(row.typeId) && move.lift == null
         patchPiece(selectedRow.piece.id, side ? slideSpot(row, { x: move.x ?? x, y: move.y ?? y }, row, solidOthers(row.id)) : move)
         return
       }
@@ -2444,10 +2624,22 @@ export function RoomPlanView({
     if (selected && plan.remove.includes(selectedCabinet?.id ?? '')) setSelected(pieceId)
     onLayWorktops?.(plan, true)
   }
+  const pickedKick = selectedCabinet && isKickType(selectedCabinet.typeId) ? parseKickParams(selectedCabinet.params) : null
   const pickedFiller = selectedCabinet && isFillerType(selectedCabinet.typeId) ? parseFillerParams(selectedCabinet.params) : null
   const fillers = pickedStanding ? fillersOf(standing, pickedStanding.id) : {}
   const canFill = !!selectedCabinet && !!onLayWorktops && selectedCabinet.typeId !== 'bed' && !isRoomMadeType(selectedCabinet.typeId) && !isCombinationType(selectedCabinet.typeId)
-  const pieceEditor = selectedRow && selectedCabinet && pickedFiller ? (
+  const patchKick = (patch: Partial<KickParams>) => selectedCabinet && onResizeCabinet?.(selectedCabinet.id, { ...selectedCabinet.params, ...patch }, room.pieces)
+  const pieceEditor = selectedRow && selectedCabinet && pickedKick ? (
+    <KickEditor
+      params={pickedKick}
+      minutes={pricing?.assemblyTime.installKickMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installKickMinutes}
+      hardware={pricing?.hardware ?? DEFAULT_HARDWARE_SETTINGS}
+      cabinets={cabinets}
+      onPatch={patchKick}
+      onPick={pickKick}
+      onWhole={onWorktopBilling && ((billWholeKicks) => onWorktopBilling({ billWholeKicks }))}
+    />
+  ) : selectedRow && selectedCabinet && pickedFiller ? (
     <div className="mt-3 flex flex-col gap-3 rounded-md border border-orange-500/60 bg-orange-500/5 p-3">
       <p className="text-sm font-medium">
         Парче до стената · {formatMm(fillerBoard(pickedFiller).width)} × {formatMm(fillerBoard(pickedFiller).height)} мм
@@ -2459,12 +2651,16 @@ export function RoomPlanView({
     <WorktopEditor
       key={selectedCabinet.id}
       params={selectedCabinet.params}
-      eurPerMeter={pricing?.hardware.worktopEurPerM ?? 0}
+      hardware={pricing?.hardware ?? DEFAULT_HARDWARE_SETTINGS}
+      cabinets={cabinets}
+      onBilling={onWorktopBilling}
       onSize={(to) => resizeSelected(selectedRow, to)}
       finishes={finishes}
       onColor={onSetFinish && ((id) => onSetFinish([selectedCabinet.id], 'worktop', id))}
-      splashEurPerMeter={pricing?.hardware.splashEurPerM ?? 0}
       onSplashPrice={onSplashPrice}
+      onStripPrice={onWaterStripPrice}
+      sinkMinutes={pricing?.assemblyTime.installSinkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installSinkMinutes}
+      hobMinutes={pricing?.assemblyTime.installHobMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHobMinutes}
       splashNote={pickedTop ? splashNote(pickedTop) : ''}
       onSplashColor={onSetFinish && ((id) => onSetFinish([selectedCabinet.id], 'splash', id))}
       onSplash={(patch) => {
@@ -2516,8 +2712,8 @@ export function RoomPlanView({
       </div>
     )}
     {canFill && selectedRow && (
-      <details className="mt-3 rounded-md border border-orange-500/60 bg-orange-500/5 p-3" open={!!fillers.left || !!fillers.right || undefined}>
-        <summary className="cursor-pointer text-sm font-medium">Парче до стената</summary>
+      <div id="wall-filler" className="mt-3 rounded-md border border-orange-500/60 bg-orange-500/5 p-3">
+        <p className="text-sm font-medium">Парче до стената</p>
         <div className="mt-2 flex flex-col gap-3">
           {(['left', 'right'] as const).map((side) => (
             <FillerWidth
@@ -2531,7 +2727,7 @@ export function RoomPlanView({
             Държи шкафа настрани от стената, за да не се удрят вратите в нея или в перваза. Наравно е с вратите и е в техния цвят. Шкафовете по стената се отместват сами.
           </p>
         </div>
-      </details>
+      </div>
     )}
     {selectedCabinet?.typeId === KITCHEN_WALL_TYPE_ID && selectedRow && onResizeCabinet && (
       <HoodEditor
@@ -2543,6 +2739,17 @@ export function RoomPlanView({
         minutes={pricing?.assemblyTime.installHoodMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHoodMinutes}
         onPatch={(patch) => setHood(selectedCabinet, patch)}
         onEvenDepths={() => evenDepths(selectedCabinet)}
+        pipe={
+          <DuctEditor
+            room={room}
+            vent={vent}
+            plan={duct}
+            turn={selectedRow.piece.turn}
+            own={ductHood(standing)?.cabinetId === selectedCabinet.id}
+            nameOf={nameOfCabinet}
+            onPipe={setPipe}
+          />
+        }
       />
     )}
     <PieceEditor
@@ -2669,7 +2876,7 @@ export function RoomPlanView({
   if (studio) {
     const showPlan = view !== '3d'
     const show3d = view !== '2d'
-    const onWorktop = isWorktopType(selectedCabinet?.typeId ?? '') || isFillerType(selectedCabinet?.typeId ?? '')
+    const onWorktop = followsCabinets(selectedCabinet?.typeId ?? '') || isFillerType(selectedCabinet?.typeId ?? '')
     const newCabinet = sketch && !sketch.live ? sketch : null
     const pickedOpening = openings.find((opening) => opening.id === selectedOpening) ?? null
     // What the side panel is about right now. Nothing: the room has the whole screen.
@@ -2846,6 +3053,33 @@ export function RoomPlanView({
                             onClick={() => {
                               setMenu(null)
                               addSplash()
+                            }}
+                          />
+                          <MenuTile
+                            icon={AlignEndHorizontal}
+                            label="Цокъл"
+                            title="Цокъл пред крачетата на долните шкафове"
+                            onClick={() => {
+                              setMenu(null)
+                              layKicks()
+                            }}
+                          />
+                          <MenuTile
+                            icon={PanelLeft}
+                            label="Парче до стената"
+                            title="Отстояние от стената, за да не се удрят вратите в перваза"
+                            onClick={() => {
+                              setMenu(null)
+                              showFiller()
+                            }}
+                          />
+                          <MenuTile
+                            icon={Minus}
+                            label="Водобран"
+                            title="Водобран на плота, до стената"
+                            onClick={() => {
+                              setMenu(null)
+                              addStrip()
                             }}
                           />
                           <MenuTile
@@ -3851,17 +4085,21 @@ function StepSize({ label, value, disabled, onChange }: { label: string; value: 
 /** The worktop: its length comes from the cabinets under it. */
 function WorktopEditor({
   params,
-  eurPerMeter,
+  hardware,
+  cabinets,
+  onBilling,
   onSize,
   finishes,
   onColor,
-  splashEurPerMeter,
   splashHeight,
   splashNote,
   canSplash,
   onSplash,
   onSplashColor,
   onSplashPrice,
+  onStripPrice,
+  sinkMinutes,
+  hobMinutes,
   warnings,
   onItem,
   onItemPlace,
@@ -3871,11 +4109,13 @@ function WorktopEditor({
   onRemove,
 }: {
   params: Record<string, unknown>
-  eurPerMeter: number
+  hardware: HardwareSettings
+  /** The project: another worktop may come out of the same whole one. */
+  cabinets: CabinetInstance[]
+  onBilling?: (patch: Partial<WorktopBilling>) => void
   onSize: (to: Partial<CabinetSizes>) => void
   finishes: BoardFinish[]
   onColor?: (finishId: string) => void
-  splashEurPerMeter: number
   /** The kitchen's usual height of the splashback. */
   splashHeight: number
   splashNote: string
@@ -3884,6 +4124,9 @@ function WorktopEditor({
   onSplash: (patch: Partial<WorktopParams>) => void
   onSplashColor?: (finishId: string) => void
   onSplashPrice?: (eurPerMeter: number) => void
+  onStripPrice?: (eurPerMeter: number) => void
+  sinkMinutes: number
+  hobMinutes: number
   warnings: (item: WorktopItem) => string[]
   /** A new hob or sink, or another kind in place of the old one. */
   onItem: (what: WorktopHob | WorktopSink, old?: WorktopItem) => void
@@ -3895,6 +4138,14 @@ function WorktopEditor({
   onRemove: () => void
 }) {
   const top = parseWorktopParams(params)
+  const costs = worktopCosts(top, hardware, cabinets)
+  const stripMm = Object.values(stripLengths(top)).reduce((sum, mm) => sum + mm, 0)
+  const ownPrice = onBilling && ((key: string, eur: number) => {
+    const worktopPricesEur = { ...hardware.worktopPricesEur }
+    if (eur > 0) worktopPricesEur[key] = eur
+    else delete worktopPricesEur[key]
+    onBilling({ worktopPricesEur })
+  })
   return (
     <div className="mt-3 flex flex-wrap items-end gap-3 rounded-md border border-orange-500/60 bg-orange-500/5 p-3">
       <p className="w-full text-sm font-medium">
@@ -3906,48 +4157,64 @@ function WorktopEditor({
         <Label>Дебелина</Label>
         <DraftNumber className="mt-1" aria-label="Дебелина" inputMode="numeric" value={top.height} onCommit={(h) => onSize({ h })} />
       </div>
-      {onPrice && (
-        <div className="w-32">
-          <Label>Цена (€/метър)</Label>
-          <DraftNumber className="mt-1" aria-label="Цена на метър" value={eurPerMeter || ''} onCommit={(n) => onPrice(Math.max(0, n))} />
-        </div>
+      <WorktopPrice
+        word="плот"
+        cost={costs.top}
+        deep={top.depth}
+        length={top.width}
+        eurPerMeter={hardware.worktopEurPerM}
+        onWhole={onBilling && ((billWholeWorktops) => onBilling({ billWholeWorktops }))}
+        onPrice={ownPrice}
+        onMeterPrice={onPrice}
+      />
+      {onColor && (
+        <ColorRow
+          label="Цвят на плота"
+          value={top.finishId}
+          finishes={finishes}
+          plain="Дъб"
+          plainColor={DEFAULT_WORKTOP_COLOR}
+          from="worktops"
+          note={<WorktopStockNote finishId={top.finishId} thickness={top.height} onThickness={(h) => onSize({ h })} />}
+          onPick={onColor}
+        />
       )}
-      <p
-        className={`w-full rounded px-2 py-1 text-sm font-medium ${
-          eurPerMeter > 0 ? 'bg-[var(--color-muted)]' : 'bg-amber-400/25 text-amber-800 dark:text-amber-200'
-        }`}
-      >
-        {eurPerMeter > 0
-          ? `${formatMm(top.width / 1000)} м × ${formatEur(eurPerMeter)} = ${formatEur((top.width / 1000) * eurPerMeter)}`
-          : 'Плотът още е без цена и не влиза в сметката. Напиши колко струва метърът.'}
-      </p>
-      {onColor && <ColorRow label="Цвят на плота" value={top.finishId} finishes={finishes} plain="Дъб" plainColor={DEFAULT_WORKTOP_COLOR} onPick={onColor} />}
       {top.splash ? (
         <div className="w-full space-y-2 rounded-md border border-[var(--color-border)] p-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">
-              Гръб · {formatMm(splashLength(top))} × {formatMm(top.splashHeight)} × {formatMm(SPLASH_THICKNESS_MM)} мм
+              Гръб · {formatMm(splashLength(top))} × {formatMm(top.splashHeight)} × {formatMm(splashThickness(top))} мм
             </p>
             <Button type="button" size="sm" variant="ghost" aria-label="Махни гърба" onClick={() => onSplash({ splash: false })}>
               Махни
             </Button>
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <StepSize label="Височина на гърба" value={top.splashHeight} onChange={(mm) => onSplash({ splashHeight: Math.max(50, Math.min(2000, mm)) })} />
-            {onSplashPrice && (
-              <div className="w-32">
-                <Label>Цена (€/метър)</Label>
-                <DraftNumber className="mt-1" aria-label="Цена на гърба на метър" value={splashEurPerMeter || ''} onCommit={(n) => onSplashPrice(Math.max(0, n))} />
-              </div>
-            )}
-          </div>
-          <p className={`rounded px-2 py-1 text-sm ${splashEurPerMeter > 0 ? 'bg-[var(--color-muted)]' : 'bg-amber-400/25 text-amber-800 dark:text-amber-200'}`}>
-            {splashEurPerMeter > 0
-              ? `${formatMm(splashLength(top) / 1000)} м × ${formatEur(splashEurPerMeter)} = ${formatEur((splashLength(top) / 1000) * splashEurPerMeter)}`
-              : 'Гърбът още е без цена и не влиза в сметката.'}
-          </p>
+          <StepSize label="Височина на гърба" value={top.splashHeight} onChange={(mm) => onSplash({ splashHeight: Math.max(50, Math.min(2000, mm)) })} />
+          {costs.splash && (
+            <WorktopPrice
+              word="гръб"
+              cost={costs.splash}
+              deep={top.splashHeight}
+              length={splashLength(top)}
+              eurPerMeter={hardware.splashEurPerM}
+              onWhole={onBilling && ((billWholeSplashes) => onBilling({ billWholeSplashes }))}
+              onPrice={ownPrice}
+              onMeterPrice={onSplashPrice}
+            />
+          )}
           {splashNote && <p className="rounded bg-amber-400/25 px-2 py-1 text-sm text-amber-800 dark:text-amber-200">{splashNote}</p>}
-          {onSplashColor && <ColorRow label="Цвят на гърба" value={top.splashFinishId} finishes={finishes} plain="Като плота" plainColor={top.color} onPick={onSplashColor} />}
+          {onSplashColor && (
+            <ColorRow
+              label="Цвят на гърба"
+              value={top.splashFinishId}
+              finishes={finishes}
+              plain="Като плота"
+              plainColor={top.color}
+              from="panels"
+              note={<SplashStockNote finishId={top.splashFinishId || top.finishId} height={top.splashHeight} likeWorktop={!top.splashFinishId} />}
+              onPick={onSplashColor}
+            />
+          )}
           {top.splashCuts.length > 0 && (
             <p className="text-xs text-[var(--color-muted-foreground)]">
               {top.splashCuts.length === 1 ? 'Има 1 изрез' : `Има ${top.splashCuts.length} изреза`} за прозорец, контакт или ключ на стената.
@@ -3961,6 +4228,25 @@ function WorktopEditor({
           </Button>
         )
       )}
+      <div id="water-strip" className="w-full space-y-2 rounded-md border border-[var(--color-border)] p-2">
+        <p className="text-sm font-medium">Водобран{stripMm > 0 ? ` · ${formatMm(stripMm)} мм` : ''}</p>
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Водобран">
+          {(['stripBack', 'stripLeft', 'stripRight'] as const).map((side) => (
+            <Button key={side} type="button" size="sm" variant={top[side] ? 'default' : 'outline'} aria-pressed={top[side]} onClick={() => onSplash({ [side]: !top[side] })}>
+              {STRIP_NAMES[side][0]!.toUpperCase() + STRIP_NAMES[side].slice(1)}
+            </Button>
+          ))}
+        </div>
+        {stripMm > 0 && onStripPrice && (
+          <div>
+            <Label>Цена на водобрана (€/метър)</Label>
+            <DraftNumber className="mt-1 w-32" aria-label="Цена на водобрана на метър" value={hardware.waterStripEurPerM || ''} onCommit={(n) => onStripPrice(Math.max(0, n))} />
+            {!(hardware.waterStripEurPerM > 0) && (
+              <p className="mt-2 rounded bg-amber-400/25 px-2 py-1 text-sm text-amber-800 dark:text-amber-200">Водобранът още е без цена и не влиза в сметката.</p>
+            )}
+          </div>
+        )}
+      </div>
       {top.items.map((item) => {
         const wrong = warnings(item)
         const size = itemSize(item)
@@ -3969,6 +4255,7 @@ function WorktopEditor({
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-medium">
                 {item.kind === 'hob' ? 'Котлони' : 'Мивка'} · {formatMm(size.w)} × {formatMm(size.d)} мм
+                <span className="block text-xs font-normal text-[var(--color-muted-foreground)]">Слагането е {formatMm(item.kind === 'hob' ? hobMinutes : sinkMinutes)} мин, {item.kind === 'hob' ? 'самите котлони не са' : 'самата мивка не е'} в цената.</span>
               </p>
               <Button type="button" size="sm" variant="ghost" aria-label={item.kind === 'hob' ? 'Махни котлоните' : 'Махни мивката'} onClick={() => onItemRemove(item.id)}>
                 Махни
@@ -4170,6 +4457,7 @@ function HoodEditor({
   minutes,
   onPatch,
   onEvenDepths,
+  pipe,
 }: {
   params: Record<string, unknown>
   /** From the worktop to the hood. Null: there is no worktop under it. */
@@ -4182,6 +4470,8 @@ function HoodEditor({
   minutes: number
   onPatch: (patch: Partial<KitchenWallParams>) => void
   onEvenDepths: () => void
+  /** Where its pipe goes into the wall. */
+  pipe: ReactNode
 }) {
   const p = parseKitchenWallParams(params)
   const under = p.hasHood && p.hoodShape === 'round'
@@ -4245,10 +4535,11 @@ function HoodEditor({
           )}
           <p className="w-full text-xs text-[var(--color-muted-foreground)]">
             {p.hoodShape === 'rect'
-              ? `Отвор ${formatMm(p.hoodRectW)} × ${formatMm(p.hoodRectD)} мм в дъното${p.shelfCount > 0 ? ` и Ø${formatMm(p.hoodDiameter)} мм в рафтовете` : ''}`
-              : `Отвор Ø${formatMm(p.hoodDiameter)} мм в дъното${p.shelfCount > 0 ? ' и в рафтовете' : ''}`}
+              ? `Отвор ${formatMm(p.hoodRectW)} × ${formatMm(p.hoodRectD)} мм в дъното${p.shelfCount > 0 && !p.duct ? ` и Ø${formatMm(p.hoodDiameter)} мм в рафтовете` : ''}`
+              : `Отвор Ø${formatMm(p.hoodDiameter)} мм в дъното${p.shelfCount > 0 && !p.duct ? ' и в рафтовете' : ''}`}
             . Слагането е {formatMm(minutes)} мин, самият абсорбатор не е в цената.
           </p>
+          {pipe}
           {!hole && (
             <p className="w-full text-xs font-medium text-amber-600">Отворът не се събира в дъното. Намали го или увеличи шкафа.</p>
           )}
@@ -4259,6 +4550,76 @@ function HoodEditor({
           )}
         </>
       )}
+    </div>
+  )
+}
+
+/** The hole in the wall for the hood's pipe, and how the pipe gets to it. */
+function DuctEditor({
+  room,
+  vent,
+  plan,
+  turn,
+  own,
+  nameOf,
+  onPipe,
+}: {
+  room: RoomPlan
+  vent: RoomOpening | undefined
+  plan: DuctPlan | null
+  turn: RoomPiece['turn']
+  /** The pipe is this hood's: another one in the room has none. */
+  own: boolean
+  nameOf: (cabinetId: string) => string
+  onPipe: (to: { wall?: RoomWall; left?: number; up?: number } | null) => void
+}) {
+  if (!own) return null
+  if (!vent) {
+    return (
+      <Button type="button" size="sm" variant="outline" onClick={() => onPipe({})}>
+        Избери къде е тръбата на стената
+      </Button>
+    )
+  }
+  const { behind, left, right } = wallsAround(turn)
+  return (
+    <div className="w-full space-y-2 rounded-md border border-[var(--color-border)] p-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">Тръба на стената</p>
+        <Button type="button" size="sm" variant="ghost" aria-label="Махни тръбата" onClick={() => onPipe(null)}>
+          Махни
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Стена на тръбата">
+        {(
+          [
+            [left, 'Лявата стена'],
+            [behind, 'Зад шкафа'],
+            [right, 'Дясната стена'],
+          ] as const
+        ).map(([wall, label]) => (
+          <Button key={wall} type="button" size="sm" variant={vent.wall === wall ? 'default' : 'outline'} aria-pressed={vent.wall === wall} onClick={() => vent.wall !== wall && onPipe({ wall })}>
+            {label}
+          </Button>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <StepSize label="От левия край на стената" value={Math.round(pipeFromLeft(room, vent))} onChange={(mm) => onPipe({ left: mm })} />
+        <StepSize label="От пода" value={Math.round(vent.sill + vent.height / 2)} onChange={(mm) => onPipe({ up: mm })} />
+      </div>
+      <p className="text-xs text-[var(--color-muted-foreground)]">Мери се до средата на тръбата, гледано с лице към стената.</p>
+      {plan?.problem ? (
+        <p className="rounded bg-amber-400/25 px-2 py-1 text-sm text-amber-800 dark:text-amber-200">{plan.problem}</p>
+      ) : (
+        <p className="text-sm">
+          {plan && plan.through.length > 0 ? `Въздуховодът минава през ${plan.through.map(nameOf).join(', ')}.` : 'Въздуховодът стига до тръбата.'} Дупките са в бележките на шкафовете.
+        </p>
+      )}
+      {plan?.warnings.map((text) => (
+        <p key={text} className="rounded bg-amber-400/25 px-2 py-1 text-sm text-amber-800 dark:text-amber-200">
+          {text}
+        </p>
+      ))}
     </div>
   )
 }

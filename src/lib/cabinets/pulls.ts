@@ -114,9 +114,9 @@ export function pullHardwareId(sku: Exclude<PullSku, 'none'>): string {
 }
 
 /** Price of one handle: Balkan Yug's own price, or the workshop's for the others. */
-export function pullPriceEur(sku: Exclude<PullSku, 'none'>, settings: { handleNormalEur: number; handleTaraEur: number }): number {
+export function pullPriceEur(sku: Exclude<PullSku, 'none'>, settings: { handleNormalEur: number; handleTaraEur: number; shopPricesEur?: Record<string, number> }): number {
   const balkan = balkanOf(sku)
-  if (balkan) return balkan.priceEur
+  if (balkan) return settings.shopPricesEur?.[`balkan-${balkan.code}`] ?? balkan.priceEur
   return taraPull(sku) ? settings.handleTaraEur : settings.handleNormalEur
 }
 

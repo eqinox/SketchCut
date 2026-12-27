@@ -2,6 +2,7 @@ import type { BoardFinish } from '@/lib/board-finishes'
 import { KRONOSPAN_BOARDS as BOARD_ROWS } from '@/data/kronospan-boards'
 import { KASTAMONU_BOARDS } from '@/data/kastamonu-boards'
 import { KRONOSPAN_COLORS } from '@/data/kronospan-color'
+import { worktopFinish } from '@/lib/worktop-decors'
 
 export interface KronospanSwatch {
   code: string
@@ -49,6 +50,10 @@ export interface KronospanBoard extends KronospanSwatch {
   sheetHeight?: number
   /** Product page at the shop. */
   url?: string
+  /** What the shop asked for it before. */
+  was?: number[]
+  /** The shop no longer sells it: it stays only where it is already chosen. */
+  gone?: boolean
 }
 
 export const KRONOSPAN_COLOR_COLLECTION: KronospanColor[] = KRONOSPAN_COLORS
@@ -64,11 +69,13 @@ export const KRONOSPAN_GROUP_ORDER = [
   'Други',
 ] as const
 
-/** Every board the app knows, of every brand: Kronospan first, then Kastamonu. */
-export const KRONOSPAN_BOARDS: KronospanBoard[] = [
+const ALL_BOARDS: KronospanBoard[] = [
   ...BOARD_ROWS.map((row) => ({ ...row, brand: 'kronospan' as const })),
   ...KASTAMONU_BOARDS.map((row) => ({ ...row })),
 ]
+
+/** Every board to choose from, of every brand: Kronospan first, then Kastamonu. */
+export const KRONOSPAN_BOARDS: KronospanBoard[] = ALL_BOARDS.filter((board) => !board.gone)
 
 /** A saved colour's name with its brand in front, so Kronospan and Kastamonu never look alike. */
 export function finishLabel(finish: { id: string; name: string }): string {
@@ -92,7 +99,7 @@ for (const color of KRONOSPAN_COLOR_COLLECTION) {
 }
 
 const boardsByCode = new Map<string, KronospanBoard[]>()
-for (const board of KRONOSPAN_BOARDS) {
+for (const board of ALL_BOARDS) {
   const rows = boardsByCode.get(board.code)
   if (rows) rows.push(board)
   else boardsByCode.set(board.code, [board])
@@ -120,13 +127,18 @@ export function kronospanFinishId(code: string): string {
 }
 
 export function kronospanBoardsFor(code: string | null | undefined): KronospanBoard[] {
-  if (!code) return []
-  return boardsByCode.get(code) ?? []
+  return boardsOf(code).filter((board) => !board.gone)
+}
+
+/** Those that are no longer sold too. */
+function boardsOf(code: string | null | undefined): KronospanBoard[] {
+  return (code && boardsByCode.get(code)) || []
 }
 
 /** The ordinary sheet for a decor: the lower price, and шагре or гладко when the prices match. */
 export function defaultKronospanBoard(code: string | null | undefined): KronospanBoard | undefined {
-  const rows = kronospanBoardsFor(code)
+  const sold = kronospanBoardsFor(code)
+  const rows = sold.length > 0 ? sold : boardsOf(code)
   if (rows.length === 0) return undefined
   // A board with no price in the shop comes last: it is not the cheap one, its price is unknown.
   const price = (board: KronospanBoard) => (board.priceEur > 0 ? board.priceEur : Number.POSITIVE_INFINITY)
@@ -137,13 +149,13 @@ export function kronospanBoardByFinishId(id: string): KronospanBoard | undefined
   if (id.startsWith('kast-')) {
     const split = id.slice('kast-'.length).match(/^(.*)-([A-Z0-9]{2,4})$/)
     if (!split) return defaultKronospanBoard(id.slice('kast-'.length))
-    return kronospanBoardsFor(split[1]).find((board) => board.brand === 'kastamonu' && board.surface === split[2])
+    return boardsOf(split[1]).find((board) => board.brand === 'kastamonu' && board.surface === split[2])
   }
   if (!id.startsWith('krono-')) return undefined
   const rest = id.slice('krono-'.length)
   const split = rest.match(/^(.*)-([A-Z]{2})$/)
   if (split) {
-    return kronospanBoardsFor(split[1]).find((board) => board.surface === split[2])
+    return boardsOf(split[1]).find((board) => board.surface === split[2])
   }
   return defaultKronospanBoard(rest)
 }
@@ -194,6 +206,29 @@ export function boardFinishFromSwatch(swatch: KronospanSwatch): BoardFinish {
   }
 }
 
+/** What a saved price of this board is today: a price the shop has changed moves with it, one typed in by the workshop stays. */
+export function shopBoardPrice(finishId: string, saved: number): number {
+  const board = kronospanBoardByFinishId(finishId)
+  return board && board.priceEur > 0 && board.was?.includes(saved) ? board.priceEur : saved
+}
+
+/** What a board was drawn in while its colour was not known. */
+const NO_COLOR = '#c4a574'
+
+/** The saved colours with today's prices, and with the picture and colour of those that had none when they were saved. */
+export function withShopBoards(rows: BoardFinish[]): BoardFinish[] {
+  let changed = false
+  const next = rows.map((row) => {
+    const board = kronospanBoardByFinishId(row.id)
+    const sheetPriceEur = shopBoardPrice(row.id, row.sheetPriceEur)
+    const bare = !row.image && board && (board.image || (row.color === NO_COLOR && board.color !== NO_COLOR))
+    if (sheetPriceEur === row.sheetPriceEur && !bare) return row
+    changed = true
+    return { ...row, sheetPriceEur, ...(bare ? { color: board.color, ...(board.image ? { image: board.image } : {}) } : {}) }
+  })
+  return changed ? next : rows
+}
+
 /** Keep an already added colour, including a price the workshop typed in. */
 export function withKronospanBoard(rows: BoardFinish[], board: KronospanBoard): BoardFinish[] {
   const id = kronospanBoardId(board)
@@ -209,11 +244,13 @@ export function withKronospanFinish(rows: BoardFinish[], swatch: KronospanSwatch
   return [...rows, boardFinishFromSwatch(swatch)]
 }
 
-/** A saved workshop colour, or a Kronospan sheet that is only chosen on the cabinet. */
+/** A saved workshop colour, a Kronospan sheet that is only chosen on the cabinet, or a worktop's decor. */
 export function resolveBoardFinish(rows: BoardFinish[], id: string | undefined): BoardFinish | undefined {
   if (!id) return undefined
   const saved = rows.find((row) => row.id === id)
   if (saved) return saved
+  const worktop = worktopFinish(id)
+  if (worktop) return worktop
   const board = kronospanBoardByFinishId(id)
   if (board) return boardFinishFromBoard(board)
   const swatch = kronospanSwatchByFinishId(id)

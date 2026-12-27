@@ -285,6 +285,15 @@ export interface AssemblyTimeSettings {
   /** Fitting the board between a cabinet and the wall (minutes). */
   installFillerMinutes: number
 
+  /** Fitting a sink in the worktop, with its tap (minutes). */
+  installSinkMinutes: number
+
+  /** Fitting a hob in the worktop (minutes). */
+  installHobMinutes: number
+
+  /** Fitting one board of the plinth to the legs (minutes). */
+  installKickMinutes: number
+
   /** An LED strip stuck under the back edge of one wall cabinet, with its cable (minutes). */
   installLedMinutes: number
 
@@ -412,6 +421,9 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installFridgeMinutes: 20,
   installFridgeInMinutes: 60,
   installFillerMinutes: 15,
+  installSinkMinutes: 30,
+  installHobMinutes: 30,
+  installKickMinutes: 10,
   installLedMinutes: 15,
   prepareWallSidesMinutes: 6,
   assembleWallCarcassMinutes: 10,
@@ -813,6 +825,9 @@ export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
     installFridgeMinutes: numPositive(src, 'installFridgeMinutes', d.installFridgeMinutes),
     installFridgeInMinutes: numPositive(src, 'installFridgeInMinutes', d.installFridgeInMinutes),
     installFillerMinutes: numPositive(src, 'installFillerMinutes', d.installFillerMinutes),
+    installSinkMinutes: numPositive(src, 'installSinkMinutes', d.installSinkMinutes),
+    installHobMinutes: numPositive(src, 'installHobMinutes', d.installHobMinutes),
+    installKickMinutes: numPositive(src, 'installKickMinutes', d.installKickMinutes),
     installLedMinutes: numPositive(src, 'installLedMinutes', d.installLedMinutes),
     prepareWallSidesMinutes: numPositive(src, 'prepareWallSidesMinutes', d.prepareWallSidesMinutes),
     assembleWallCarcassMinutes: numPositive(src, 'assembleWallCarcassMinutes', d.assembleWallCarcassMinutes),

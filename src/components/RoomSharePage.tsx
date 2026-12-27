@@ -27,6 +27,7 @@ import { formatEur } from '@/lib/cabinets'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { isWorktopType } from '@/lib/cabinets/worktop'
+import { isKickType } from '@/lib/cabinets/kick'
 import { isFridgeType } from '@/lib/cabinets/fridge'
 import { hasWallLed } from '@/lib/room-led'
 import { applyClientChoices, NO_CHOICES, sendClientChoices, type ClientChoices } from '@/lib/client-room'
@@ -156,7 +157,7 @@ function usesText(use: ColorUse): string {
 function usualHandle(cabinets: CabinetInstance[]): PullSku | null {
   const counts = new Map<PullSku, number>()
   for (const cabinet of cabinets) {
-    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId) || isFridgeType(cabinet.typeId)) continue
+    if (isCombinationType(cabinet.typeId) || isWorktopType(cabinet.typeId) || isFridgeType(cabinet.typeId) || isKickType(cabinet.typeId)) continue
     const sku = pullChoiceFrom(cabinet.params).skuFor('')
     counts.set(sku, (counts.get(sku) ?? 0) + 1)
   }
@@ -256,6 +257,8 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
       const eur = each.get(piece.cabinetId)
       if (eur == null) continue
       const cabinet = cabinets.find((row) => row.id === piece.cabinetId)
+      // No price yet, or it comes out of what is left of another worktop: „0 €“ would only confuse.
+      if (eur === 0 && cabinet && isWorktopType(cabinet.typeId)) continue
       // Only the kind of cabinet for the client („Нощно шкафче“), not its width.
       const name = cabinet ? (isCombinationType(cabinet.typeId) ? 'Комбинация' : (getCabinetType(cabinet.typeId)?.name ?? cabinet.name)) : ''
       // The client buys the fridge: this is only the price for putting it in place.

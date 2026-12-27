@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { newBoardFinish, type BoardFinish } from '@/lib/board-finishes'
+import { ShopChecks } from '@/components/ShopChecks'
 import { kronospanCodeFromFinish, withKronospanBoard, withKronospanFinish } from '@/lib/kronospan-color'
 import { KronospanColorGrid, KronospanCombinationRow } from '@/components/KronospanColors'
 import { prepareDecorPhoto } from '@/lib/finish-photo'
@@ -140,6 +141,9 @@ export function SettingsDialog({
   const [hingeSoftClose, setHingeSoftClose] = useState('')
   const [worktopPerM, setWorktopPerM] = useState('')
   const [splashPerM, setSplashPerM] = useState('')
+  const [billWholeWorktops, setBillWholeWorktops] = useState(true)
+  const [billWholeSplashes, setBillWholeSplashes] = useState(true)
+  const [billWholeKicks, setBillWholeKicks] = useState(true)
   const [hingeNormal, setHingeNormal] = useState('')
   const [useNormal, setUseNormal] = useState(false)
   const [smallScrew, setSmallScrew] = useState('')
@@ -154,6 +158,10 @@ export function SettingsDialog({
   const [washerFrontMinutes, setWasherFrontMinutes] = useState('')
   const [endLegMinutes, setEndLegMinutes] = useState('')
   const [fillerMinutes, setFillerMinutes] = useState('')
+  const [sinkMinutes, setSinkMinutes] = useState('')
+  const [hobMinutes, setHobMinutes] = useState('')
+  const [kickMinutes, setKickMinutes] = useState('')
+  const [waterStrip, setWaterStrip] = useState('')
   const [hoodMinutes, setHoodMinutes] = useState('')
   const [ovenMinutes, setOvenMinutes] = useState('')
   const [microwaveMinutes, setMicrowaveMinutes] = useState('')
@@ -267,6 +275,9 @@ export function SettingsDialog({
     setHingeSoftClose(String(s.hingeSoftCloseEur))
     setWorktopPerM(String(s.worktopEurPerM))
     setSplashPerM(String(s.splashEurPerM ?? 0))
+    setBillWholeWorktops(s.billWholeWorktops)
+    setBillWholeSplashes(s.billWholeSplashes)
+    setBillWholeKicks(s.billWholeKicks)
     setHingeNormal(String(s.hingeNormalEur))
     setUseNormal(s.useNormalHinge)
     setSmallScrew(String(s.smallScrew1000PackEur))
@@ -282,6 +293,7 @@ export function SettingsDialog({
     setMirrorSilicone(String(s.mirrorSiliconeEur))
     setLedStrip(String(s.ledStripEurPerM))
     setLedProfile(String(s.ledProfileEurPerM ?? 0))
+    setWaterStrip(String(s.waterStripEurPerM ?? 0))
     setLedDriver(String(s.ledDriverEur))
     setLedSwitch(String(s.ledSwitchEur))
     setClothesRailPrice(String(s.clothesRailEurPerM))
@@ -336,6 +348,9 @@ export function SettingsDialog({
     setFridgeMinutes(String(s.installFridgeMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeMinutes))
     setFridgeInMinutes(String(s.installFridgeInMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeInMinutes))
     setFillerMinutes(String(s.installFillerMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFillerMinutes))
+    setSinkMinutes(String(s.installSinkMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installSinkMinutes))
+    setHobMinutes(String(s.installHobMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHobMinutes))
+    setKickMinutes(String(s.installKickMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installKickMinutes))
     setLedMinutes(String(s.installLedMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes))
     setPrepareWallSides(String(s.prepareWallSidesMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes))
     setAssembleWallCarcass(String(s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes))
@@ -416,6 +431,10 @@ export function SettingsDialog({
       worktopEurPerM: Math.max(0, parseFloat(worktopPerM) || 0),
       splashEurPerM: Math.max(0, parseFloat(splashPerM) || 0),
       ...kitchenSizes(settings),
+      worktopPricesEur: settings.worktopPricesEur,
+      billWholeWorktops,
+      billWholeSplashes,
+      billWholeKicks,
       hingeNormalEur: parseFloat(hingeNormal) || DEFAULT_HARDWARE_SETTINGS.hingeNormalEur,
       useNormalHinge: useNormal,
       smallScrew1000PackEur: parseFloat(smallScrew) || DEFAULT_HARDWARE_SETTINGS.smallScrew1000PackEur,
@@ -431,6 +450,7 @@ export function SettingsDialog({
       mirrorSiliconeEur: Math.max(0, parseFloat(mirrorSilicone) || 0),
       ledStripEurPerM: Math.max(0, parseFloat(ledStrip) || 0),
       ledProfileEurPerM: Math.max(0, parseFloat(ledProfile) || 0),
+      waterStripEurPerM: Math.max(0, parseFloat(waterStrip) || 0),
       ledDriverEur: Math.max(0, parseFloat(ledDriver) || 0),
       ledSwitchEur: Math.max(0, parseFloat(ledSwitch) || 0),
       slidingHandleEurPerM: DEFAULT_HARDWARE_SETTINGS.slidingHandleEurPerM,
@@ -513,6 +533,9 @@ export function SettingsDialog({
       installFridgeMinutes: parseFloat(fridgeMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeMinutes,
       installFridgeInMinutes: parseFloat(fridgeInMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFridgeInMinutes,
       installFillerMinutes: parseFloat(fillerMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installFillerMinutes,
+      installSinkMinutes: parseFloat(sinkMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installSinkMinutes,
+      installHobMinutes: parseFloat(hobMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installHobMinutes,
+      installKickMinutes: parseFloat(kickMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installKickMinutes,
       installLedMinutes: parseFloat(ledMinutes) || DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes,
       prepareWallSidesMinutes: parseFloat(prepareWallSides) || DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes,
       assembleWallCarcassMinutes: parseFloat(assembleWallCarcass) || DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
@@ -638,7 +661,7 @@ export function SettingsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="prices" className="w-full">
+        <Tabs defaultValue="prices" className="w-full min-w-0">
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="prices">Цени</TabsTrigger>
             <TabsTrigger value="assembly-time">Време за изработка</TabsTrigger>
@@ -659,6 +682,27 @@ export function SettingsDialog({
               value={worktopPerM}
               onChange={(e) => setWorktopPerM(e.target.value)}
             />
+            <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+              Цената на метър е само за плот и гръб, които ги няма в G-Stroy. Другите са с цената от магазина и тя се сменя от самия плот.
+            </p>
+            <Label htmlFor="water-strip" className="mt-3">Водобран (€/м)</Label>
+            <Input id="water-strip" type="number" step="0.01" min="0" value={waterStrip} onChange={(e) => setWaterStrip(e.target.value)} />
+            <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={billWholeWorktops} onCheckedChange={(c) => setBillWholeWorktops(c === true)} />
+              <span>Цялата цена на плота, не само на частта</span>
+            </label>
+            <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={billWholeSplashes} onCheckedChange={(c) => setBillWholeSplashes(c === true)} />
+              <span>Цялата цена на гърба, не само на частта</span>
+            </label>
+            <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={billWholeKicks} onCheckedChange={(c) => setBillWholeKicks(c === true)} />
+              <span>Цялата цена на цокъла, не само на частта</span>
+            </label>
+          </div>
+          <div className="rounded-md border border-[var(--color-border)] p-4">
+            <h3 className="mb-3 font-medium">Цени от магазините</h3>
+            <ShopChecks />
           </div>
           <div className="rounded-md border border-[var(--color-border)] p-4">
             <h3 className="mb-3 font-medium">Панти</h3>
@@ -1422,7 +1466,7 @@ export function SettingsDialog({
           </div>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button className="flex-1" onClick={handleSave}>
             Запази настройките за цени
           </Button>
@@ -1671,6 +1715,21 @@ export function SettingsDialog({
                     <Label htmlFor="filler-minutes">Парче до стената (минути)</Label>
                     <Input id="filler-minutes" type="number" step="1" min="0" value={fillerMinutes} onChange={(e) => setFillerMinutes(e.target.value)} />
                     <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Нагласяване по стената и хващане за шкафа.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="sink-minutes">Мивка (минути)</Label>
+                    <Input id="sink-minutes" type="number" step="1" min="0" value={sinkMinutes} onChange={(e) => setSinkMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Изрязване на плота и слагане на мивката на клиента.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="hob-minutes">Котлони (минути)</Label>
+                    <Input id="hob-minutes" type="number" step="1" min="0" value={hobMinutes} onChange={(e) => setHobMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Изрязване на плота и слагане на котлоните на клиента.</p>
+                  </div>
+                  <div>
+                    <Label htmlFor="kick-minutes">Цокъл под долни шкафове (минути)</Label>
+                    <Input id="kick-minutes" type="number" step="1" min="0" value={kickMinutes} onChange={(e) => setKickMinutes(e.target.value)} />
+                    <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Слагане на едно парче към крачетата.</p>
                   </div>
                   <div>
                     <Label htmlFor="led-minutes">Лед под горен шкаф (минути)</Label>
@@ -2130,7 +2189,7 @@ export function SettingsDialog({
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button className="flex-1" onClick={handleSaveAssemblyTime}>
                 Запази настройките за време
               </Button>

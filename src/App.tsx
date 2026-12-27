@@ -35,7 +35,7 @@ import { subscribeAuth, saveProject, loadProjects, deleteProject, loadUserSettin
 import { saveDraft, readInitialDraft, setOpenProject, getOpenProject, type OpenProjectRef } from '@/lib/draft-storage'
 import { loadSettings, saveSettings, resetSettings, type HardwareSettings } from '@/lib/settings'
 import { ensurePackingSheets, finishById, type BoardFinish } from '@/lib/board-finishes'
-import { syncSheets } from '@/lib/sheet-sync'
+import { movedPricesNote, syncSheets } from '@/lib/sheet-sync'
 import { kronospanBoardByFinishId, resolveBoardFinish, withKronospanBoard } from '@/lib/kronospan-color'
 import { tryColor, type ColorStart } from '@/lib/project-colors'
 import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
@@ -103,11 +103,11 @@ function App() {
   const [projectSaving, setProjectSaving] = useState(false)
   const [projectSavedFlash, setProjectSavedFlash] = useState(false)
   // A short line at the bottom of the screen that says a save went through, or why it did not.
-  const [notice, setNotice] = useState<{ text: string; ok: boolean; id: number } | null>(null)
-  const say = useCallback((text: string, ok = true) => {
+  const [notice, setNotice] = useState<{ text: string; ok: boolean | 'news'; id: number } | null>(null)
+  const say = useCallback((text: string, ok: boolean | 'news' = true) => {
     const id = Date.now()
     setNotice({ text, ok, id })
-    window.setTimeout(() => setNotice((now) => (now?.id === id ? null : now)), ok ? 2500 : 6000)
+    window.setTimeout(() => setNotice((now) => (now?.id === id ? null : now)), ok === true ? 2500 : ok ? 9000 : 6000)
   }, [])
   // After „Обнови“: say whether a newer version came, and which one is running now.
   const [updating, setUpdating] = useState(false)
@@ -120,6 +120,13 @@ function App() {
     )
     return () => window.clearTimeout(timer)
   }, [say])
+  // The boards of the project left open cost something else since last time.
+  useEffect(() => {
+    const note = movedPricesNote(initialDraft.sheets)
+    if (!note) return
+    const timer = window.setTimeout(() => say(note, 'news'), 600)
+    return () => window.clearTimeout(timer)
+  }, [say, initialDraft])
   const projectBaseline = useRef<string | null>(null)
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([])
   const [dbError, setDbError] = useState<DbErrorDetails | null>(null)
@@ -165,7 +172,9 @@ function App() {
     setPackingResult(null)
     setChipVariants([])
     setHardboardResult(null)
-  }, [])
+    const note = movedPricesNote(project.sheets)
+    if (note) say(note, 'news')
+  }, [say])
 
   useEffect(() => {
     return subscribeAuth(setUser)
@@ -933,11 +942,11 @@ function App() {
           role="status"
           aria-live="polite"
           className={`fixed left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-md px-4 py-2 text-sm font-medium shadow-lg ${
-            notice.ok ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+            notice.ok === 'news' ? 'bg-amber-500 text-black' : notice.ok ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
           }`}
           style={{ bottom: 'calc(16px + env(safe-area-inset-bottom))' }}
         >
-          {notice.ok ? '✓ ' : '✕ '}
+          {notice.ok === 'news' ? '' : notice.ok ? '✓ ' : '✕ '}
           {notice.text}
         </div>
       )}
@@ -1080,7 +1089,9 @@ function App() {
           onResizeCabinet={handleResizeCabinet}
           onLayWorktops={handleLayWorktops}
           onWorktopPrice={(worktopEurPerM) => handleSaveSettings({ ...settings, worktopEurPerM })}
+          onWaterStripPrice={(waterStripEurPerM) => handleSaveSettings({ ...settings, waterStripEurPerM })}
           onSplashPrice={(splashEurPerM) => handleSaveSettings({ ...settings, splashEurPerM })}
+          onWorktopBilling={(patch) => handleSaveSettings({ ...settings, ...patch })}
           onLedProfilePrice={(ledProfileEurPerM) => handleSaveSettings({ ...settings, ledProfileEurPerM })}
           onKitchenSizes={(sizes) => {
             // Only for the next ones from the menu: nothing in the project changes.

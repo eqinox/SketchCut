@@ -26,7 +26,7 @@ import {
 import type { SavedProject } from '@/types'
 import { getClientEnv, getMissingClientEnvKeys } from '@/lib/env'
 import { formatFirebaseError } from '@/lib/firebase-errors'
-import { parseHardwareSettings, type HardwareSettings } from '@/lib/settings'
+import { parseHardwareSettings, withTodaysPrices, type HardwareSettings } from '@/lib/settings'
 import { parseAssemblyTimeSettings, type AssemblyTimeSettings } from '@/lib/assembly-time'
 
 let app: FirebaseApp | null = null
@@ -201,7 +201,7 @@ export async function loadUserSettings(
   if (!snap.exists()) return null
   const data = snap.data()
   return {
-    hardware: parseHardwareSettings(data.hardware),
+    hardware: withTodaysPrices(parseHardwareSettings(data.hardware)),
     assemblyTime: parseAssemblyTimeSettings(data.assemblyTime),
   }
 }

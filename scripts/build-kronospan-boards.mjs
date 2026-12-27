@@ -1,3 +1,4 @@
+// Старият начин. Сега всичко за плочите го прави scripts/fetch-gstroy-boards.mjs (всеки понеделник); този не го пускай.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
