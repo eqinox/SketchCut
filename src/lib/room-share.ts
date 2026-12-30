@@ -1,5 +1,6 @@
 import { parseBoardFinishes, type BoardFinish } from '@/lib/board-finishes'
 import { isCombinationType, parseCombination } from '@/lib/cabinets/compose'
+import { clientTotalEur } from '@/lib/cabinets/estimate'
 import { pricesByMetre } from '@/lib/cabinets/strip-stock'
 import { loadPublicShare, savePublicShare } from '@/lib/firebase'
 import { parseRoomPlan, type RoomPlan } from '@/lib/room'
@@ -33,6 +34,8 @@ export type ClientOptions = {
   showOffer?: boolean
   /** Each cabinet's price, written over it in the 3D room. */
   showCabinetPrices?: boolean
+  /** The final price goes up to a whole 10 €. Missing in older links: they keep the price the client has seen. */
+  roundTotal?: boolean
 }
 
 export const NO_CLIENT_PRICES: ClientOptions = { showPrice: false, showBoardPrice: false, showShoppingList: false, showOffer: false, showCabinetPrices: false }
@@ -177,7 +180,7 @@ export function buildRoomShare(
       quantity: Math.max(1, Math.round(cabinet.quantity || 1)),
     })),
     finishes: parseBoardFinishes(finishes.filter((finish) => finishIds.has(finish.id))),
-    client: { ...client },
+    client: { ...client, roundTotal: true },
     pricing,
     ...(client.showShoppingList && owner?.shoppingList ? { shopping: forClient(owner.shoppingList()) } : {}),
     ...offerFor(client, owner),
@@ -187,7 +190,7 @@ export function buildRoomShare(
 function offerFor(client: ClientOptions, owner?: OwnerPricing | null): { offer?: Offer } {
   if (!client.showOffer || !owner?.offer) return {}
   const offer = owner.offer()
-  return offer ? { offer: { ...offer, shopping: forClient(offer.shopping) } } : {}
+  return offer ? { offer: { ...offer, totalEur: clientTotalEur(offer.totalEur), shopping: forClient(offer.shopping) } } : {}
 }
 
 /** The client's copy of the list: no workshop notes (reserves, sizes, where it goes), only a mirror's edge. */
@@ -282,6 +285,7 @@ function parseClientOptions(raw: unknown): ClientOptions {
     showShoppingList: row.showShoppingList === true,
     showOffer: row.showOffer === true,
     showCabinetPrices: row.showCabinetPrices === true,
+    roundTotal: row.roundTotal === true,
   }
 }
 

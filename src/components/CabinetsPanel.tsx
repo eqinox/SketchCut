@@ -669,7 +669,7 @@ export function CabinetsPanel({
               </div>
             </div>
           )}
-          {breakdown && <PriceBreakdownView breakdown={breakdown} />}
+          {breakdown && <PriceBreakdownView breakdown={breakdown} forClient />}
           {onPrintShoppingList && (
             <div className="flex flex-wrap items-center gap-3">
               <Button

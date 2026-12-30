@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { formatEur, type PriceBreakdown } from '@/lib/cabinets'
+import { clientTotalEur } from '@/lib/cabinets/estimate'
 import { cn } from '@/lib/utils'
 
 function money(value: number | null): string {
@@ -81,12 +82,15 @@ export function PriceBreakdownView({
   className,
   showSummary = true,
   defaultOpen = false,
+  forClient = false,
 }: {
   breakdown: PriceBreakdown
   className?: string
   /** Compact totals row + toggle. When false, always show the tables. */
   showSummary?: boolean
   defaultOpen?: boolean
+  /** The whole project: says the rounded price the client gets too. */
+  forClient?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const compact = breakdown.sections.filter((s) => s.id !== 'cabinets')
@@ -125,6 +129,11 @@ export function PriceBreakdownView({
           <span>
             Обща цена: <strong>{formatEur(breakdown.totalEur)}</strong>
           </span>
+          {forClient && (
+            <span title="Закръглена нагоре до 10 €. Така излиза в линка и в офертата за клиента.">
+              Клиентът вижда: <strong>{formatEur(clientTotalEur(breakdown.totalEur), 0)}</strong>
+            </span>
+          )}
           <span title="Капарото е цената на материалите: плочи, кант, фазер и фурнитура. Без труда.">
             Капаро (само материали): <strong>{formatEur(breakdown.depositEur)}</strong>
           </span>

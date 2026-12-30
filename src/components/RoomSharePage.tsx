@@ -24,6 +24,7 @@ import { RoomPhoto } from '@/components/RoomPhoto'
 import { SheetBar } from '@/components/ui/sheet-bar'
 import { sheetForFinish, type BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
+import { clientTotalEur } from '@/lib/cabinets/estimate'
 import { pullChoiceFrom, type PullSku } from '@/lib/cabinets/pulls'
 import { isCombinationType } from '@/lib/cabinets/compose'
 import { isWorktopType } from '@/lib/cabinets/worktop'
@@ -166,9 +167,10 @@ function usualHandle(cabinets: CabinetInstance[]): PullSku | null {
   return best
 }
 
-function priceFor(list: CabinetInstance[], pricing: RoomShare['pricing']): number | null {
+function priceFor(list: CabinetInstance[], pricing: RoomShare['pricing'], round: boolean): number | null {
   if (!pricing?.hardware || !pricing.assemblyTime) return null
-  return projectPriceEur(list, pricing.sheets, { hardware: pricing.hardware, assemblyTime: pricing.assemblyTime }, pricing.dailyRateEur ?? 0)
+  const exact = projectPriceEur(list, pricing.sheets, { hardware: pricing.hardware, assemblyTime: pricing.assemblyTime }, pricing.dailyRateEur ?? 0)
+  return exact != null && round ? clientTotalEur(exact) : exact
 }
 
 /** Whether this browser has already been asked to try colours on this link. */
@@ -235,8 +237,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const pricing = share.pricing
   const canPrice = share.client.showPrice && !!pricing?.hardware && !!pricing.assemblyTime
   const showBoardPrice = share.client.showBoardPrice && !!pricing
-  const basePrice = useMemo(() => priceFor(base, canPrice ? pricing : undefined), [base, canPrice, pricing])
-  const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined), [cabinets, canPrice, pricing])
+  // The final price is a whole 10 €, so it goes without cents.
+  const round = share.client.roundTotal === true
+  const totalText = (eur: number) => formatEur(eur, round ? 0 : 2)
+  const basePrice = useMemo(() => priceFor(base, canPrice ? pricing : undefined, round), [base, canPrice, pricing, round])
+  const price = useMemo(() => priceFor(cabinets, canPrice ? pricing : undefined, round), [cabinets, canPrice, pricing, round])
   // Each cabinet's price for one copy, its share of the final price, over it in the 3D room, when the workshop allows it.
   const canCabinetPrice = share.client.showCabinetPrices === true && !!pricing?.hardware && !!pricing.assemblyTime
   const cabinetPrices = useMemo(() => {
@@ -480,13 +485,13 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   const priceBox = canPrice && (
     <div className="pointer-events-auto rounded-xl bg-white/90 px-3 py-1.5 text-right text-neutral-900 shadow-lg">
       <p className="text-[11px] leading-tight text-neutral-600">Цена</p>
-      <p className="text-base font-semibold tabular-nums leading-tight">{price != null ? formatEur(price) : '—'}</p>
+      <p className="text-base font-semibold tabular-nums leading-tight">{price != null ? totalText(price) : '—'}</p>
       {diff != null && Math.abs(diff) > 0.005 && basePrice != null && (
         <p className="text-[11px] leading-tight text-neutral-600">
-          беше {formatEur(basePrice)} ·{' '}
+          беше {totalText(basePrice)} ·{' '}
           <span className={diff > 0 ? 'text-red-600' : 'text-emerald-700'}>
             {diff > 0 ? '+' : '−'}
-            {formatEur(Math.abs(diff))}
+            {totalText(Math.abs(diff))}
           </span>
         </p>
       )}
@@ -607,7 +612,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
   )
 
   const variantRow = (id: string | null, name: string, finishIds: string[], list: CabinetInstance[]) => {
-    const rowPrice = canPrice ? priceFor(list, pricing) : null
+    const rowPrice = canPrice ? priceFor(list, pricing, round) : null
     const chosen = choices.variant === id
     return (
       <button
@@ -627,7 +632,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-medium">{name}</span>
-          {rowPrice != null && <span className="block text-xs text-neutral-600 tabular-nums">{formatEur(rowPrice)}</span>}
+          {rowPrice != null && <span className="block text-xs text-neutral-600 tabular-nums">{totalText(rowPrice)}</span>}
         </span>
         {chosen && <span className="text-xs">✓</span>}
       </button>
@@ -828,7 +833,7 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
                     <li>Дръжки: {choices.handle ? pullName(choices.handle) : 'както са в проекта'}</li>
                     {choices.hinges && <li>Панти: {choices.hinges === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
                     {choices.slides && <li>Водачи: {choices.slides === 'soft' ? 'с плавно прибиране' : 'обикновени'}</li>}
-                    {canPrice && price != null && <li>Цена: {formatEur(price)}</li>}
+                    {canPrice && price != null && <li>Цена: {totalText(price)}</li>}
                   </ul>
                   <label className="block text-sm">
                     Вашето име

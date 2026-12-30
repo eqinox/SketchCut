@@ -351,6 +351,13 @@ export function shownCabinetPriceEur(exactEur: number, quantity = 1): number {
   return Math.ceil(cents / (CABINET_PRICE_STEP_EUR * 100)) * CABINET_PRICE_STEP_EUR * copies
 }
 
+/** The final price the client sees goes up to the next whole 10 € (1504.80 → 1510). */
+export const CLIENT_TOTAL_STEP_EUR = 10
+
+export function clientTotalEur(exactEur: number): number {
+  return Math.ceil(Math.round(exactEur * 100) / (CLIENT_TOTAL_STEP_EUR * 100)) * CLIENT_TOTAL_STEP_EUR
+}
+
 export function formatEur(value: number, fractionDigits = 2): string {
   return new Intl.NumberFormat('bg-BG', {
     style: 'currency',
