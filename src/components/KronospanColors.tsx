@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Hint } from '@/components/ui/texts'
 import type { BoardFinish } from '@/lib/board-finishes'
 import {
   BOARD_BRANDS,
@@ -142,11 +143,11 @@ export function KronospanColorGrid({
           </button>
         ))}
       </div>
-      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+      <Hint className="mt-1">
         Kronospan от G-Stroy и Kastamonu от Asko, плоча 2800×2070×18. Цената е за тази плоча. Повърхността е до името.
         „?“ в ъгъла: няма цена в магазина, питаш и я въвеждаш.
         {note ? ` ${note}` : ''}
-      </p>
+      </Hint>
       {KRONOSPAN_GROUP_ORDER.map((group) => {
         const rows = brands
           .map((item) => ({ brand: item, items: swatches.filter((swatch) => swatch.group === group && (swatch as KronospanBoard).brand === item.id) }))

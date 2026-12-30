@@ -183,7 +183,13 @@ export async function loadClientReplies(userId: string): Promise<{ id: string; d
 
 export async function deleteClientReply(userId: string, id: string): Promise<void> {
   await ensureAuthReady(userId)
-  await deleteDoc(doc(requireDb(), 'users', userId, 'replies', id))
+  // Without a connection it would wait for ever and say nothing.
+  await Promise.race([
+    deleteDoc(doc(requireDb(), 'users', userId, 'replies', id)),
+    new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('Няма връзка. Провери интернета и опитай пак.')), 20000),
+    ),
+  ])
 }
 
 export async function loadPublicShare(id: string): Promise<Record<string, unknown> | null> {

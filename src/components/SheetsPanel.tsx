@@ -1,10 +1,12 @@
 import { GripVertical, Plus, Trash2 } from 'lucide-react'
 import { FoldTitle } from '@/components/PhoneFold'
+import { Hint } from '@/components/ui/texts'
 import { usePhoneFold } from '@/lib/phone-fold'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { ButtonChoice } from '@/components/ui/choice'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import { LabeledInput } from '@/components/ui/labeled-input'
 import type { BoardKind, CabinetInstance, Part, Sheet } from '@/types'
 import { resolveBoardFinish } from '@/lib/kronospan-color'
 import type { BoardFinish } from '@/lib/board-finishes'
@@ -37,6 +39,8 @@ interface SheetsPanelProps {
   /** The cabinets, to name parts Ш1, Ш2… */
   cabinets?: CabinetInstance[]
 }
+
+const KINDS = (['chipboard', 'hardboard'] as const).map((kind) => [kind, boardKindLabel(kind)] as const)
 
 /** "Ш1: Страница ×2, Дъно · Ш2: Врата ×2" — what is cut from one board. */
 function usedFor(sheet: Sheet, parts: Part[], cabinets: CabinetInstance[]): string {
@@ -156,14 +160,21 @@ export function SheetsPanel({
   const hasHardboard = sheets.some((s) => sheetKind(s) === 'hardboard')
 
   const fold = usePhoneFold('sheets')
+  const fields = [
+    { id: 'sheet-width', label: 'Дължина', value: width, set: setWidth },
+    { id: 'sheet-height', label: 'Ширина', value: height, set: setHeight },
+    { id: 'sheet-qty', label: 'Брой', value: quantity, set: setQuantity },
+    { id: 'sheet-price', label: 'Цена €/плоча', value: price, set: setPrice, inputMode: 'decimal' as const, min: 0, step: 0.01 },
+  ]
+
   return (
     <div className="flex h-full flex-col gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-card)] p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
           <FoldTitle fold={fold}>Плочи</FoldTitle>
-          <p className="text-xs text-[var(--color-muted-foreground)]">
+          <Hint>
             Първо дължината по фладера, после широчината · ПДЧ и фазер отделно
-          </p>
+          </Hint>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
           <Button
@@ -190,67 +201,22 @@ export function SheetsPanel({
       </div>
       <div className={fold.body}>
 
-      <div className="flex gap-2">
-        {(['chipboard', 'hardboard'] as const).map((k) => (
-          <Button
-            key={k}
-            type="button"
-            size="sm"
-            variant={kind === k ? 'default' : 'outline'}
-            onClick={() => applyKind(k)}
-          >
-            {boardKindLabel(k)}
-          </Button>
-        ))}
-      </div>
+      <ButtonChoice className="gap-2" label="Вид плоча" again value={kind} options={KINDS} onPick={applyKind} />
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div>
-          <Label htmlFor="sheet-width">Дължина</Label>
-          <Input
-            id="sheet-width"
+        {fields.map(({ id, label, value, set, ...rest }) => (
+          <LabeledInput
+            key={id}
+            id={id}
+            label={label}
             type="number"
             inputMode="numeric"
-            value={width}
-            onChange={(e) => setWidth(e.target.value)}
+            {...rest}
+            value={value}
+            onChange={(event) => set(event.target.value)}
             onKeyDown={handleKeyDown}
           />
-        </div>
-        <div>
-          <Label htmlFor="sheet-height">Ширина</Label>
-          <Input
-            id="sheet-height"
-            type="number"
-            inputMode="numeric"
-            value={height}
-            onChange={(e) => setHeight(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
-        <div>
-          <Label htmlFor="sheet-qty">Брой</Label>
-          <Input
-            id="sheet-qty"
-            type="number"
-            inputMode="numeric"
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
-        <div>
-          <Label htmlFor="sheet-price">Цена €/плоча</Label>
-          <Input
-            id="sheet-price"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step={0.01}
-            value={price}
-            onChange={(e) => setPrice(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
+        ))}
       </div>
 
       <label className="flex items-center gap-2 text-sm">
@@ -335,18 +301,18 @@ export function SheetsPanel({
                 </Button>
               </div>
               {parts.length > 0 && (
-                <p className="basis-full text-xs text-[var(--color-muted-foreground)]">
+                <Hint className="basis-full">
                   {usedFor(sheet, parts, cabinets) ? `За: ${usedFor(sheet, parts, cabinets)}` : 'Нищо не се реже от тази плоча.'}
-                </p>
+                </Hint>
               )}
             </div>
           ))
         )}
       </div>
 
-      <p className="text-xs text-[var(--color-muted-foreground)]">
+      <Hint>
         Общо: {totalAvailable} плочи · Диск: 3 мм
-      </p>
+      </Hint>
       </div>
     </div>
   )

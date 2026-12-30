@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
 import { FoldTitle } from '@/components/PhoneFold'
+import { Hint } from '@/components/ui/texts'
 import { usePhoneFold } from '@/lib/phone-fold'
 import { GripVertical, Plus, RotateCw, Trash2 } from 'lucide-react'
 import { DraftNumber } from '@/components/DraftNumber'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { ButtonChoice } from '@/components/ui/choice'
+import { LabeledInput } from '@/components/ui/labeled-input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import type { Part, Sheet } from '@/types'
@@ -19,6 +21,10 @@ import { reorderItems } from '@/lib/reorder'
 import { groupParts } from '@/lib/part-groups'
 import { kronospanCodeFromFinish } from '@/lib/kronospan-color'
 
+const COMBINE_MODES = [
+  ['name', 'Еднакво име и размер'],
+  ['size', 'Само еднакъв размер'],
+] as const
 const COMBINED_KEY = 'sketchcut:parts-combined'
 
 /** Off, by name and size ('1'), or by size alone ('size'). */
@@ -117,12 +123,16 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
     focusAndSelect(widthRef)
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent, field: 'width' | 'height' | 'quantity') => {
+  const fields = [
+    { id: 'part-width', label: 'Дължина', ref: widthRef, value: width, set: setWidth },
+    { id: 'part-height', label: 'Ширина', ref: heightRef, value: height, set: setHeight },
+    { id: 'part-qty', label: 'Брой', ref: quantityRef, value: quantity, set: setQuantity },
+  ]
+
+  const handleKeyDown = (e: React.KeyboardEvent, field: number) => {
     if (e.key === 'Tab' && !e.shiftKey) {
       e.preventDefault()
-      if (field === 'width') focusAndSelect(heightRef)
-      else if (field === 'height') focusAndSelect(quantityRef)
-      else focusAndSelect(widthRef)
+      focusAndSelect([widthRef, heightRef, quantityRef][(field + 1) % 3]!)
     }
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -216,9 +226,9 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
       <div className="flex items-start justify-between gap-2">
         <div>
           <FoldTitle fold={fold}>Детайли</FoldTitle>
-          <p className="text-xs text-[var(--color-muted-foreground)]">
+          <Hint>
             Първо дължината по фладера, после широчината · Tab · Enter · влачи
-          </p>
+          </Hint>
         </div>
         <Button
           type="button"
@@ -235,64 +245,32 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
       <div className={fold.body}>
 
       <div className="grid grid-cols-3 gap-2">
-        <div>
-          <Label htmlFor="part-width">Дължина</Label>
-          <Input
-            id="part-width"
-            ref={widthRef}
+        {fields.map(({ id, label, ref, value, set }, index) => (
+          <LabeledInput
+            key={id}
+            id={id}
+            label={label}
+            ref={ref}
             type="number"
             inputMode="numeric"
-            value={width}
-            onChange={(e) => setWidth(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onKeyDown={(e) => handleKeyDown(e, 'width')}
+            value={value}
+            onChange={(event) => set(event.target.value)}
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => handleKeyDown(event, index)}
           />
-        </div>
-        <div>
-          <Label htmlFor="part-height">Ширина</Label>
-          <Input
-            id="part-height"
-            ref={heightRef}
-            type="number"
-            inputMode="numeric"
-            value={height}
-            onChange={(e) => setHeight(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onKeyDown={(e) => handleKeyDown(e, 'height')}
-          />
-        </div>
-        <div>
-          <Label htmlFor="part-qty">Брой</Label>
-          <Input
-            id="part-qty"
-            ref={quantityRef}
-            type="number"
-            inputMode="numeric"
-            value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
-            onFocus={(e) => e.currentTarget.select()}
-            onKeyDown={(e) => handleKeyDown(e, 'quantity')}
-          />
-        </div>
+        ))}
       </div>
 
       <div className="flex flex-col gap-1">
         <Label>Цвят на детайла</Label>
         {projectFinishes.length > 0 && (
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Цветове от проекта">
-            {projectFinishes.map((id) => (
-              <Button
-                key={id || 'plain'}
-                type="button"
-                size="sm"
-                variant={finishChoice === id ? 'default' : 'outline'}
-                aria-pressed={finishChoice === id}
-                onClick={() => chooseFinish(id)}
-              >
-                {finishLabel(finishes, id || undefined)}
-              </Button>
-            ))}
-          </div>
+          <ButtonChoice
+            label="Цветове от проекта"
+            again
+            value={finishChoice ?? undefined}
+            options={projectFinishes.map((id) => [id, finishLabel(finishes, id || undefined)] as const)}
+            onPick={chooseFinish}
+          />
         )}
         <KronospanFinishSelect
           ariaLabel="Цвят на детайла"
@@ -345,37 +323,18 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
         </div>
       )}
       {parts.length > 0 && combined && (
-        <div className="-mt-2 flex flex-wrap gap-2" role="group" aria-label="Как да се обединяват">
-          <Button
-            type="button"
-            size="sm"
-            variant={combineMode === 'name' ? 'default' : 'outline'}
-            aria-pressed={combineMode === 'name'}
-            onClick={() => setCombined('name')}
-          >
-            Еднакво име и размер
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={combineMode === 'size' ? 'default' : 'outline'}
-            aria-pressed={combineMode === 'size'}
-            onClick={() => setCombined('size')}
-          >
-            Само еднакъв размер
-          </Button>
-        </div>
+        <ButtonChoice className="-mt-2 gap-2" label="Как да се обединяват" value={combineMode} options={COMBINE_MODES} onPick={setCombined} />
       )}
 
       <div className="flex-1 overflow-y-auto">
         {parts.length > 0 && combined ? (
           <>
-            <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
+            <Hint className="mb-2">
               {combineMode === 'size'
                 ? 'Еднакъв размер и плоча на един ред, каквото и да е името (дъно и рафт с един размер са заедно), с общата бройка от всички шкафове.'
                 : 'Еднакво име, размер и плоча на един ред, с общата бройка от всички шкафове.'}{' '}
               Кошчето трие целия ред. За да смениш размер, изключи обединяването.
-            </p>
+            </Hint>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[var(--color-border)] text-left text-xs text-[var(--color-muted-foreground)]">
@@ -463,30 +422,16 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
                       <span className="block truncate text-[10px]">{finishLabel(finishes, part.finishId)}</span>
                     ) : null}
                   </td>
-                  <td className="py-2 pr-1">
-                    <DraftNumber
-                      className="h-7 w-[4.5rem]"
-                      inputMode="numeric"
-                      value={part.width}
-                      onCommit={(n) => updatePart(part.id, 'width', Math.round(n))}
-                    />
-                  </td>
-                  <td className="py-2 pr-1">
-                    <DraftNumber
-                      className="h-7 w-[4.5rem]"
-                      inputMode="numeric"
-                      value={part.height}
-                      onCommit={(n) => updatePart(part.id, 'height', Math.round(n))}
-                    />
-                  </td>
-                  <td className="py-2 pr-1">
-                    <DraftNumber
-                      className="h-7 w-14"
-                      inputMode="numeric"
-                      value={part.quantity}
-                      onCommit={(n) => updatePart(part.id, 'quantity', Math.round(n))}
-                    />
-                  </td>
+                  {(['width', 'height', 'quantity'] as const).map((name) => (
+                    <td key={name} className="py-2 pr-1">
+                      <DraftNumber
+                        className={name === 'quantity' ? 'h-7 w-14' : 'h-7 w-[4.5rem]'}
+                        inputMode="numeric"
+                        value={part[name]}
+                        onCommit={(n) => updatePart(part.id, name, Math.round(n))}
+                      />
+                    </td>
+                  ))}
                   <td className="py-2 pr-1">
                     {(() => {
                       // Cut from a board without grain it looks the same either way, so it always turns.
@@ -528,9 +473,9 @@ export function PartsPanel({ parts, onChange, onClear, sheets = [], finishes = [
         )}
       </div>
 
-      <p className="text-xs text-[var(--color-muted-foreground)]">
+      <Hint>
         Общо: {parts.reduce((s, p) => s + p.quantity, 0)} бр.
-      </p>
+      </Hint>
       <Dialog open={pendingDelete !== null} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>

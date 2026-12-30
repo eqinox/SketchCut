@@ -385,6 +385,8 @@ export function stretchSide(room: RoomPlan, piece: Standing, side: Side, by: num
 
 /** A gap this wide between two base cabinets is for an appliance: the worktop goes over it. */
 const APPLIANCE_GAP_MM = 650
+/** A base cabinet this much lower than the others is for something that stands on it, a cooker. */
+export const LOW_CABINET_MM = 150
 
 export type WorktopRun = {
   /** The room pieces it lies on. */
@@ -422,8 +424,10 @@ export function worktopRuns(room: RoomPlan, bases: Standing[], others: Standing[
         const gap = piece[along] - from
         if (gap < -2 || gap > APPLIANCE_GAP_MM) return false
         if (Math.abs(backOf(last) - backOf(piece)) > 30 || Math.abs(last.lift + last.h - top) > 1) return false
-        // Something taller in the gap (a tall cabinet) ends the worktop there.
+        // Something taller in the gap (a tall cabinet) ends the worktop there. A low cabinet too: what stands on it needs the place.
         const between = { x: last.x, y: last.y, w: last.w, d: last.d, [along]: from, [len]: gap }
+        const ends = (base: Standing) => base.lift + base.h > top + 1 || base.lift + base.h <= top - LOW_CABINET_MM
+        if (gap >= 2 && bases.some((base) => ends(base) && !isFree(between, { ...between, lift: 0, h: top }, [base]))) return false
         return gap < 2 || isFree(between, { ...between, lift: top, h: 38 }, others)
       })
       if (row) row.push(piece)

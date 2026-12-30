@@ -1,3 +1,4 @@
+import { asRecord } from '../saved-fields'
 export type CabinetPartColorKey = 'bottom' | 'side' | 'rail' | 'shelf' | 'leg'
 
 export interface CabinetPartColors {
@@ -42,9 +43,7 @@ export function parseHexColor(value: unknown, fallback: string): string {
 
 export function parsePartColors(raw: unknown): CabinetPartColors {
   const src =
-    raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {}
+    asRecord(raw)
   return {
     bottom: parseHexColor(src.bottom, DEFAULT_PART_COLORS.bottom),
     side: parseHexColor(src.side, DEFAULT_PART_COLORS.side),

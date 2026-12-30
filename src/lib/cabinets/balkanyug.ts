@@ -87,6 +87,7 @@ export function balkanFinish(color: string): { color: string; metalness: number;
   if (/злат|месинг|жълт/.test(c)) return { color: '#c9a24a', metalness: 1, roughness: 0.3 }
   if (/крем/.test(c)) return { color: '#efe6d0', metalness: 0, roughness: 0.4 }
   if (/бял|бяло|албифрин|бежов/.test(c)) return { color: '#f1efea', metalness: 0, roughness: 0.4 }
+  if (/бреза|дъб/.test(c)) return { color: '#d8bf97', metalness: 0, roughness: 0.55 }
   if (/кафяв|череша|венге|орех/.test(c)) return { color: '#5a3b26', metalness: 0, roughness: 0.55 }
   return { color: '#c5c8ce', metalness: 1, roughness: 0.3 }
 }

@@ -1,3 +1,4 @@
+import { Hint } from '@/components/ui/texts'
 import type { EdgeBandingSides, Part, PartEdgeBanding } from '@/types'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -37,64 +38,16 @@ function EdgePreview({
     const gap = thickness === 2 ? 2 : 1
     const strokeW = thickness === 2 ? 1.2 : 0.6
 
-    if (sides.top) {
+    for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+      if (!sides[side]) continue
+      const lies = side === 'top' || side === 'bottom'
+      // How far from the start of its side the line is: near it for the top and the left.
+      const across = side === 'top' || side === 'left' ? 2 + offset : (lies ? boxH : boxW) - 2 - offset
       for (let i = 0; i < lineCount; i++) {
-        lines.push(
-          <line
-            key={`top-${thickness}-${i}`}
-            x1={4 + i * gap}
-            y1={2 + offset}
-            x2={boxW - 4 - i * gap}
-            y2={2 + offset}
-            stroke="#60a5fa"
-            strokeWidth={strokeW}
-          />,
-        )
-      }
-    }
-    if (sides.bottom) {
-      for (let i = 0; i < lineCount; i++) {
-        lines.push(
-          <line
-            key={`bottom-${thickness}-${i}`}
-            x1={4 + i * gap}
-            y1={boxH - 2 - offset}
-            x2={boxW - 4 - i * gap}
-            y2={boxH - 2 - offset}
-            stroke="#60a5fa"
-            strokeWidth={strokeW}
-          />,
-        )
-      }
-    }
-    if (sides.left) {
-      for (let i = 0; i < lineCount; i++) {
-        lines.push(
-          <line
-            key={`left-${thickness}-${i}`}
-            x1={2 + offset}
-            y1={4 + i * gap}
-            x2={2 + offset}
-            y2={boxH - 4 - i * gap}
-            stroke="#60a5fa"
-            strokeWidth={strokeW}
-          />,
-        )
-      }
-    }
-    if (sides.right) {
-      for (let i = 0; i < lineCount; i++) {
-        lines.push(
-          <line
-            key={`right-${thickness}-${i}`}
-            x1={boxW - 2 - offset}
-            y1={4 + i * gap}
-            x2={boxW - 2 - offset}
-            y2={boxH - 4 - i * gap}
-            stroke="#60a5fa"
-            strokeWidth={strokeW}
-          />,
-        )
+        const from = 4 + i * gap
+        const to = (lies ? boxW : boxH) - 4 - i * gap
+        const ends = lies ? { x1: from, y1: across, x2: to, y2: across } : { x1: across, y1: from, x2: across, y2: to }
+        lines.push(<line key={`${side}-${thickness}-${i}`} {...ends} stroke="#60a5fa" strokeWidth={strokeW} />)
       }
     }
     return lines
@@ -117,6 +70,13 @@ function EdgePreview({
   )
 }
 
+const SIDES = [
+  ['left', 'Шир. Л'],
+  ['right', 'Шир. Д'],
+  ['top', 'Дълж. Г'],
+  ['bottom', 'Дълж. Д'],
+] as const
+
 function EdgeRow({
   label,
   sides,
@@ -133,38 +93,12 @@ function EdgeRow({
       <td className="py-2 pr-2 text-xs text-[var(--color-muted-foreground)]">{label}</td>
       <td className="py-2">
         <div className="flex justify-center gap-4">
-          <label className="flex items-center gap-1.5 text-xs">
-            <Checkbox
-              id={`${prefix}-left`}
-              checked={sides.left}
-              onCheckedChange={(c) => onToggle('left', c === true)}
-            />
-            <span>Шир. Л</span>
-          </label>
-          <label className="flex items-center gap-1.5 text-xs">
-            <Checkbox
-              id={`${prefix}-right`}
-              checked={sides.right}
-              onCheckedChange={(c) => onToggle('right', c === true)}
-            />
-            <span>Шир. Д</span>
-          </label>
-          <label className="flex items-center gap-1.5 text-xs">
-            <Checkbox
-              id={`${prefix}-top`}
-              checked={sides.top}
-              onCheckedChange={(c) => onToggle('top', c === true)}
-            />
-            <span>Дълж. Г</span>
-          </label>
-          <label className="flex items-center gap-1.5 text-xs">
-            <Checkbox
-              id={`${prefix}-bottom`}
-              checked={sides.bottom}
-              onCheckedChange={(c) => onToggle('bottom', c === true)}
-            />
-            <span>Дълж. Д</span>
-          </label>
+          {SIDES.map(([side, name]) => (
+            <label key={side} className="flex items-center gap-1.5 text-xs">
+              <Checkbox id={`${prefix}-${side}`} checked={sides[side]} onCheckedChange={(state) => onToggle(side, state === true)} />
+              <span>{name}</span>
+            </label>
+          ))}
         </div>
       </td>
     </tr>
@@ -224,9 +158,9 @@ export function EdgeBandingDialog({
                       {part.label !== `${part.width}×${part.height}` ? `${part.label} · ` : ''}
                       {part.width} × {part.height} мм
                     </p>
-                    <p className="text-xs text-[var(--color-muted-foreground)]">
+                    <Hint>
                       × {part.quantity} бр.
-                    </p>
+                    </Hint>
                   </div>
                 </div>
 

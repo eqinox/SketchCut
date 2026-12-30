@@ -1,10 +1,16 @@
 import { useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
 import { KronospanColorGrid, KronospanFinishSelect } from '@/components/KronospanColors'
 import { WorktopColors } from '@/components/WorktopColors'
+import { OpenButton, Segmented } from '@/components/ui/choice'
+import { Hint } from '@/components/ui/texts'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { kronospanBoardId, kronospanCodeFromFinish, resolveBoardFinish } from '@/lib/kronospan-color'
 import { SPLASH_KINDS, WORKTOP_KINDS } from '@/lib/worktop-decors'
+
+const PANELS_OR_BOARDS = [
+  [false, 'Готови гърбове'],
+  [true, 'Цветовете на плочите'],
+] as const
 
 /** One colour with its name; „Смени“ opens the list of colours. It stays open, to try one after another. */
 export function ColorRow({
@@ -62,29 +68,21 @@ export function ColorRow({
         </span>
         <div className="min-w-0 flex-1">
           <p className="font-medium">{label}</p>
-          <p className="text-xs text-[var(--color-muted-foreground)]">{mixed ? 'Различни цветове' : value ? (finish?.name ?? value) : plain}</p>
+          <Hint>{mixed ? 'Различни цветове' : value ? (finish?.name ?? value) : plain}</Hint>
         </div>
-        <Button type="button" size="sm" variant={open ? 'default' : 'outline'} aria-expanded={open} aria-label={`Смени: ${label}`} onClick={() => setWas(open ? null : value)}>
-          {open ? 'Затвори' : 'Смени'}
-        </Button>
+        <OpenButton open={open} label={`Смени: ${label}`} onClick={() => setWas(open ? null : value)} />
       </div>
       {open && (
         <div className="mt-2 flex flex-col gap-2">
-          {plainNote && was === '' && <p className="text-xs text-[var(--color-muted-foreground)]">{plainNote}</p>}
+          {plainNote && was === '' && <Hint>{plainNote}</Hint>}
           {from === 'panels' && (
-            <div className="flex overflow-hidden rounded-md border border-[var(--color-border)]" role="group" aria-label={`От какво: ${label}`}>
-              {[false, true].map((of) => (
-                <button
-                  key={String(of)}
-                  type="button"
-                  aria-pressed={boards === of}
-                  className={`flex-1 px-2 py-1.5 text-xs ${boards === of ? 'bg-[var(--color-primary)] text-[var(--color-primary-foreground)]' : 'hover:bg-[var(--color-muted)]'}`}
-                  onClick={() => setBoards(of)}
-                >
-                  {of ? 'Цветовете на плочите' : 'Готови гърбове'}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              label={`От какво: ${label}`}
+              value={boards}
+              options={PANELS_OR_BOARDS}
+              onPick={setBoards}
+              partClassName="px-2 py-1.5 text-xs"
+            />
           )}
           {boards ? (
             <>

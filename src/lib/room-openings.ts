@@ -25,6 +25,9 @@ export const FIXTURE_SIZE: Record<FixtureKind, { span: number; height: number }>
 /** How high it usually goes, to the bottom of the plate. */
 const FIXTURE_SILL: Record<FixtureKind, number> = { socket: 260, socket2: 260, socket3: 260, switch: 1060, vent: 2100 }
 
+/** The opening that is still being drawn: seen on the plan, not in the room yet. */
+export const DRAFT_OPENING_ID = '__draft__'
+
 export interface RoomOpening {
   id: string
   kind: RoomOpeningKind
@@ -218,7 +221,7 @@ export type BumpBox = {
 
 export function bumpBoxes(room: Pick<RoomBox, 'width' | 'depth'>, openings: RoomOpening[]): BumpBox[] {
   return openings.flatMap((o): BumpBox[] => {
-    if (o.kind !== 'bump' || o.id === '__draft__') return []
+    if (o.kind !== 'bump' || o.id === DRAFT_OPENING_ID) return []
     const z0 = o.sill
     const z1 = o.sill + o.height
     const a0 = o.along
@@ -561,4 +564,50 @@ export function parseOpenings(raw: unknown): RoomOpening[] | undefined {
     })
   }
   return out
+}
+
+/** The room with one window, door, socket… changed. */
+export function withOpening(room: RoomBox, openings: RoomOpening[], id: string, part: Partial<RoomOpening>): RoomOpening[] {
+  return openings.map((opening) => (opening.id === id ? clampOpening(room, { ...opening, ...part }) : opening))
+}
+
+export const WALL_CHOICES = (['front', 'back', 'left', 'right'] as const).map((wall) => [wall, WALL_NAME[wall]] as const)
+export const SASH_CHOICES = [
+  [1, 'единичен'],
+  [2, 'двоен'],
+] as const
+export const HANDLE_CHOICES = [
+  ['left', 'отляво'],
+  ['right', 'отдясно'],
+] as const
+
+type OpeningSize = 'pattern' | 'start' | 'end' | 'sill' | 'top' | 'width' | 'height' | 'depth' | 'sections'
+
+/** The sizes of a window, door, socket… that can be typed: what each is called, how much it is and what it changes. In the order asked for; those it does not have are left out. */
+export function openingSizes(room: RoomBox, opening: RoomOpening, openings: RoomOpening[], order: readonly OpeningSize[]) {
+  const { kind, wall, along, span, sill, height } = opening
+  // Measured from a bump when one stands between it and the wall end.
+  const lim = wallLimits(room, opening, openings)
+  const free = !isFixture(kind)
+  type Row = { label: string; value: number; change: (value: number) => Partial<RoomOpening> }
+  const rows: Record<OpeningSize, Row | false> = {
+    pattern: !!opening.image && { label: 'Шарката през (мм)', value: opening.imageSize ?? 1000, change: (imageSize) => ({ imageSize }) },
+    start: { label: limitStartLabel(wall, lim.startBump), value: along - lim.start, change: (gap) => ({ along: lim.start + gap }) },
+    end: { label: limitEndLabel(wall, lim.endBump), value: lim.end - along - span, change: (gap) => ({ along: lim.end - span - gap }) },
+    sill: kind !== 'door' && { label: 'От пода', value: sill, change: (up) => ({ sill: up }) },
+    top: {
+      label: 'До тавана',
+      value: openingTop(room, opening),
+      change: (top) => (kind === 'door' ? { height: room.height - top } : { sill: room.height - height - top }),
+    },
+    width: free && { label: 'Широчина', value: span, change: (wide) => ({ span: wide }) },
+    height: free && { label: 'Височина', value: height, change: (high) => ({ height: high }) },
+    depth: (kind === 'niche' || kind === 'bump') && { label: kind === 'niche' ? 'Дълбочина' : 'Колко излиза', value: opening.depth, change: (depth) => ({ depth }) },
+    sections: kind === 'radiator' && {
+      label: 'Брой секции',
+      value: Math.max(1, Math.round(span / RADIATOR_SECTION)),
+      change: (count) => ({ span: Math.max(1, Math.round(count)) * RADIATOR_SECTION }),
+    },
+  }
+  return order.flatMap((size) => rows[size] || [])
 }

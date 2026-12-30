@@ -2,6 +2,7 @@
  * Assembly time calculation settings and functions.
  * All time values are in minutes unless otherwise specified.
  */
+import { asRecord, readSaved } from './saved-fields'
 import { appendSpokenHours, formatMinutes } from '@/lib/cabinets/estimate'
 import { formatMm } from '@/lib/utils'
 import {
@@ -294,6 +295,9 @@ export interface AssemblyTimeSettings {
   /** Fitting one board of the plinth to the legs (minutes). */
   installKickMinutes: number
 
+  /** Fitting one piece of the water strip on the worktop, with its corners and caps (minutes). */
+  installStripMinutes: number
+
   /** An LED strip stuck under the back edge of one wall cabinet, with its cable (minutes). */
   installLedMinutes: number
 
@@ -424,6 +428,7 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
   installSinkMinutes: 30,
   installHobMinutes: 30,
   installKickMinutes: 10,
+  installStripMinutes: 10,
   installLedMinutes: 15,
   prepareWallSidesMinutes: 6,
   assembleWallCarcassMinutes: 10,
@@ -476,16 +481,6 @@ export const DEFAULT_ASSEMBLY_TIME_SETTINGS: AssemblyTimeSettings = {
 }
 
 const ASSEMBLY_TIME_SETTINGS_KEY = 'sketchcut-assembly-time-settings'
-
-function numPositive(src: Record<string, unknown>, key: string, fallback: number): number {
-  const v = src[key]
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback
-}
-
-function numMm(src: Record<string, unknown>, key: string, fallback: number): number {
-  const v = src[key]
-  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : fallback
-}
 
 /**
  * First item at `firstMinutes`, each extra item at `extraMinutes`.
@@ -743,166 +738,36 @@ export function replaceShelfPinMarking(steps: AssemblyStep[], next: AssemblyStep
   return [...rest.slice(0, at), ...kept, ...rest.slice(at)]
 }
 
-/** Old inverted pair was small=6 / deep=5; a missing deep field with small=6 is the pre-split default. */
-function parseDrawerGuideMinutes(
-  src: Record<string, unknown>,
-  d: AssemblyTimeSettings,
-): Pick<AssemblyTimeSettings, 'installDrawerGuidesMinutes' | 'installDrawerGuidesDeepMinutes'> {
-  const hasDeep = typeof src.installDrawerGuidesDeepMinutes === 'number' && Number.isFinite(src.installDrawerGuidesDeepMinutes)
-  const small = numPositive(src, 'installDrawerGuidesMinutes', d.installDrawerGuidesMinutes)
-  const deep = numPositive(src, 'installDrawerGuidesDeepMinutes', d.installDrawerGuidesDeepMinutes)
-  if ((small === 6 && deep === 5) || (!hasDeep && small === 6)) {
-    return {
-      installDrawerGuidesMinutes: d.installDrawerGuidesMinutes,
-      installDrawerGuidesDeepMinutes: d.installDrawerGuidesDeepMinutes,
-    }
-  }
-  return {
-    installDrawerGuidesMinutes: small,
-    installDrawerGuidesDeepMinutes: deep,
-  }
-}
+/** What the sizes were in an older version: whoever still has exactly these never chose them. */
+const OLD_SIZE_LIMITS = { width: [400, 600], depth: [350, 500] }
 
-function parseAxisLimits(
-  src: Record<string, unknown>,
-  smallKey: string,
-  mediumKey: string,
-  fallbackSmall: number,
-  fallbackMedium: number,
-  previousDefaultSmall: number,
-  previousDefaultMedium: number,
-) {
-  const storedSmall = src[smallKey]
-  const storedMedium = src[mediumKey]
-  const hasStored =
-    typeof storedSmall === 'number' &&
-    Number.isFinite(storedSmall) &&
-    storedSmall > 0 &&
-    typeof storedMedium === 'number' &&
-    Number.isFinite(storedMedium) &&
-    storedMedium > 0
-  if (
-    hasStored &&
-    Math.round(storedSmall as number) === previousDefaultSmall &&
-    Math.round(storedMedium as number) === previousDefaultMedium
-  ) {
-    return normalizeAxisLimits(fallbackSmall, fallbackMedium)
-  }
-  return normalizeAxisLimits(
-    numMm(src, smallKey, fallbackSmall),
-    numMm(src, mediumKey, fallbackMedium),
-  )
-}
-
-function parseEdgeBandingSettings(raw: unknown): EdgeBandingTimeSettings {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-  const d = DEFAULT_ASSEMBLY_TIME_SETTINGS.edgeBanding
-  return {
-    thinEdgeUpTo50cm: numPositive(src, 'thinEdgeUpTo50cm', d.thinEdgeUpTo50cm),
-    thinEdgeUpTo100cm: numPositive(src, 'thinEdgeUpTo100cm', d.thinEdgeUpTo100cm),
-    thinEdgeUpTo150cm: numPositive(src, 'thinEdgeUpTo150cm', d.thinEdgeUpTo150cm),
-    thinEdgeAdditionalPer50cm: numPositive(src, 'thinEdgeAdditionalPer50cm', d.thinEdgeAdditionalPer50cm),
-  }
+function readAxisLimits(saved: AssemblyTimeSettings, axis: 'width' | 'height' | 'depth') {
+  const small = `${axis}SmallMaxMm` as const
+  const medium = `${axis}MediumMaxMm` as const
+  const old = axis === 'height' ? [] : OLD_SIZE_LIMITS[axis]
+  const from = saved[small] === old[0] && saved[medium] === old[1] ? DEFAULT_ASSEMBLY_TIME_SETTINGS : saved
+  const limits = normalizeAxisLimits(from[small], from[medium])
+  return { [small]: limits.smallMaxMm, [medium]: limits.mediumMaxMm }
 }
 
 export function parseAssemblyTimeSettings(raw: unknown): AssemblyTimeSettings {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const src = asRecord(raw)
   const d = DEFAULT_ASSEMBLY_TIME_SETTINGS
-  const width = parseAxisLimits(src, 'widthSmallMaxMm', 'widthMediumMaxMm', d.widthSmallMaxMm, d.widthMediumMaxMm, 400, 600)
-  const height = normalizeAxisLimits(numMm(src, 'heightSmallMaxMm', d.heightSmallMaxMm), numMm(src, 'heightMediumMaxMm', d.heightMediumMaxMm))
-  const depth = parseAxisLimits(src, 'depthSmallMaxMm', 'depthMediumMaxMm', d.depthSmallMaxMm, d.depthMediumMaxMm, 350, 500)
+  const saved = readSaved(src, d)
+  // Old inverted pair was small=6 / deep=5; a missing deep field with small=6 is the pre-split default.
+  const hasDeep = Number.isFinite(src.installDrawerGuidesDeepMinutes)
+  const isOldGuides = saved.installDrawerGuidesMinutes === 6 && (!hasDeep || saved.installDrawerGuidesDeepMinutes === 5)
+  const guides = isOldGuides ? d : saved
   return {
-    edgeBanding: parseEdgeBandingSettings(src.edgeBanding),
-    installLegsMinutes: numPositive(src, 'installLegsMinutes', d.installLegsMinutes),
-    assembleTopRailsMinutes: numPositive(src, 'assembleTopRailsMinutes', d.assembleTopRailsMinutes),
-    installFrontFasciaMinutes: numPositive(src, 'installFrontFasciaMinutes', d.installFrontFasciaMinutes),
-    installBottlePulloutMinutes: numPositive(src, 'installBottlePulloutMinutes', d.installBottlePulloutMinutes),
-    installDishwasherFrontMinutes: numPositive(src, 'installDishwasherFrontMinutes', d.installDishwasherFrontMinutes),
-    installEndLegMinutes: numPositive(src, 'installEndLegMinutes', d.installEndLegMinutes),
-    installHoodMinutes: numPositive(src, 'installHoodMinutes', d.installHoodMinutes),
-    installOvenMinutes: numPositive(src, 'installOvenMinutes', d.installOvenMinutes),
-    installMicrowaveMinutes: numPositive(src, 'installMicrowaveMinutes', d.installMicrowaveMinutes),
-    installFridgeMinutes: numPositive(src, 'installFridgeMinutes', d.installFridgeMinutes),
-    installFridgeInMinutes: numPositive(src, 'installFridgeInMinutes', d.installFridgeInMinutes),
-    installFillerMinutes: numPositive(src, 'installFillerMinutes', d.installFillerMinutes),
-    installSinkMinutes: numPositive(src, 'installSinkMinutes', d.installSinkMinutes),
-    installHobMinutes: numPositive(src, 'installHobMinutes', d.installHobMinutes),
-    installKickMinutes: numPositive(src, 'installKickMinutes', d.installKickMinutes),
-    installLedMinutes: numPositive(src, 'installLedMinutes', d.installLedMinutes),
-    prepareWallSidesMinutes: numPositive(src, 'prepareWallSidesMinutes', d.prepareWallSidesMinutes),
-    assembleWallCarcassMinutes: numPositive(src, 'assembleWallCarcassMinutes', d.assembleWallCarcassMinutes),
-    shelfPinDeepMinDepthMm: numMm(src, 'shelfPinDeepMinDepthMm', d.shelfPinDeepMinDepthMm),
-    backSmallMinutes: numPositive(src, 'backSmallMinutes', d.backSmallMinutes),
-    backLargeMinutes: numPositive(src, 'backLargeMinutes', d.backLargeMinutes),
-    backNailSeconds: numPositive(src, 'backNailSeconds', d.backNailSeconds),
-    backJointNailSeconds: numPositive(src, 'backJointNailSeconds', d.backJointNailSeconds),
-    plinthSmallMinutes: numPositive(src, 'plinthSmallMinutes', d.plinthSmallMinutes),
-    plinthMediumMinutes: numPositive(src, 'plinthMediumMinutes', d.plinthMediumMinutes),
-    plinthLargeMinutes: numPositive(src, 'plinthLargeMinutes', d.plinthLargeMinutes),
-    sidesToBottomSmallMinutes: numPositive(src, 'sidesToBottomSmallMinutes', d.sidesToBottomSmallMinutes),
-    sidesToBottomMediumMinutes: numPositive(src, 'sidesToBottomMediumMinutes', d.sidesToBottomMediumMinutes),
-    sidesToBottomLargeMinutes: numPositive(src, 'sidesToBottomLargeMinutes', d.sidesToBottomLargeMinutes),
-    topSmallMinutes: numPositive(src, 'topSmallMinutes', d.topSmallMinutes),
-    topMediumMinutes: numPositive(src, 'topMediumMinutes', d.topMediumMinutes),
-    topLargeMinutes: numPositive(src, 'topLargeMinutes', d.topLargeMinutes),
-    topCornersSmallMinutes: numPositive(src, 'topCornersSmallMinutes', d.topCornersSmallMinutes),
-    topCornersMediumMinutes: numPositive(src, 'topCornersMediumMinutes', d.topCornersMediumMinutes),
-    topCornersLargeMinutes: numPositive(src, 'topCornersLargeMinutes', d.topCornersLargeMinutes),
-    clothesRailConsoleMinutes: numPositive(src, 'clothesRailConsoleMinutes', d.clothesRailConsoleMinutes),
-    clothesRailCutMinutes: numPositive(src, 'clothesRailCutMinutes', d.clothesRailCutMinutes),
-    clothesRailInstallMinutes: numPositive(src, 'clothesRailInstallMinutes', d.clothesRailInstallMinutes),
-    ...parseDrawerGuideMinutes(src, d),
-    installDrawerGuidesSoftMinutes: numPositive(src, 'installDrawerGuidesSoftMinutes', d.installDrawerGuidesSoftMinutes),
-    drawerGuideDeepMinHeightMm: numMm(src, 'drawerGuideDeepMinHeightMm', d.drawerGuideDeepMinHeightMm),
-    softCloseGrooveFirstPairMinutes: numPositive(src, 'softCloseGrooveFirstPairMinutes', d.softCloseGrooveFirstPairMinutes),
-    softCloseGrooveExtraPairMinutes: numPositive(src, 'softCloseGrooveExtraPairMinutes', d.softCloseGrooveExtraPairMinutes),
-    assembleDrawerBoxMinutes: numPositive(src, 'assembleDrawerBoxMinutes', d.assembleDrawerBoxMinutes),
-    attachDrawerBackMinutes: numPositive(src, 'attachDrawerBackMinutes', d.attachDrawerBackMinutes),
+    ...saved,
+    edgeBanding: readSaved(asRecord(src.edgeBanding), d.edgeBanding),
+    installDrawerGuidesMinutes: guides.installDrawerGuidesMinutes,
+    installDrawerGuidesDeepMinutes: guides.installDrawerGuidesDeepMinutes,
     // 4 was the old default; the workshop's time is 3.
-    attachDrawerRunnersMinutes: (() => {
-      const value = numPositive(src, 'attachDrawerRunnersMinutes', d.attachDrawerRunnersMinutes)
-      return value === 4 ? d.attachDrawerRunnersMinutes : value
-    })(),
-    installDrawerFrontMinutes: numPositive(src, 'installDrawerFrontMinutes', d.installDrawerFrontMinutes),
-    frontEdgeTakeSmallMinutes: numPositive(src, 'frontEdgeTakeSmallMinutes', d.frontEdgeTakeSmallMinutes),
-    frontEdgeTakeTallMinutes: numPositive(src, 'frontEdgeTakeTallMinutes', d.frontEdgeTakeTallMinutes),
-    installDoorSmallMinutes: numPositive(src, 'installDoorSmallMinutes', d.installDoorSmallMinutes),
-    installDoorTallMinutes: numPositive(src, 'installDoorTallMinutes', d.installDoorTallMinutes),
-    tallDoorRouterMinutes: numPositive(src, 'tallDoorRouterMinutes', d.tallDoorRouterMinutes),
-    tallDoorMinHeightMm: numMm(src, 'tallDoorMinHeightMm', d.tallDoorMinHeightMm),
-    installUpperTrackMinutes: numPositive(src, 'installUpperTrackMinutes', d.installUpperTrackMinutes),
-    installLowerTrackMinutes: numPositive(src, 'installLowerTrackMinutes', d.installLowerTrackMinutes),
-    installSlidingDoorHardwareMinutes: numPositive(
-      src,
-      'installSlidingDoorHardwareMinutes',
-      d.installSlidingDoorHardwareMinutes,
-    ),
-    partitionLineMinutes: numPositive(src, 'partitionLineMinutes', d.partitionLineMinutes),
-    partitionInstallMinutes: numPositive(src, 'partitionInstallMinutes', d.partitionInstallMinutes),
-    fixedShelfLineMinutes: numPositive(src, 'fixedShelfLineMinutes', d.fixedShelfLineMinutes),
-    partitionDetailMarkSmallMinutes: numPositive(
-      src,
-      'partitionDetailMarkSmallMinutes',
-      d.partitionDetailMarkSmallMinutes,
-    ),
-    partitionDetailMarkMediumMinutes: numPositive(
-      src,
-      'partitionDetailMarkMediumMinutes',
-      d.partitionDetailMarkMediumMinutes,
-    ),
-    partitionDetailMarkLargeMinutes: numPositive(
-      src,
-      'partitionDetailMarkLargeMinutes',
-      d.partitionDetailMarkLargeMinutes,
-    ),
-    widthSmallMaxMm: width.smallMaxMm,
-    widthMediumMaxMm: width.mediumMaxMm,
-    heightSmallMaxMm: height.smallMaxMm,
-    heightMediumMaxMm: height.mediumMaxMm,
-    depthSmallMaxMm: depth.smallMaxMm,
-    depthMediumMaxMm: depth.mediumMaxMm,
-    backLargeMinHeightMm: numMm(src, 'backLargeMinHeightMm', d.backLargeMinHeightMm),
-    backLargeMinWidthMm: numMm(src, 'backLargeMinWidthMm', d.backLargeMinWidthMm),
+    attachDrawerRunnersMinutes: saved.attachDrawerRunnersMinutes === 4 ? d.attachDrawerRunnersMinutes : saved.attachDrawerRunnersMinutes,
+    ...readAxisLimits(saved, 'width'),
+    ...readAxisLimits(saved, 'height'),
+    ...readAxisLimits(saved, 'depth'),
   }
 }
 
@@ -1116,6 +981,21 @@ export interface AssemblyPanelInput {
   highlightColor?: string
 }
 
+/** One and many. */
+const THINGS = {
+  shelf: ['рафт', 'рафта'],
+  page: ['страница', 'страници'],
+  rail: ['лост', 'лоста'],
+  drawer: ['чекмедже', 'чекмеджета'],
+  door: ['врата', 'врати'],
+  front: ['чело', 'чела'],
+  track: ['релса', 'релси'],
+  leg: ['крак', 'крака'],
+  hood: ['абсорбатор', 'абсорбатора'],
+  strip: ['лента', 'ленти'],
+  mechanism: ['механизъм', 'механизма'],
+} as const
+
 function pushStep(steps: AssemblyStep[], step: AssemblyStep): void {
   if (!(step.minutes > 0)) return
   steps.push({ ...step, minutes: Math.round(step.minutes * 10) / 10 })
@@ -1230,7 +1110,12 @@ export function collectCabinetAssembly(input: {
   skipEdgeFinishing?: boolean
 }): { steps: AssemblyStep[]; minutes: number } {
   const s = input.settings
+  /** A time from the settings; the usual one when they were saved before it was there. */
+  const timeOf = <K extends keyof AssemblyTimeSettings>(name: K) => s[name] ?? DEFAULT_ASSEMBLY_TIME_SETTINGS[name]
   const steps: AssemblyStep[] = []
+  /** The same work on each of `n` things. */
+  const perPiece = (n: number, thing: keyof typeof THINGS, id: string, label: string, minutesEach: number, hint?: string) =>
+    pushStep(steps, { id, label, minutes: minutesEach * n, quantity: n, unitOne: THINGS[thing][0], unitMany: THINGS[thing][1], ...(hint ? { hint } : {}) })
   const classified = classifyCabinetSize(
     { width: input.width, height: input.height, depth: input.depth },
     s,
@@ -1240,13 +1125,13 @@ export function collectCabinetAssembly(input: {
   const partitions = Math.max(0, input.partitionCount ?? 0)
   const fixedN = Math.max(0, input.fixedShelfCount ?? 0)
   const railN = input.clothesRailCount ?? (input.hasClothesRail ? 1 : 0)
-  const markPerFace = s.partitionLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionLineMinutes
-  const fixedMarkPer = s.fixedShelfLineMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.fixedShelfLineMinutes
+  const markPerFace = timeOf('partitionLineMinutes')
+  const fixedMarkPer = timeOf('fixedShelfLineMinutes')
   const detailMarkPer = pickTier(
     tier,
-    s.partitionDetailMarkSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkSmallMinutes,
-    s.partitionDetailMarkMediumMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkMediumMinutes,
-    s.partitionDetailMarkLargeMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionDetailMarkLargeMinutes,
+    timeOf('partitionDetailMarkSmallMinutes'),
+    timeOf('partitionDetailMarkMediumMinutes'),
+    timeOf('partitionDetailMarkLargeMinutes'),
   )
   const sizeWord = OVERALL_TIER_BG[tier]
   const topCaption = markTopCaption(input)
@@ -1436,13 +1321,13 @@ export function collectCabinetAssembly(input: {
     pushStep(steps, {
       id: 'prepare-wall-sides',
       label: 'Приготвяне на страниците за сглобяване',
-      minutes: s.prepareWallSidesMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.prepareWallSidesMinutes,
+      minutes: timeOf('prepareWallSidesMinutes'),
       hint: 'горен шкаф — двете страници',
     })
     pushStep(steps, {
       id: 'wall-carcass',
       label: 'Сглобяване на страниците с плота и дъното',
-      minutes: s.assembleWallCarcassMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.assembleWallCarcassMinutes,
+      minutes: timeOf('assembleWallCarcassMinutes'),
       hint: 'горен шкаф — плотът и дъното между страниците',
     })
   } else if (!input.dishwasher) {
@@ -1477,7 +1362,7 @@ export function collectCabinetAssembly(input: {
     pushStep(steps, {
       id: 'front-fascia',
       label: n === 1 ? 'Сглобяване на бленда надолу' : `Сглобяване на бленди надолу (${n} колони)`,
-      minutes: (s.installFrontFasciaMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installFrontFasciaMinutes) * n,
+      minutes: (timeOf('installFrontFasciaMinutes')) * n,
       quantity: n,
       unitOne: 'бленда',
       unitMany: 'бленди',
@@ -1493,13 +1378,13 @@ export function collectCabinetAssembly(input: {
       minutes: pickTier(
         tier,
         corners
-          ? (s.topCornersSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.topCornersSmallMinutes)
+          ? (timeOf('topCornersSmallMinutes'))
           : s.topSmallMinutes,
         corners
-          ? (s.topCornersMediumMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.topCornersMediumMinutes)
+          ? (timeOf('topCornersMediumMinutes'))
           : s.topMediumMinutes,
         corners
-          ? (s.topCornersLargeMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.topCornersLargeMinutes)
+          ? (timeOf('topCornersLargeMinutes'))
           : s.topLargeMinutes,
       ),
       hint: corners ? `${size} · ъгълчета отвътре` : size,
@@ -1542,65 +1427,38 @@ export function collectCabinetAssembly(input: {
     const where = swap
       ? `по една страница на масата (над ${BENCH_TWO_SIDES_MAX_DEPTH_MM / 10} см дълбок и над ${BENCH_TWO_SIDES_MAX_HEIGHT_MM / 10} см висок)`
       : 'двете страници заедно на масата'
-    pushExact(steps, {
-      id: 'shelf-pins-dent',
-      label: 'Рафтоносачи: център с шило и чук',
-      minutes: (SHELF_PIN_DENT_SECONDS * n) / 60,
-      quantity: n,
-      unitOne: 'рафт',
-      unitMany: 'рафта',
-      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_DENT_SECONDS)} = ${secText(SHELF_PIN_DENT_SECONDS * n)}`,
-      hint: `4 рафтоносача на рафт · ${where}`,
-    })
-    pushExact(steps, {
-      id: 'shelf-pins-drill',
-      label: 'Рафтоносачи: пробиване с бургия 4,5',
-      minutes: (SHELF_PIN_DRILL_SECONDS * n) / 60,
-      quantity: n,
-      unitOne: 'рафт',
-      unitMany: 'рафта',
-      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_DRILL_SECONDS)} = ${secText(SHELF_PIN_DRILL_SECONDS * n)}`,
-      hint: '4 дупки на рафт',
-    })
-    pushExact(steps, {
-      id: 'shelf-pins',
-      label: 'Набиване на рафтоносачите с чук',
-      minutes: (SHELF_PIN_KNOCK_SECONDS * n) / 60,
-      quantity: n,
-      unitOne: 'рафт',
-      unitMany: 'рафта',
-      calc: `${shelfQty(n)} × ${secText(SHELF_PIN_KNOCK_SECONDS)} = ${secText(SHELF_PIN_KNOCK_SECONDS * n)}`,
-      hint: '4 рафтоносача на рафт',
-    })
+    const onPins = (id: string, label: string, seconds: number, hint: string) =>
+      pushExact(steps, {
+        id,
+        label,
+        minutes: (seconds * n) / 60,
+        quantity: n,
+        unitOne: 'рафт',
+        unitMany: 'рафта',
+        calc: `${shelfQty(n)} × ${secText(seconds)} = ${secText(seconds * n)}`,
+        hint,
+      })
+    onPins('shelf-pins-dent', 'Рафтоносачи: център с шило и чук', SHELF_PIN_DENT_SECONDS, `4 рафтоносача на рафт · ${where}`)
+    onPins('shelf-pins-drill', 'Рафтоносачи: пробиване с бургия 4,5', SHELF_PIN_DRILL_SECONDS, '4 дупки на рафт')
+    onPins('shelf-pins', 'Набиване на рафтоносачите с чук', SHELF_PIN_KNOCK_SECONDS, '4 рафтоносача на рафт')
   }
 
-  if ((input.fixedShelfCount ?? 0) > 0) {
-    const n = input.fixedShelfCount ?? 0
-    const per = pickTier(tier, s.topSmallMinutes, s.topMediumMinutes, s.topLargeMinutes)
-    pushStep(steps, {
-      id: 'fixed-shelf',
-      label: n === 1 ? 'Сглобяване на фиксиран рафт към страниците' : 'Сглобяване на фиксирани рафтове към страниците',
-      minutes: per * n,
-      quantity: n,
-      unitOne: 'рафт',
-      unitMany: 'рафта',
-      hint: 'винтове 5×60 през страниците',
-    })
-  }
-
-  if ((input.partitionCount ?? 0) > 0) {
-    const n = input.partitionCount ?? 0
-    const per = s.partitionInstallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.partitionInstallMinutes
-    pushStep(steps, {
-      id: 'partition',
-      label: n === 1 ? 'Сглобяване на разделителна страница' : 'Сглобяване на разделителни страници',
-      minutes: per * n,
-      quantity: n,
-      unitOne: 'страница',
-      unitMany: 'страници',
-      hint: 'сяда на дъното и под плота, винтове 5×60',
-    })
-  }
+  perPiece(
+    fixedN,
+    'shelf',
+    'fixed-shelf',
+    fixedN === 1 ? 'Сглобяване на фиксиран рафт към страниците' : 'Сглобяване на фиксирани рафтове към страниците',
+    pickTier(tier, s.topSmallMinutes, s.topMediumMinutes, s.topLargeMinutes),
+    'винтове 5×60 през страниците',
+  )
+  perPiece(
+    partitions,
+    'page',
+    'partition',
+    partitions === 1 ? 'Сглобяване на разделителна страница' : 'Сглобяване на разделителни страници',
+    timeOf('partitionInstallMinutes'),
+    'сяда на дъното и под плота, винтове 5×60',
+  )
 
   if (input.hasBack) {
     const large = isLargeBack(input.width, input.height, s)
@@ -1647,33 +1505,9 @@ export function collectCabinetAssembly(input: {
 
   if (railN > 0) {
     const len = Math.max(0, Math.round(input.clothesRailLengthMm ?? 0))
-    pushStep(steps, {
-      id: 'clothes-rail-console',
-      label: 'Слагане на конзоли за лост',
-      minutes: s.clothesRailConsoleMinutes * railN,
-      quantity: railN,
-      unitOne: 'лост',
-      unitMany: 'лоста',
-      hint: 'една двойка конзоли на лост',
-    })
-    pushStep(steps, {
-      id: 'clothes-rail-cut',
-      label: 'Срязване на лоста за дрехи',
-      minutes: s.clothesRailCutMinutes * railN,
-      quantity: railN,
-      unitOne: 'лост',
-      unitMany: 'лоста',
-      hint: len > 0 ? `лост ${len} мм` : 'срязване на лоста',
-    })
-    pushStep(steps, {
-      id: 'clothes-rail-install',
-      label: 'Слагане на лоста при сглобяване',
-      minutes: s.clothesRailInstallMinutes * railN,
-      quantity: railN,
-      unitOne: 'лост',
-      unitMany: 'лоста',
-      hint: 'лостът се слага в конзолите',
-    })
+    perPiece(railN, 'rail', 'clothes-rail-console', 'Слагане на конзоли за лост', s.clothesRailConsoleMinutes, 'една двойка конзоли на лост')
+    perPiece(railN, 'rail', 'clothes-rail-cut', 'Срязване на лоста за дрехи', s.clothesRailCutMinutes, len > 0 ? `лост ${len} мм` : 'срязване на лоста')
+    perPiece(railN, 'rail', 'clothes-rail-install', 'Слагане на лоста при сглобяване', s.clothesRailInstallMinutes, 'лостът се слага в конзолите')
   }
 
   if (input.drawerCount > 0) {
@@ -1691,8 +1525,8 @@ export function collectCabinetAssembly(input: {
       hint: `${soft ? 'водачи с плавно прибиране' : 'ролкови водачи'} · винт в първата дупка, в последната и в средата`,
     })
     if (soft) {
-      const first = s.softCloseGrooveFirstPairMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.softCloseGrooveFirstPairMinutes
-      const extra = s.softCloseGrooveExtraPairMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.softCloseGrooveExtraPairMinutes
+      const first = timeOf('softCloseGrooveFirstPairMinutes')
+      const extra = timeOf('softCloseGrooveExtraPairMinutes')
       pushStep(
         steps,
         rescaleProjectScopedStep(
@@ -1710,39 +1544,10 @@ export function collectCabinetAssembly(input: {
         ),
       )
     }
-    pushStep(steps, {
-      id: 'drawer-box',
-      label: 'Сглобяване на кутията на чекмеджето',
-      minutes: s.assembleDrawerBoxMinutes * n,
-      quantity: n,
-      unitOne: 'чекмедже',
-      unitMany: 'чекмеджета',
-    })
-    pushStep(steps, {
-      id: 'drawer-back',
-      label: 'Фазерът на чекмеджето с такер',
-      minutes: s.attachDrawerBackMinutes * n,
-      quantity: n,
-      unitOne: 'чекмедже',
-      unitMany: 'чекмеджета',
-    })
-    pushStep(steps, {
-      id: 'drawer-runners',
-      label: 'Слагане на водачите върху чекмеджето',
-      minutes: s.attachDrawerRunnersMinutes * n,
-      quantity: n,
-      unitOne: 'чекмедже',
-      unitMany: 'чекмеджета',
-    })
-    pushStep(steps, {
-      id: 'drawer-front',
-      label: 'Слагане на чело и регулация',
-      minutes: s.installDrawerFrontMinutes * n,
-      quantity: n,
-      unitOne: 'чекмедже',
-      unitMany: 'чекмеджета',
-      hint: 'пробиване, слагане на челото и регулация на фугите',
-    })
+    perPiece(n, 'drawer', 'drawer-box', 'Сглобяване на кутията на чекмеджето', s.assembleDrawerBoxMinutes)
+    perPiece(n, 'drawer', 'drawer-back', 'Фазерът на чекмеджето с такер', s.attachDrawerBackMinutes)
+    perPiece(n, 'drawer', 'drawer-runners', 'Слагане на водачите върху чекмеджето', s.attachDrawerRunnersMinutes)
+    perPiece(n, 'drawer', 'drawer-front', 'Слагане на чело и регулация', s.installDrawerFrontMinutes, 'пробиване, слагане на челото и регулация на фугите')
   }
 
   const threshold = s.tallDoorMinHeightMm ?? TALL_DOOR_MIN_HEIGHT_MM
@@ -1753,176 +1558,39 @@ export function collectCabinetAssembly(input: {
   if (input.drawerCount > 0 && leaves.drawerFronts === 0) {
     leaves.drawerFronts = input.drawerCount
   }
-  const boughtDoors = input.externalDoors === true
-  const smallDoorEdgeN = boughtDoors ? 0 : leaves.smallDoors
-  const drawerEdgeN = boughtDoors ? 0 : leaves.drawerFronts
-  const smallEdgePer =
-    s.frontEdgeTakeSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.frontEdgeTakeSmallMinutes
-  const tallEdgePer =
-    s.frontEdgeTakeTallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.frontEdgeTakeTallMinutes
-  const smallHangPer =
-    s.installDoorSmallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDoorSmallMinutes
-  const tallHangPer =
-    s.installDoorTallMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDoorTallMinutes
-  const routerPer = s.tallDoorRouterMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.tallDoorRouterMinutes
-
-  if (smallDoorEdgeN > 0 && smallEdgePer > 0) {
-    pushStep(steps, {
-      id: 'front-edge-take-small',
-      label: 'Взимане на 4 ръбчета — малка врата',
-      minutes: smallEdgePer * smallDoorEdgeN,
-      quantity: smallDoorEdgeN,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: `малка врата · до ${threshold} мм`,
-    })
+  // Bought doors come with their edges done.
+  const ownDoors = input.externalDoors !== true
+  const small = `до ${threshold} мм`
+  const tall = `готова врата над ${threshold} мм`
+  if (ownDoors) {
+    perPiece(leaves.smallDoors, 'door', 'front-edge-take-small', 'Взимане на 4 ръбчета — малка врата', timeOf('frontEdgeTakeSmallMinutes'), `малка врата · ${small}`)
+    perPiece(leaves.drawerFronts, 'front', 'front-edge-take-drawer', 'Взимане на 4 ръбчета — чело', timeOf('frontEdgeTakeSmallMinutes'), `чело на чекмедже · ${small}`)
+    perPiece(leaves.tallDoors, 'door', 'front-edge-take-tall', 'Взимане на 4 ръбчета — висока врата', timeOf('frontEdgeTakeTallMinutes'), tall)
   }
-  if (drawerEdgeN > 0 && smallEdgePer > 0) {
-    pushStep(steps, {
-      id: 'front-edge-take-drawer',
-      label: 'Взимане на 4 ръбчета — чело',
-      minutes: smallEdgePer * drawerEdgeN,
-      quantity: drawerEdgeN,
-      unitOne: 'чело',
-      unitMany: 'чела',
-      hint: `чело на чекмедже · до ${threshold} мм`,
-    })
+  const { dishwasher } = input
+  if (dishwasher?.front) {
+    perPiece(1, 'front', 'dishwasher-front', 'Слагане на челото на миялната', timeOf('installDishwasherFrontMinutes'), 'хваща се на вратата на машината, с регулацията')
   }
-  if (!boughtDoors && leaves.tallDoors > 0 && tallEdgePer > 0) {
-    pushStep(steps, {
-      id: 'front-edge-take-tall',
-      label: 'Взимане на 4 ръбчета — висока врата',
-      minutes: tallEdgePer * leaves.tallDoors,
-      quantity: leaves.tallDoors,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: `готова врата над ${threshold} мм`,
-    })
+  if (dishwasher && dishwasher.legs > 0) {
+    const label = dishwasher.legs === 1 ? 'Слагане на крак до миялната' : 'Слагане на крака до миялната'
+    perPiece(dishwasher.legs, 'leg', 'end-leg', label, timeOf('installEndLegMinutes'), 'изправя се под края на плота и се хваща за него')
   }
-  if (input.dishwasher?.front) {
-    pushStep(steps, {
-      id: 'dishwasher-front',
-      label: 'Слагане на челото на миялната',
-      minutes: s.installDishwasherFrontMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installDishwasherFrontMinutes,
-      quantity: 1,
-      unitOne: 'чело',
-      unitMany: 'чела',
-      hint: 'хваща се на вратата на машината, с регулацията',
-    })
-  }
-  if (input.dishwasher && input.dishwasher.legs > 0) {
-    const n = input.dishwasher.legs
-    pushStep(steps, {
-      id: 'end-leg',
-      label: n === 1 ? 'Слагане на крак до миялната' : 'Слагане на крака до миялната',
-      minutes: (s.installEndLegMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installEndLegMinutes) * n,
-      quantity: n,
-      unitOne: 'крак',
-      unitMany: 'крака',
-      hint: 'изправя се под края на плота и се хваща за него',
-    })
-  }
-  if (input.hood) {
-    pushStep(steps, {
-      id: 'hood',
-      label: 'Слагане на абсорбатора',
-      minutes: s.installHoodMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installHoodMinutes,
-      quantity: 1,
-      unitOne: 'абсорбатор',
-      unitMany: 'абсорбатора',
-      hint: 'хваща се под шкафа, с тръбата',
-    })
-  }
-  if (input.led) {
-    pushStep(steps, {
-      id: 'led',
-      label: 'Лед осветление под шкафа',
-      minutes: s.installLedMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installLedMinutes,
-      quantity: 1,
-      unitOne: 'лента',
-      unitMany: 'ленти',
-      hint: 'лайсната, лентата в нея и капачката, с кабела',
-    })
-  }
+  if (input.hood) perPiece(1, 'hood', 'hood', 'Слагане на абсорбатора', timeOf('installHoodMinutes'), 'хваща се под шкафа, с тръбата')
+  if (input.led) perPiece(1, 'strip', 'led', 'Лед осветление под шкафа', timeOf('installLedMinutes'), 'лайсната, лентата в нея и капачката, с кабела')
   if (input.bottlePullout) {
-    pushStep(steps, {
-      id: 'bottle-pullout',
-      label: 'Слагане на механизма за бутилки',
-      minutes: s.installBottlePulloutMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installBottlePulloutMinutes,
-      quantity: 1,
-      unitOne: 'механизъм',
-      unitMany: 'механизма',
-      hint: 'с челото и регулацията',
-    })
+    perPiece(1, 'mechanism', 'bottle-pullout', 'Слагане на механизма за бутилки', timeOf('installBottlePulloutMinutes'), 'с челото и регулацията')
   }
-  const hung = !input.bottlePullout && !input.dishwasher
-  if (hung && leaves.smallDoors > 0 && smallHangPer > 0) {
-    pushStep(steps, {
-      id: 'door-hinge-small',
-      label: 'Пробиване на панти и слагане — малка врата',
-      minutes: smallHangPer * leaves.smallDoors,
-      quantity: leaves.smallDoors,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: `готова врата до ${threshold} мм`,
-    })
+  if (!input.bottlePullout && !dishwasher) {
+    perPiece(leaves.smallDoors, 'door', 'door-hinge-small', 'Пробиване на панти и слагане — малка врата', timeOf('installDoorSmallMinutes'), `готова врата ${small}`)
+    perPiece(leaves.tallDoors, 'door', 'door-hinge-tall', 'Пробиване на панти и слагане — висока врата', timeOf('installDoorTallMinutes'), tall)
   }
-  if (hung && leaves.tallDoors > 0 && tallHangPer > 0) {
-    pushStep(steps, {
-      id: 'door-hinge-tall',
-      label: 'Пробиване на панти и слагане — висока врата',
-      minutes: tallHangPer * leaves.tallDoors,
-      quantity: leaves.tallDoors,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: `готова врата над ${threshold} мм`,
-    })
-  }
-  if (!boughtDoors && leaves.tallDoors > 0 && routerPer > 0) {
-    pushStep(steps, {
-      id: 'tall-door-router',
-      label: 'Оправяне на кант с фреза — висока врата',
-      minutes: routerPer * leaves.tallDoors,
-      quantity: leaves.tallDoors,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: `готова врата над ${threshold} мм`,
-    })
-  }
+  if (ownDoors) perPiece(leaves.tallDoors, 'door', 'tall-door-router', 'Оправяне на кант с фреза — висока врата', timeOf('tallDoorRouterMinutes'), tall)
 
   const slidingN = Math.max(0, input.slidingDoorCount ?? 0)
   if (slidingN > 0) {
-    const upperMin = s.installUpperTrackMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installUpperTrackMinutes
-    const lowerMin = s.installLowerTrackMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installLowerTrackMinutes
-    const doorHwMin =
-      s.installSlidingDoorHardwareMinutes ?? DEFAULT_ASSEMBLY_TIME_SETTINGS.installSlidingDoorHardwareMinutes
-    pushStep(steps, {
-      id: 'sliding-upper-track',
-      label: 'Слагане на горна релса',
-      minutes: upperMin,
-      quantity: 1,
-      unitOne: 'релса',
-      unitMany: 'релси',
-      hint: '3 м прът, отрязан по широчината',
-    })
-    pushStep(steps, {
-      id: 'sliding-lower-track',
-      label: 'Слагане на долна релса',
-      minutes: lowerMin,
-      quantity: 1,
-      unitOne: 'релса',
-      unitMany: 'релси',
-      hint: '3 м прът, 20 мм навътре от канта на дъното',
-    })
-    pushStep(steps, {
-      id: 'sliding-door-hardware',
-      label: 'Кант дръжки и плавно прибиране',
-      minutes: doorHwMin * slidingN,
-      quantity: slidingN,
-      unitOne: 'врата',
-      unitMany: 'врати',
-      hint: 'D1L/D2 профили + механизъм MVP-005 и плавно прибиране',
-    })
+    perPiece(1, 'track', 'sliding-upper-track', 'Слагане на горна релса', timeOf('installUpperTrackMinutes'), '3 м прът, отрязан по широчината')
+    perPiece(1, 'track', 'sliding-lower-track', 'Слагане на долна релса', timeOf('installLowerTrackMinutes'), '3 м прът, 20 мм навътре от канта на дъното')
+    perPiece(slidingN, 'door', 'sliding-door-hardware', 'Кант дръжки и плавно прибиране', timeOf('installSlidingDoorHardwareMinutes'), 'D1L/D2 профили + механизъм MVP-005 и плавно прибиране')
   }
 
   const minutes = assemblyMinutesFromSteps(steps)

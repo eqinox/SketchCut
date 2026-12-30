@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { Button } from '@/components/ui/button'
 import { KronospanColorGrid, KronospanFinishSelect } from '@/components/KronospanColors'
+import { OpenButton } from '@/components/ui/choice'
+import { Hint } from '@/components/ui/texts'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur, type CabinetInstance } from '@/lib/cabinets'
 import { kronospanBoardId, kronospanCodeFromFinish, resolveBoardFinish } from '@/lib/kronospan-color'
@@ -49,7 +50,7 @@ export function ProjectColors({
   }
 
   if (uses.length === 0) {
-    return <p className="text-xs text-[var(--color-muted-foreground)]">Още няма шкафове, затова няма и цветове.</p>
+    return <Hint>Още няма шкафове, затова няма и цветове.</Hint>
   }
   const diff = before != null && priceEur != null ? priceEur - before : null
   return (
@@ -60,18 +61,18 @@ export function ProjectColors({
           <strong className="tabular-nums">{priceEur != null ? formatEur(priceEur) : '—'}</strong>
         </div>
         {diff != null && before != null && (
-          <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+          <Hint className="mt-1">
             Преди смяната: {formatEur(before)} ·{' '}
             <span className={diff > 0.005 ? 'text-red-600' : diff < -0.005 ? 'text-emerald-600' : ''}>
               {diff > 0.005 ? '+' : diff < -0.005 ? '−' : '±'}
               {formatEur(Math.abs(diff))}
             </span>
-          </p>
+          </Hint>
         )}
       </div>
-      <p className="text-xs text-[var(--color-muted-foreground)]">
+      <Hint>
         Смени един цвят и той се сменя навсякъде в проекта: в корпусите, вратите и отделните детайли, които са от него.
-      </p>
+      </Hint>
       <ul className="flex flex-col gap-2">
         {uses.map((use, index) => {
           const isOpen = open === use.finishId
@@ -92,18 +93,13 @@ export function ProjectColors({
                   <p className="font-medium">
                     Цвят {index + 1}: <span className="font-normal">{name}</span>
                   </p>
-                  <p className="text-xs text-[var(--color-muted-foreground)]">{usesText(use)}</p>
+                  <Hint>{usesText(use)}</Hint>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={isOpen ? 'default' : 'outline'}
-                  aria-expanded={isOpen}
-                  aria-label={`Смени цвят ${index + 1}`}
+                <OpenButton
+                  open={isOpen}
+                  label={`Смени цвят ${index + 1}`}
                   onClick={() => setTrial(isOpen ? null : { from: use.finishId, start: colorStart(cabinets), priceEur })}
-                >
-                  {isOpen ? 'Затвори' : 'Смени'}
-                </Button>
+                />
               </div>
               {isOpen && (
                 <div className="mt-2 flex flex-col gap-2">

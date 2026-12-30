@@ -12,13 +12,16 @@ import {
   WebGLRenderer,
   CurvePath,
   CylinderGeometry,
+  ExtrudeGeometry,
   LineCurve3,
   QuadraticBezierCurve3,
+  Shape,
   TubeGeometry,
   Group,
   type Material,
   Mesh,
   MeshStandardMaterial,
+  Vector2,
   Vector3,
 } from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
@@ -160,7 +163,7 @@ function mirrorFaces(bin: Disposable[]) {
 export function boxMaterials(solid: Extract<SceneSolid, { kind: 'box' }>, sheet: DecorSheet | undefined, anisotropy: number, bin: Disposable[]) {
   if (solid.mirrorGlass) return mirrorFaces(bin)
   if (solid.metal) return metalMaterial(solid.color, bin, 0.38)
-  if (solid.glass || solid.round) return smoothMaterial(solid.color, solid.glass === true, bin)
+  if (solid.glass || solid.round || solid.profile) return smoothMaterial(solid.color, solid.glass === true, bin)
   return boardMaterials(solid.color, sheet, solid.w, solid.h, solid.d, anisotropy, bin, solid.rearColor)
 }
 
@@ -192,6 +195,17 @@ function pipeGeometry(box: { w: number; h: number; d: number }, tube: { r: numbe
   return new TubeGeometry(path, Math.min(240, Math.max(24, Math.round(path.getLength() / 12))), tube.r, 28)
 }
 
+/** A long piece with the same cross-section from end to end. */
+function profileGeometry(box: { w: number; h: number; d: number }, { along, points }: { along: 'x' | 'z'; points: [number, number][] }) {
+  const long = along === 'x' ? box.w : box.d
+  const wide = along === 'x' ? box.d : box.w
+  const shape = new Shape(points.map(([across, down]) => new Vector2(across - wide / 2, box.h / 2 - down)))
+  const geo = new ExtrudeGeometry(shape, { depth: long, bevelEnabled: false })
+  geo.translate(0, 0, -long / 2)
+  if (along === 'x') geo.rotateY(Math.PI / 2)
+  return geo
+}
+
 function addBox(
   parent: Group,
   solid: Extract<SceneSolid, { kind: 'box' }>,
@@ -201,6 +215,8 @@ function addBox(
 ) {
   const geo = solid.tube
     ? pipeGeometry(solid, solid.tube)
+    : solid.profile
+    ? profileGeometry(solid, solid.profile)
     : solid.round
     ? new CylinderGeometry(solid.w / 2, solid.w / 2, solid.round === 'y' ? solid.h : solid.d, 32)
     : solid.holes?.length

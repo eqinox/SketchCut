@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { PickButton } from '@/components/ui/choice'
 import { APPLIANCES, appliancePlaces, withAppliance, type ApplianceKind } from '@/lib/cabinets/appliances'
 import { formatMm } from '@/lib/utils'
 
@@ -28,16 +28,13 @@ export function ApplianceChoice({
             {[null, ...place.kinds].map((kind) => {
               const on = (place.kind ?? null) === kind
               return (
-                <Button
+                <PickButton
                   key={kind ?? 'none'}
-                  type="button"
-                  size="sm"
-                  variant={on ? 'default' : 'outline'}
-                  aria-pressed={on}
+                  picked={on}
                   onClick={() => (!on || (place.wanted && !place.kind)) && onChange(withAppliance(params.appliances, place.id, kind))}
                 >
                   {kind ? APPLIANCES[kind].name : 'Празно'}
-                </Button>
+                </PickButton>
               )
             })}
           </div>

@@ -3,6 +3,7 @@ import { DraftNumber } from '@/components/DraftNumber'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
+import { Warning, Hint } from '@/components/ui/texts'
 import { formatEur } from '@/lib/cabinets/estimate'
 import type { WorktopCost } from '@/lib/cabinets/worktop'
 import { colorMatcher } from '@/lib/color-search'
@@ -100,7 +101,7 @@ export function WorktopColors({
         >
           {plain}
         </button>
-        {groups.length === 0 && <p className="px-1 py-2 text-xs text-[var(--color-muted-foreground)]">Няма такъв с „{query.trim()}“.</p>}
+        {groups.length === 0 && <Hint className="px-1 py-2">Няма такъв с „{query.trim()}“.</Hint>}
         {groups.map((item) => (
           <div key={item.group} className="mt-2">
             <p className="mb-1 text-xs font-medium">{item.group}</p>
@@ -140,23 +141,23 @@ export function SplashStockNote({ finishId, height, likeWorktop = false }: { fin
   const other = shop?.codes.find((code) => code !== found.decor.code)
   const otherDecor = other && worktopByCode(other, found.kind)
   return (
-    <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
+    <Hint className="mt-2">
       {shop
         ? `${likeWorktop ? 'Като плота. ' : ''}Цял гръб ${formatMm(shop.long)} × ${formatMm(shop.deep)} × ${formatMm(shop.mm)} мм${shop.eur ? `: ${formatEur(shop.eur)} в G-Stroy` : ', в G-Stroy е без цена'}.${other ? ` Двустранен е: отзад е ${otherDecor ? decorTitle(otherDecor) : other}.` : ''}`
         : likeWorktop
           ? 'Гръб в цвета на плота няма в G-Stroy.'
           : 'Този гръб го няма в G-Stroy.'}
-    </p>
+    </Hint>
   )
 }
 
 /** Whether a worktop (or a splashback) is paid whole, or only the part that is used. */
-export function WholePrice({ word, whole, onWhole }: { word: 'плот' | 'гръб' | 'цокъл'; whole: boolean; onWhole: (whole: boolean) => void }) {
+export function WholePrice({ word, whole, onWhole }: { word: 'плот' | 'гръб' | 'цокъл' | 'водобран'; whole: boolean; onWhole: (whole: boolean) => void }) {
   return (
     <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm">
       <Checkbox className="mt-0.5" checked={whole} onCheckedChange={(on) => onWhole(on === true)} />
       <span>
-        Цялата цена на {word === 'плот' ? 'плота' : word === 'гръб' ? 'гърба' : 'цокъла'}
+        Цялата цена на {{ плот: 'плота', гръб: 'гърба', цокъл: 'цокъла', водобран: 'водобрана' }[word]}
         <span className="block text-xs text-[var(--color-muted-foreground)]">Без отметка се смята само частта, която взимаме.</span>
       </span>
     </label>
@@ -210,7 +211,7 @@ export function WorktopPrice({
                   Върни {formatEur(shop.eur)}
                 </Button>
               ) : (
-                <p className="pb-2 text-xs text-[var(--color-muted-foreground)]">{cost.from === 'shop' ? 'от G-Stroy' : cost.from === 'metre' ? 'по твоята цена на метър' : ''}</p>
+                <Hint className="pb-2">{cost.from === 'shop' ? 'от G-Stroy' : cost.from === 'metre' ? 'по твоята цена на метър' : ''}</Hint>
               )}
             </div>
           )}
@@ -224,9 +225,9 @@ export function WorktopPrice({
               : `${count === 1 ? `1 цял ${word}` : `${count} ${many}`} ${size} = ${formatEur(cost.eur)}${lengths.length > 1 ? `. От ${count === 1 ? 'него' : 'тях'} излизат ${lengths.map(formatMm).join(' + ')} мм.` : ''}`}
       </p>
       {word === 'плот' && shop && shop.deep < deep && (
-        <p className="rounded bg-amber-400/25 px-2 py-1 text-sm text-amber-800 dark:text-amber-200">
+        <Warning>
           В G-Stroy този плот е дълбок {formatMm(shop.deep)} мм, а твоят е {formatMm(deep)} мм.
-        </p>
+        </Warning>
       )}
     </div>
   )

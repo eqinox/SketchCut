@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Hint } from '@/components/ui/texts'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { dayLabel, SHOP_CHANGES, SHOP_LISTS, shopCheck, type ShopChange } from '@/lib/shop-checks'
 
@@ -14,7 +15,7 @@ export function ShopChecks() {
   const [open, setOpen] = useState<string | null>(null)
   return (
     <div className="space-y-2">
-      <p className="text-xs text-[var(--color-muted-foreground)]">Всеки понеделник се проверяват сами: цени, нови продукти и снимки.</p>
+      <Hint>Всеки понеделник се проверяват сами: цени, нови продукти и снимки.</Hint>
       {SHOP_LISTS.map(({ id, what: label, shop }) => {
         const { date, late } = shopCheck(id)
         const changes = SHOP_CHANGES.filter((change) => change.shop === id)

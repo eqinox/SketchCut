@@ -62,43 +62,15 @@ function collectAxisCandidates(
   return [...candidates]
 }
 
-function getSnapTargetsX(
-  part: PlacedPart,
-  placed: PlacedPart[],
-  partIndex: number,
-  sheetWidth: number,
-): number[] {
-  const w = part.width
-  const targets = new Set<number>([0, sheetWidth - w])
-
-  for (let i = 0; i < placed.length; i++) {
-    if (i === partIndex) continue
-    const o = placed[i]
-    targets.add(o.x)
-    targets.add(o.x + o.width - w)
-    targets.add(o.x + o.width + KERF)
-    targets.add(o.x - w - KERF)
-  }
-  return [...targets]
-}
-
-function getSnapTargetsY(
-  part: PlacedPart,
-  placed: PlacedPart[],
-  partIndex: number,
-  sheetHeight: number,
-): number[] {
-  const h = part.height
-  const targets = new Set<number>([0, sheetHeight - h])
-
-  for (let i = 0; i < placed.length; i++) {
-    if (i === partIndex) continue
-    const o = placed[i]
-    targets.add(o.y)
-    targets.add(o.y + o.height - h)
-    targets.add(o.y + o.height + KERF)
-    targets.add(o.y - h - KERF)
-  }
+/** Where a part can stick along one side of the sheet: its ends, and beside or level with the other parts. */
+function snapTargets(at: 'x' | 'y', long: 'width' | 'height', placed: PlacedPart[], partIndex: number, sheetLong: number): number[] {
+  const own = placed[partIndex]![long]
+  const targets = new Set<number>([0, sheetLong - own])
+  placed.forEach((other, i) => {
+    if (i === partIndex) return
+    const end = other[at] + other[long]
+    for (const spot of [other[at], end - own, end + KERF, other[at] - own - KERF]) targets.add(spot)
+  })
   return [...targets]
 }
 
@@ -189,12 +161,12 @@ export function resolvePartPosition(
 ): ResolvedPosition {
   const part = placed[partIndex]
   const xCandidates = collectAxisCandidates(
-    getSnapTargetsX(part, placed, partIndex, sheetWidth),
+    snapTargets('x', 'width', placed, partIndex, sheetWidth),
     rawX,
     threshold,
   )
   const yCandidates = collectAxisCandidates(
-    getSnapTargetsY(part, placed, partIndex, sheetHeight),
+    snapTargets('y', 'height', placed, partIndex, sheetHeight),
     rawY,
     threshold,
   )

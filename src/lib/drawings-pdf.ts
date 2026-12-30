@@ -1,3 +1,4 @@
+import { loadImage } from '@/lib/load-image'
 import { jsPDF } from 'jspdf'
 
 /**
@@ -30,19 +31,8 @@ export function pencilFigure(svg: SVGSVGElement, caption: string): DrawingFigure
 }
 
 function loadSvg(markup: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }))
-    const img = new Image()
-    img.onload = () => {
-      URL.revokeObjectURL(url)
-      resolve(img)
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('svg'))
-    }
-    img.src = url
-  })
+  const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }))
+  return loadImage(url, 'svg').finally(() => URL.revokeObjectURL(url))
 }
 
 // A4 at 150 dpi. The words are drawn on the picture: the PDF's own fonts have no Cyrillic.

@@ -17,7 +17,7 @@ export type {
 } from './types'
 export type { CabinetInstance } from '@/types'
 
-export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, defaultShelfFrontInset, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backNailGeometry } from './fronts'
+export { clothesRailLengthMm, parseInteriorFittings, parseDimFontScale, shelfFrontInsetMm, defaultShelfFrontInset, shelfPanelDepth, DEFAULT_DIM_FONT_SCALE, DIM_FONT_SCALE_MIN, DIM_FONT_SCALE_MAX, appendHangingFascias, backBelowText, backNailGeometry } from './fronts'
 export type { InteriorFittings } from './fronts'
 export { CABINET_TYPES, getCabinetType, generateCabinet, scaleCabinetResult, cabinetDisplayName, repriceShelfPins, shelfPinSpots, walkShelfPinSpots } from './catalog'
 export { measureCarcass, evenShelfBottoms, evenShelfGap, KITCHEN_BASE_JOINERY, KITCHEN_WALL_JOINERY } from './joinery'
@@ -37,6 +37,7 @@ export {
   parseZoneMap,
   parseColumnIndex,
   shelvesForColumn,
+  fixedShelfBoards,
   shelvesCoveringColumn,
   canAddFixedShelfToColumn,
   canAddFixedShelfFull,
@@ -91,6 +92,8 @@ export {
   partitionMeasureLabel,
   partitionOriginCaption,
   columnLabel,
+  slidingFrontSpan,
+  topBays,
 } from './zones'
 export type {
   OverlayFrontCovers,
@@ -112,6 +115,7 @@ export type {
   ZoneFittings,
   ResolvedZone,
   InteriorLayout,
+  StackedFront,
 } from './zones'
 export {
   KITCHEN_BASE_TYPE_ID,
@@ -305,6 +309,7 @@ export {
   vanityOpening,
   vanityBackSpans,
   zoneInVanityKnee,
+  vanityRailedBoxes,
   mergeKneePartitions,
   vanityKneeError,
   generateVanity,

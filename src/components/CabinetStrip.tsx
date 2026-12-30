@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import { CabinetCapture } from '@/components/RoomPhoto'
+import { CabinetCapture } from '@/components/CabinetCapture'
 import { SheetBar } from '@/components/ui/sheet-bar'
+import { Hint } from '@/components/ui/texts'
 import type { BoardFinish } from '@/lib/board-finishes'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
+import { followPointer } from '@/lib/pointer-drag'
 import { createThumbnailMaker, type ThumbnailMaker } from '@/lib/view3d/thumbnail'
 import type { CabinetInstance } from '@/types'
 
@@ -118,39 +120,31 @@ export function CabinetStrip({
   const start = (item: StripItem) => (event: ReactPointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     stop.current?.()
-    const id = event.pointerId
     const from = { x: event.clientX, y: event.clientY }
     let dragging = false
-    const move = (ev: PointerEvent) => {
-      if (ev.pointerId !== id) return
-      if (!dragging && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 8) return
-      dragging = true
-      setHeld({ item, x: ev.clientX, y: ev.clientY })
-      onDragOver(item, { x: ev.clientX, y: ev.clientY })
-    }
     const clear = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', cancel)
+      letGo()
       stop.current = null
       setHeld(null)
       if (dragging) onDragOver(item, null)
     }
-    const up = (ev: PointerEvent) => {
-      if (ev.pointerId !== id) return
-      const dropped = dragging
-      clear()
-      if (dropped) onDrop(item, { x: ev.clientX, y: ev.clientY })
-      else onTap(item)
-    }
-    // The strip took the finger to scroll sideways.
-    const cancel = (ev: PointerEvent) => {
-      if (ev.pointerId === id) clear()
-    }
+    const letGo = followPointer(event.pointerId, {
+      move: (ev) => {
+        if (!dragging && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 8) return
+        dragging = true
+        setHeld({ item, x: ev.clientX, y: ev.clientY })
+        onDragOver(item, { x: ev.clientX, y: ev.clientY })
+      },
+      up: (ev) => {
+        const dropped = dragging
+        clear()
+        if (dropped) onDrop(item, { x: ev.clientX, y: ev.clientY })
+        else onTap(item)
+      },
+      // The strip took the finger to scroll sideways.
+      cancel: clear,
+    })
     stop.current = clear
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', cancel)
   }
 
   return (
@@ -167,7 +161,7 @@ export function CabinetStrip({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <p className="text-xs text-[var(--color-muted-foreground)]">Дръпни нагоре в стаята или само натисни.</p>
+        <Hint>Дръпни нагоре в стаята или само натисни.</Hint>
       </SheetBar>
       <div role="group" aria-label="Вид шкафове" className="mb-2 flex flex-wrap gap-1.5">
         {groups.map(([name, list]) => {

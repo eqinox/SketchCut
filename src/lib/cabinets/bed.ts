@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { parsePartColors, DEFAULT_PART_COLORS, type CabinetPartColors } from './colors'
 import { confirmatCount, fastenerLine, pricedLine, SCREW_4X16, SCREW_5X60 } from './hardware'
 import { SCREWS_PER_CORNER_BRACKET } from './nightstand'
@@ -154,10 +155,7 @@ export function bedError(p: BedParams): string | null {
 
 export function parseBedParams(raw: Record<string, unknown>): BedParams {
   const d = DEFAULT_BED_PARAMS
-  const num = (key: string, fallback: number) => {
-    const v = raw[key]
-    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback
-  }
+  const num = (key: string, fallback: number) => positiveOr(raw[key], fallback)
   const mattressLength = num('mattressLength', d.mattressLength)
   const mattressWidth = num('mattressWidth', d.mattressWidth)
   const sideHeight = num('sideHeight', d.sideHeight)

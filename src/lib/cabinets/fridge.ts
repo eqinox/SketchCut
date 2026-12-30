@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS, type AssemblyStep, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { KITCHEN_BASE_JOINERY } from './joinery'
 import { emptyLabor, type CabinetGeneratorResult, type CabinetTypeDefinition } from './types'
@@ -21,10 +22,7 @@ export const DEFAULT_FRIDGE_PARAMS: FridgeParams = { width: 600, height: 1850, d
 
 export function parseFridgeParams(raw: Record<string, unknown>): FridgeParams {
   const d = DEFAULT_FRIDGE_PARAMS
-  const num = (key: 'width' | 'height' | 'depth') => {
-    const value = raw[key]
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : d[key]
-  }
+  const num = (key: 'width' | 'height' | 'depth') => positiveOr(raw[key], d[key])
   return {
     width: num('width'),
     height: num('height'),

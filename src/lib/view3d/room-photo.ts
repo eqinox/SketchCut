@@ -1,3 +1,4 @@
+import { wakeOnCall } from '@/lib/view3d/wake-on-call'
 import { closingDuration, closingValue, type Closing } from '@/lib/view3d/front-motion'
 import { constantWheelZoom } from '@/lib/view3d/wheel-zoom'
 import {
@@ -59,6 +60,7 @@ import type { DecorSheet } from '@/lib/finish-photo'
 import type { SceneSolid } from '@/lib/cabinets/scene-solids'
 import { SKIRTING_OAK, bumpBehind, bumpsAt, pieceLimits, pullToWallsAndBumps, skirtingOf, type RoomPlan } from '@/lib/room'
 import {
+  DRAFT_OPENING_ID,
   WENGE,
   WENGE_TEXTURE,
   RADIATOR_DEPTH,
@@ -827,7 +829,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     features.children.forEach((mesh, index) => {
       if (!(mesh instanceof Mesh)) return
       const opening = paintedList.find((item) => item.id === mesh.userData.openingId)
-      if (!opening || opening.id === '__draft__') return
+      if (!opening || opening.id === DRAFT_OPENING_ID) return
       // The hole for a hood's pipe is level with the wall.
       if (opening.kind === 'vent') return
       const kind = isFixture(opening.kind)
@@ -1301,17 +1303,19 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   frame = requestAnimationFrame(tick)
 
-  const hitMoving = (event: { clientX: number; clientY: number } | null) => {
+  /** Sends the ray through a spot on the screen; without one, through the middle, where the walking cross is. */
+  const aimAt = (event: { clientX: number; clientY: number } | null): boolean => {
     if (event) {
       const rect = renderer.domElement.getBoundingClientRect()
-      if (rect.width < 1 || rect.height < 1) return null
+      if (rect.width < 1 || rect.height < 1) return false
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    } else {
-      // The middle of the picture, where the walking cross is.
-      pointer.set(0, 0)
-    }
+    } else pointer.set(0, 0)
     raycaster.setFromCamera(pointer, camera)
+    return true
+  }
+  const hitMoving = (event: { clientX: number; clientY: number } | null) => {
+    if (!aimAt(event)) return null
     const hits = raycaster.intersectObjects(furniture.children, true)
     for (const hit of hits) {
       let current: Object3D | null = hit.object
@@ -1324,15 +1328,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   /** The window under the pointer (or the middle of the picture), when nothing stands in front of it. */
   const windowAt = (event: { clientX: number; clientY: number } | null): string | null => {
-    if (event) {
-      const rect = renderer.domElement.getBoundingClientRect()
-      if (rect.width < 1 || rect.height < 1) return null
-      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    } else {
-      pointer.set(0, 0)
-    }
-    raycaster.setFromCamera(pointer, camera)
+    if (!aimAt(event)) return null
     const hits = raycaster.intersectObjects([features, furniture, ...Object.values(wallOf)], true)
     const first = hits.find((hit) => !(hit.object instanceof Box3Helper) && hit.object.visible)
     const id = first?.object.userData.openingId
@@ -1365,11 +1361,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   /** Where the pointer is over the worktop's face, along the way its things slide. */
   const alongSlide = (event: PointerEvent): number | null => {
     if (!slide) return null
-    const rect = renderer.domElement.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return null
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(pointer, camera)
+    if (!aimAt(event)) return null
     view.updateMatrixWorld(true)
     const ray = raycaster.ray.clone().applyMatrix4(view.matrixWorld.clone().invert())
     const point = ray.intersectPlane(new Plane(new Vector3(0, 1, 0), -slide.top), new Vector3())
@@ -1383,11 +1375,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     return typeof key === 'string' && key.startsWith('top:') ? key : null
   }
   const hitPiece = (event: PointerEvent) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return null
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(pointer, camera)
+    if (!aimAt(event)) return null
     const hits = raycaster.intersectObjects([...Object.values(wallOf), furniture], true)
     const first = hits.find((hit) => !(hit.object instanceof Box3Helper))
     let current: Object3D | null = first?.object ?? null
@@ -1425,7 +1413,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     const box = new Box3()
     stand.traverse((child) => {
       const part = String(child.userData.piece ?? '')
-      if ((child as Mesh).isMesh && part !== 'splash' && !part.startsWith('top:')) box.expandByObject(child)
+      if ((child as Mesh).isMesh && part !== 'splash' && part !== 'strip' && !part.startsWith('top:')) box.expandByObject(child)
     })
     if (box.isEmpty()) return
     // Box3Helper draws in world space, so undo the furniture's own transform.
@@ -1443,11 +1431,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   // The furniture lives in `view`, whose local x is mm from the left wall and z is mm from the front wall.
   const floorPlane = new Plane(new Vector3(0, 1, 0), 0)
   const floorAt = (clientX: number, clientY: number): { x: number; y: number } | null => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return null
-    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(pointer, camera)
+    if (!aimAt({ clientX, clientY })) return null
     view.updateMatrixWorld(true)
     const ray = raycaster.ray.clone().applyMatrix4(view.matrixWorld.clone().invert())
     const point = ray.intersectPlane(floorPlane, new Vector3())
@@ -2881,7 +2865,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
 
     // The picked opening, socket or switch: how far it is from the walls, the floor and the ceiling.
-    const picked = openings.find((opening) => opening.id === selectedOpening && opening.id !== '__draft__')
+    const picked = openings.find((opening) => opening.id === selectedOpening && opening.id !== DRAFT_OPENING_ID)
     if (picked) {
       const gapMat = new LineBasicMaterial({ color: '#c2410c', depthTest: false })
       featureBin.push(gapMat)
@@ -2948,13 +2932,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
 
   function aimFrom(clientX: number, clientY: number): boolean {
-    if (!paintedRoom) return false
-    const rect = renderer.domElement.getBoundingClientRect()
-    if (rect.width < 1 || rect.height < 1) return false
-    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(pointer, camera)
-    return true
+    return !!paintedRoom && aimAt({ clientX, clientY })
   }
 
   /** Nearest wall plane in front of the camera. Holes in the mesh do not hide the wall. */
@@ -3045,19 +3023,10 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     return null
   }
 
-  const wakeOnCall = <T extends object>(api: T): T => {
-    for (const key of Object.keys(api) as (keyof T)[]) {
-      const value = api[key]
-      if (typeof value === 'function') {
-        api[key] = ((...args: unknown[]) => {
-          invalidate(1200)
-          shadowUntil = performance.now() + 1200
-          mirrorsDirty = true
-          return (value as (...a: unknown[]) => unknown)(...args)
-        }) as T[keyof T]
-      }
-    }
-    return api
+  const wakeAll = () => {
+    invalidate(1200)
+    shadowUntil = performance.now() + 1200
+    mirrorsDirty = true
   }
   /** Only colours are different: they are put on the boards that change. False: all has to be laid again. */
   const repaint = (room: RoomPlan, placements: RoomPlacement[], sheets: ReadonlyMap<string, DecorSheet>): boolean => {
@@ -3570,5 +3539,5 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       if (labels.domElement.parentElement === host) host.removeChild(labels.domElement)
       if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement)
     },
-  })
+  }, wakeAll)
 }

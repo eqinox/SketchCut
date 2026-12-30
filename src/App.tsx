@@ -5,6 +5,7 @@ import type { User } from 'firebase/auth'
 import { Sparkles, Layers, Settings, Trash2, BookOpen, RefreshCw, Loader2 } from 'lucide-react'
 import { buildLabel, reloadNewestVersion, takeUpdateResult } from '@/lib/app-update'
 import { Button } from '@/components/ui/button'
+import { PickButton } from '@/components/ui/choice'
 import { Separator } from '@/components/ui/separator'
 import { SheetsPanel } from '@/components/SheetsPanel'
 import { PartsPanel } from '@/components/PartsPanel'
@@ -39,6 +40,7 @@ import { movedPricesNote, syncSheets } from '@/lib/sheet-sync'
 import { kronospanBoardByFinishId, resolveBoardFinish, withKronospanBoard } from '@/lib/kronospan-color'
 import { tryColor, type ColorStart } from '@/lib/project-colors'
 import { applyClientChoices, type ClientChoices } from '@/lib/client-room'
+import { sortClientReplies, useClientReplies } from '@/lib/client-replies'
 import { applyVariant, variantFinishIds, type ColorVariant } from '@/lib/color-variants'
 import { projectPriceEur } from '@/lib/project-price'
 import { buildShoppingList, printShoppingList } from '@/lib/shopping-list'
@@ -56,6 +58,9 @@ import { getMissingClientEnvKeys } from '@/lib/env'
 import { DbErrorBanner, type DbErrorDetails } from '@/components/DbErrorBanner'
 import type { CabinetInstance, Part, PartEdgeBanding, PackingResult, SavedProject, Sheet } from '@/types'
 import { parseRoomPlan, type RoomPiece, type RoomPlan } from '@/lib/room'
+
+/** Everything of a project that is kept. */
+type Workspace = { sheets: Sheet[]; parts: Part[]; edgeBanding: PartEdgeBanding[]; cabinets: CabinetInstance[]; dailyRateEur: number; room: RoomPlan }
 
 function App() {
   // Read each time the app opens: coming back from the client's view must not bring an older room.
@@ -129,6 +134,7 @@ function App() {
   }, [say, initialDraft])
   const projectBaseline = useRef<string | null>(null)
   const [savedProjects, setSavedProjects] = useState<SavedProject[]>([])
+  const [projectsRead, setProjectsRead] = useState(false)
   const [dbError, setDbError] = useState<DbErrorDetails | null>(null)
   const [settings, setSettings] = useState<HardwareSettings>(loadSettings())
   const [assemblyTimeSettings, setAssemblyTimeSettings] = useState<AssemblyTimeSettings>(
@@ -140,13 +146,13 @@ function App() {
   }, [])
 
   const workspaceKey = useCallback(
-    (data: { sheets: Sheet[]; parts: Part[]; edgeBanding: PartEdgeBanding[]; cabinets: CabinetInstance[]; dailyRateEur: number; room: RoomPlan }) =>
+    (data: Workspace) =>
       JSON.stringify(data),
     [],
   )
 
   const rememberOpenProject = useCallback(
-    (project: OpenProjectRef, data: { sheets: Sheet[]; parts: Part[]; edgeBanding: PartEdgeBanding[]; cabinets: CabinetInstance[]; dailyRateEur: number; room: RoomPlan }) => {
+    (project: OpenProjectRef, data: Workspace) => {
       projectBaseline.current = workspaceKey(data)
       setOpenProject(project)
       setOpenProjectState(project)
@@ -267,6 +273,7 @@ function App() {
     try {
       const projects = await loadProjects(user.uid)
       setSavedProjects(projects)
+      setProjectsRead(true)
       setDbError(null)
       return projects
     } catch (e) {
@@ -450,11 +457,28 @@ function App() {
     saveDraft(data)
   }
 
+  // Each client's choice stays with the project its link was made from.
+  const allReplies = useClientReplies(user?.uid ?? null)
+  const clientReplies = useMemo(
+    () =>
+      sortClientReplies({
+        rows: allReplies.rows ?? [],
+        origins: allReplies.origins,
+        openProjectId: openProject?.id ?? null,
+        cabinetIds: cabinets.map((cabinet) => cabinet.id),
+        projects: projectsRead
+          ? savedProjects.map((project) => ({ id: project.id, name: project.name, cabinetIds: (project.cabinets ?? []).map((cabinet) => cabinet.id) }))
+          : null,
+      }),
+    [allReplies.rows, allReplies.origins, openProject, cabinets, savedProjects, projectsRead],
+  )
+
   const cabinetState = { cabinets, parts, edgeBanding }
+  const allSettings = useMemo(() => ({ hardware: settings, assemblyTime: assemblyTimeSettings }), [settings, assemblyTimeSettings])
   // The whole project's price, shown in the design view next to the project colours.
   const projectPrice = useMemo(
-    () => projectPriceEur(activeCabinets, sheets, { hardware: settings, assemblyTime: assemblyTimeSettings }, dailyRateEur),
-    [activeCabinets, sheets, settings, assemblyTimeSettings, dailyRateEur],
+    () => projectPriceEur(activeCabinets, sheets, allSettings, dailyRateEur),
+    [activeCabinets, sheets, allSettings, dailyRateEur],
   )
 
   const resetPacking = () => {
@@ -465,7 +489,7 @@ function App() {
 
   // Undo and redo for the design view: moves, new and removed cabinets, edits and colour swaps.
   // Each step keeps the whole room and cabinet list as it was, so going back is exact.
-  type Snapshot = { room: RoomPlan; cabinets: CabinetInstance[]; parts: Part[]; edgeBanding: PartEdgeBanding[]; sheets: Sheet[] }
+  type Snapshot = Omit<Workspace, 'dailyRateEur'>
   const [past, setPast] = useState<Snapshot[]>([])
   const [future, setFuture] = useState<Snapshot[]>([])
   // A drag or a held arrow key sends many small changes. They become one step.
@@ -530,7 +554,24 @@ function App() {
     resetPacking()
   }
 
+  // A new number starts the panels afresh: half-filled fields, the client's link and what it shows.
+  const [clearedTimes, setClearedTimes] = useState(0)
+  const nothingToClear =
+    sheets.length === 0 &&
+    parts.length === 0 &&
+    cabinets.length === 0 &&
+    !packingResult &&
+    !hardboardResult &&
+    !openProject &&
+    JSON.stringify(room) === JSON.stringify(parseRoomPlan(undefined))
+
+  // What clients chose goes off the screen with the project and comes back when it is loaded.
   const clearAll = () => {
+    // It can be taken back with the undo arrow in the design view.
+    lastStep.current = 0
+    remember()
+    lastStep.current = 0
+    setClearedTimes((times) => times + 1)
     setSheets([])
     setParts([])
     setEdgeBanding([])
@@ -548,18 +589,26 @@ function App() {
     })
   }
 
+  /** Puts changed cabinets in the project, with their boards and edges. The cutting is for the old ones: it goes away. */
+  const putCabinets = (
+    next: typeof cabinetState,
+    { cutAgain = true, sheetsFollow = cutAgain, finishes = settings.boardFinishes, backsOf = [] }: { cutAgain?: boolean; sheetsFollow?: boolean; finishes?: BoardFinish[]; backsOf?: Record<string, unknown>[] } = {},
+  ) => {
+    setCabinets(next.cabinets)
+    setParts(next.parts)
+    setEdgeBanding(next.edgeBanding)
+    backsOf.forEach(ensureHardboardSheet)
+    if (sheetsFollow) setSheets((prev) => syncSheets(prev, next.parts, finishes))
+    if (cutAgain) resetPacking()
+  }
+
   const handleAddCabinet = (input: {
     typeId: string
     params: Record<string, unknown>
     quantity: number
   }) => {
-    const next = addCabinetAndLabel(cabinetState, input, { hardware: settings, assemblyTime: assemblyTimeSettings })
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    ensureHardboardSheet(input.params)
-    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
-    resetPacking()
+    const next = addCabinetAndLabel(cabinetState, input, allSettings)
+    putCabinets(next, { backsOf: [input.params] })
   }
 
   /** A cabinet drawn on the room plan: add it to the project and stand it where it was drawn. */
@@ -574,16 +623,11 @@ function App() {
     const pieces: RoomPiece[] = []
     for (const item of [{ input, piece }, ...more]) {
       const before = new Set(next.cabinets.map((cabinet) => cabinet.id))
-      next = addCabinetAndLabel(next, { ...item.input, quantity: 1 }, { hardware: settings, assemblyTime: assemblyTimeSettings })
+      next = addCabinetAndLabel(next, { ...item.input, quantity: 1 }, allSettings)
       const made = next.cabinets.find((cabinet) => !before.has(cabinet.id))
       if (made) pieces.push({ ...item.piece, cabinetId: made.id })
     }
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    ensureHardboardSheet(input.params)
-    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
-    resetPacking()
+    putCabinets(next, { backsOf: [input.params] })
     setRoom((prev) => ({ ...prev, pieces: [...prev.pieces, ...pieces] }))
   }
 
@@ -607,45 +651,34 @@ function App() {
         next,
         cabinet.id,
         { typeId: cabinet.typeId, params: change.params, quantity: cabinet.quantity },
-        { hardware: settings, assemblyTime: assemblyTimeSettings },
+        allSettings,
       )
     }
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
-    resetPacking()
+    putCabinets(next)
     setRoom((prev) => ({ ...prev, pieces: [...pieces, ...prev.pieces.filter((piece) => offIds.has(piece.cabinetId))] }))
   }
 
   /** The worktops over the kitchen cabinets. Following a move, they are part of that step. */
   const handleLayWorktops = (plan: WorktopPlan, ownStep: boolean) => {
     if (ownStep) remember()
-    const all = { hardware: settings, assemblyTime: assemblyTimeSettings }
     let state = cabinetState
-    for (const id of plan.remove) state = removeCabinetAndLabel(state, id, all)
+    for (const id of plan.remove) state = removeCabinetAndLabel(state, id, allSettings)
     const pieces: RoomPiece[] = []
     for (const { cabinetId, typeId, params, piece } of plan.lay) {
       const input = { typeId: typeId ?? WORKTOP_TYPE_ID, params: { ...params }, quantity: 1 }
       if (cabinetId) {
-        state = updateCabinetAndLabel(state, cabinetId, input, all)
+        state = updateCabinetAndLabel(state, cabinetId, input, allSettings)
         pieces.push({ ...piece, cabinetId })
         continue
       }
       const before = new Set(state.cabinets.map((cabinet) => cabinet.id))
-      state = addCabinetAndLabel(state, input, all)
+      state = addCabinetAndLabel(state, input, allSettings)
       const made = state.cabinets.find((cabinet) => !before.has(cabinet.id))
       if (made) pieces.push({ ...piece, cabinetId: made.id })
     }
-    setCabinets(state.cabinets)
-    setParts(state.parts)
-    setEdgeBanding(state.edgeBanding)
     const own = new Set([...plan.remove, ...pieces.map((piece) => piece.cabinetId)])
     // A board to the wall is cut from the sheets, a worktop is not.
-    if (JSON.stringify(state.parts) !== JSON.stringify(cabinetState.parts)) {
-      setSheets((prev) => syncSheets(prev, state.parts, settings.boardFinishes))
-      resetPacking()
-    }
+    putCabinets(state, { cutAgain: JSON.stringify(state.parts) !== JSON.stringify(parts) })
     setRoom((prev) => ({
       ...prev,
       pieces: [...prev.pieces.filter((piece) => !own.has(piece.cabinetId)).map((piece) => ({ ...piece, ...plan.spots?.get(piece.id) })), ...pieces],
@@ -674,34 +707,20 @@ function App() {
     input: { typeId: string; params: Record<string, unknown>; quantity: number },
   ) => {
     remember()
-    const next = updateCabinetAndLabel(cabinetState, cabinetId, input, { hardware: settings, assemblyTime: assemblyTimeSettings })
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    ensureHardboardSheet(input.params)
-    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
-    resetPacking()
+    const next = updateCabinetAndLabel(cabinetState, cabinetId, input, allSettings)
+    putCabinets(next, { backsOf: [input.params] })
     say(openProject ? 'Шкафът е записан. Натисни „Запази“ горе, за да влезе и в проекта.' : 'Шкафът е записан')
   }
 
   const handleSaveGroup = (group: Parameters<typeof saveCabinetGroup>[1]) => {
-    const next = saveCabinetGroup(cabinetState, group, { hardware: settings, assemblyTime: assemblyTimeSettings })
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    ensureHardboardSheet(group.host.params)
-    for (const guest of group.guests) ensureHardboardSheet(guest.params)
-    setSheets((prev) => syncSheets(prev, next.parts, settings.boardFinishes))
-    resetPacking()
+    const next = saveCabinetGroup(cabinetState, group, allSettings)
+    putCabinets(next, { backsOf: [group.host, ...group.guests].map((item) => item.params) })
   }
 
   const handleRemoveCabinet = (cabinetId: string) => {
     remember()
-    const next = removeCabinetAndLabel(cabinetState, cabinetId, { hardware: settings, assemblyTime: assemblyTimeSettings })
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    resetPacking()
+    const next = removeCabinetAndLabel(cabinetState, cabinetId, allSettings)
+    putCabinets(next, { sheetsFollow: false })
   }
 
   const persistAccountSettings = useCallback(
@@ -714,24 +733,41 @@ function App() {
     [user, showDbError],
   )
 
+  /** New settings: used now, kept on the phone and in the account. */
+  const changeSettings = (hardware: HardwareSettings) => {
+    setSettings(hardware)
+    saveSettings(hardware)
+    persistAccountSettings(hardware, assemblyTimeSettings)
+  }
+
+  const changeAssemblyTime = (assemblyTime: AssemblyTimeSettings) => {
+    setAssemblyTimeSettings(assemblyTime)
+    saveAssemblyTimeSettings(assemblyTime)
+    persistAccountSettings(settings, assemblyTime)
+    resetPacking()
+  }
+
+  /** The settings with the Kronospan boards among these colours saved in them. */
+  const keepBoards = (finishIds: (string | undefined)[]): HardwareSettings => {
+    let { boardFinishes } = settings
+    for (const id of finishIds) {
+      const board = id ? kronospanBoardByFinishId(id) : undefined
+      if (board) boardFinishes = withKronospanBoard(boardFinishes, board)
+    }
+    if (boardFinishes === settings.boardFinishes) return settings
+    const hardware = { ...settings, boardFinishes }
+    changeSettings(hardware)
+    return hardware
+  }
+
   /**
    * Parts typed in by hand. Each one carries the colour it was given, so a Kronospan board picked
    * from the list joins the saved colours and gets its own sheet.
    */
   const handlePartsChange = (next: Part[]) => {
-    let finishes = settings.boardFinishes
-    for (const part of next) {
-      const board = part.finishId ? kronospanBoardByFinishId(part.finishId) : undefined
-      if (board) finishes = withKronospanBoard(finishes, board)
-    }
-    if (finishes !== settings.boardFinishes) {
-      const hardware = { ...settings, boardFinishes: finishes }
-      setSettings(hardware)
-      saveSettings(hardware)
-      persistAccountSettings(hardware, assemblyTimeSettings)
-    }
+    const { boardFinishes } = keepBoards(next.map((part) => part.finishId))
     setParts(next)
-    setSheets((prev) => syncSheets(prev, next, finishes))
+    setSheets((prev) => syncSheets(prev, next, boardFinishes))
   }
 
   /** Puts `to` everywhere the project uses `from`: carcasses, doors and single pieces. */
@@ -793,24 +829,13 @@ function App() {
 
   /** New colours and handles on the cabinets; any Kronospan board among them joins the saved colours. */
   const putLooks = (next: CabinetInstance[], finishIds: string[], nothing: string, done: (count: number) => string) => {
-    let hardware = settings
-    let boardFinishes = settings.boardFinishes
-    for (const to of finishIds) {
-      const board = to ? kronospanBoardByFinishId(to) : undefined
-      if (board) boardFinishes = withKronospanBoard(boardFinishes, board)
-    }
     const changed = next.filter((cabinet, index) => cabinet !== cabinets[index])
     if (changed.length === 0) {
       say(nothing)
       return
     }
     remember()
-    if (boardFinishes !== settings.boardFinishes) {
-      hardware = { ...settings, boardFinishes }
-      setSettings(hardware)
-      saveSettings(hardware)
-      persistAccountSettings(hardware, assemblyTimeSettings)
-    }
+    const hardware = keepBoards(finishIds)
     let state = cabinetState
     for (const cabinet of changed) {
       state = updateCabinetAndLabel(
@@ -820,31 +845,20 @@ function App() {
         { hardware, assemblyTime: assemblyTimeSettings },
       )
     }
-    setCabinets(state.cabinets)
-    setParts(state.parts)
-    setEdgeBanding(state.edgeBanding)
-    setSheets((prev) => syncSheets(prev, state.parts, hardware.boardFinishes))
-    resetPacking()
+    putCabinets(state, { finishes: hardware.boardFinishes })
     say(done(changed.length))
   }
 
-  const applyCabinetRebuild = (
-    hardware: HardwareSettings,
-    assemblyTime: AssemblyTimeSettings,
-  ) => {
-    const next = rebuildCabinets(cabinetState, { hardware, assemblyTime })
-    setCabinets(next.cabinets)
-    setParts(next.parts)
-    setEdgeBanding(next.edgeBanding)
-    resetPacking()
+  /** Doors in front of the sides or between them change the boards of every cabinet. */
+  const rebuildForDoors = (hardware: HardwareSettings) => {
+    if (hardware.externalDoors === settings.externalDoors || cabinets.length === 0) return resetPacking()
+    putCabinets(rebuildCabinets(cabinetState, { hardware, assemblyTime: assemblyTimeSettings }), { sheetsFollow: false })
   }
 
   const handleSaveSettings = (newSettings: HardwareSettings) => {
     const oldSettings = settings
-    setSettings(newSettings)
-    saveSettings(newSettings)
-    persistAccountSettings(newSettings, assemblyTimeSettings)
-    
+    changeSettings(newSettings)
+
     // Актуализирай съществуващите плочи ако цената се е променила
     if (newSettings.chipboardPriceEur !== oldSettings.chipboardPriceEur || 
         newSettings.hardboardPriceEur !== oldSettings.hardboardPriceEur) {
@@ -864,39 +878,19 @@ function App() {
       }))
     }
 
-    if (newSettings.externalDoors !== oldSettings.externalDoors && cabinets.length > 0) {
-      applyCabinetRebuild(newSettings, assemblyTimeSettings)
-      return
-    }
-    
-    resetPacking()
+    rebuildForDoors(newSettings)
   }
 
   const handleResetSettings = () => {
     const defaults = resetSettings()
-    const doorsChanged = defaults.externalDoors !== settings.externalDoors
-    setSettings(defaults)
-    persistAccountSettings(defaults, assemblyTimeSettings)
-    if (doorsChanged && cabinets.length > 0) {
-      applyCabinetRebuild(defaults, assemblyTimeSettings)
-    } else {
-      resetPacking()
-    }
+    changeSettings(defaults)
+    rebuildForDoors(defaults)
     return defaults
-  }
-
-  const handleSaveAssemblyTimeSettings = (newSettings: AssemblyTimeSettings) => {
-    setAssemblyTimeSettings(newSettings)
-    saveAssemblyTimeSettings(newSettings)
-    persistAccountSettings(settings, newSettings)
-    resetPacking()
   }
 
   const handleResetAssemblyTimeSettings = () => {
     const defaults = resetAssemblyTimeSettings()
-    setAssemblyTimeSettings(defaults)
-    persistAccountSettings(settings, defaults)
-    resetPacking()
+    changeAssemblyTime(defaults)
     return defaults
   }
 
@@ -908,7 +902,7 @@ function App() {
       cabinets: activeCabinets,
       sheets,
       finishes: settings.boardFinishes,
-      settings: { hardware: settings, assemblyTime: assemblyTimeSettings },
+      settings: allSettings,
       chipboard: packingResult,
       hardboard: hardboardResult,
     })
@@ -918,20 +912,12 @@ function App() {
     const quote = projectQuote(
       activeCabinets,
       sheets,
-      { hardware: settings, assemblyTime: assemblyTimeSettings },
+      allSettings,
       dailyRateEur,
       { chipboard: packingResult, hardboard: hardboardResult },
     )
     if (!quote) return null
     return { createdAt: Date.now(), ...quote, workDays: settings.workDays, shopping: makeShoppingList() }
-  }
-
-  /** The days the workshop works on orders: kept with the other settings. */
-  const handleWorkDaysChange = (workDays: number[]) => {
-    const hardware = { ...settings, workDays }
-    setSettings(hardware)
-    saveSettings(hardware)
-    persistAccountSettings(hardware, assemblyTimeSettings)
   }
 
   return (
@@ -1002,7 +988,8 @@ function App() {
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4">
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          <SheetsPanel 
+          <SheetsPanel
+            key={`sheets-${clearedTimes}`}
             sheets={sheets} 
             onChange={setSheets}
             chipboardPriceEur={settings.chipboardPriceEur}
@@ -1014,6 +1001,7 @@ function App() {
             onClearHardboard={clearHardboardSheets}
           />
           <PartsPanel
+            key={`parts-${clearedTimes}`}
             parts={activeParts}
             onChange={(next) =>
               handlePartsChange(
@@ -1027,6 +1015,7 @@ function App() {
         </div>
 
         <CabinetsPanel
+          key={`cabinets-${clearedTimes}`}
           onPrintShoppingList={(withPrices) => printShoppingList(makeShoppingList(), { withPrices })}
           cuttingPlans={{ chipboard: packingResult, hardboard: hardboardResult }}
           getShoppingCheck={() => ({
@@ -1042,23 +1031,11 @@ function App() {
           cabinets={cabinets}
           sheets={sheets}
           dailyRateEur={dailyRateEur}
-          settings={{ hardware: settings, assemblyTime: assemblyTimeSettings }}
+          settings={allSettings}
           onDailyRateChange={setDailyRateEur}
           onHardwareSettingsChange={(hardware) => {
-            const doorsChanged = hardware.externalDoors !== settings.externalDoors
-            setSettings(hardware)
-            saveSettings(hardware)
-            persistAccountSettings(hardware, assemblyTimeSettings)
-            if (doorsChanged && cabinets.length > 0) {
-              const next = rebuildCabinets(cabinetState, {
-                hardware,
-                assemblyTime: assemblyTimeSettings,
-              })
-              setCabinets(next.cabinets)
-              setParts(next.parts)
-              setEdgeBanding(next.edgeBanding)
-            }
-            resetPacking()
+            changeSettings(hardware)
+            rebuildForDoors(hardware)
           }}
           applyAdd={handleAddCabinet}
           applyUpdate={handleUpdateCabinet}
@@ -1071,10 +1048,13 @@ function App() {
         />
 
         <RoomPlanView
+          key={`room-${clearedTimes}`}
           room={roomInUse}
           cabinets={activeCabinets}
           finishes={settings.boardFinishes}
           userId={user?.uid ?? null}
+          projectId={openProject?.id ?? null}
+          clientReplies={clientReplies}
           onChange={(next) => {
             remember()
             // The switched-off cabinets keep their place in the room for when they come back.
@@ -1089,24 +1069,18 @@ function App() {
           onResizeCabinet={handleResizeCabinet}
           onLayWorktops={handleLayWorktops}
           onWorktopPrice={(worktopEurPerM) => handleSaveSettings({ ...settings, worktopEurPerM })}
-          onWaterStripPrice={(waterStripEurPerM) => handleSaveSettings({ ...settings, waterStripEurPerM })}
           onSplashPrice={(splashEurPerM) => handleSaveSettings({ ...settings, splashEurPerM })}
           onWorktopBilling={(patch) => handleSaveSettings({ ...settings, ...patch })}
           onLedProfilePrice={(ledProfileEurPerM) => handleSaveSettings({ ...settings, ledProfileEurPerM })}
-          onKitchenSizes={(sizes) => {
-            // Only for the next ones from the menu: nothing in the project changes.
-            const next = { ...settings, ...sizes }
-            setSettings(next)
-            saveSettings(next)
-            persistAccountSettings(next, assemblyTimeSettings)
-          }}
+          // Only for the next ones from the menu: nothing in the project changes.
+          onKitchenSizes={(sizes) => changeSettings({ ...settings, ...sizes })}
           onSwapColor={handleSwapColor}
           onSetFinish={handleSetFinish}
           onApplyClientChoices={handleClientChoices}
           onShowVariant={handleShowVariant}
           projectPriceEur={projectPrice}
           pricing={{ sheets, hardware: settings, assemblyTime: assemblyTimeSettings, dailyRateEur, shoppingList: makeShoppingList, offer: makeOffer }}
-          onWorkDaysChange={handleWorkDaysChange}
+          onWorkDaysChange={(workDays) => changeSettings({ ...settings, workDays })}
         />
 
         <div className="flex flex-wrap gap-3">
@@ -1145,13 +1119,7 @@ function App() {
             size="lg"
             variant="destructive"
             onClick={clearAll}
-            disabled={
-              sheets.length === 0 &&
-              parts.length === 0 &&
-              cabinets.length === 0 &&
-              !packingResult &&
-              !hardboardResult
-            }
+            disabled={nothingToClear}
           >
             <Trash2 className="h-4 w-4" />
             Изчисти всичко
@@ -1192,12 +1160,9 @@ function App() {
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {chipVariants.map((variant, i) => (
-                  <Button
+                  <PickButton
                     key={variant.variantKey + i}
-                    type="button"
-                    size="sm"
-                    variant={i === chipVariantIndex ? 'default' : 'outline'}
-                    aria-pressed={i === chipVariantIndex}
+                    picked={i === chipVariantIndex}
                     className="h-auto min-w-0 flex-col items-start whitespace-normal py-1.5 text-left"
                     onClick={() => {
                       setChipVariantIndex(i)
@@ -1206,7 +1171,7 @@ function App() {
                   >
                     <span className="font-semibold">Вариант {i + 1}</span>
                     <span className="text-xs font-normal opacity-80">{variantSummary(variant)}</span>
-                  </Button>
+                  </PickButton>
                 ))}
               </div>
             </section>
@@ -1254,7 +1219,7 @@ function App() {
         onSave={handleSaveSettings}
         onReset={handleResetSettings}
         assemblyTimeSettings={assemblyTimeSettings}
-        onSaveAssemblyTime={handleSaveAssemblyTimeSettings}
+        onSaveAssemblyTime={changeAssemblyTime}
         onResetAssemblyTime={handleResetAssemblyTimeSettings}
         signedIn={user != null}
       />

@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { parsePartColors, DEFAULT_PART_COLORS } from './colors'
 import {
   isSoftCloseSlide,
@@ -48,14 +49,8 @@ import {
   type InteriorFittings,
 } from './fronts'
 import {
-  CLOTHES_RAIL_SECTION_MM,
-  DEFAULT_CLOTHES_RAIL_FROM_TOP_MM,
-  MAX_CLOTHES_RAILS,
-  MIN_CLOTHES_RAIL_TO_SHELF_MM,
-  cabinetColumns,
-  evenLowerRailY,
-  fittingsCountsFromParams,
-  resolvePartitions,
+  CLOTHES_RAIL_SECTION_MM, DEFAULT_CLOTHES_RAIL_FROM_TOP_MM, MAX_CLOTHES_RAILS, MIN_CLOTHES_RAIL_TO_SHELF_MM,
+  evenLowerRailY, fittingsCountsFromParams, topBaysOf,
 } from './zones'
 import { SLIDING_PARTITION_SETBACK_MM, SLIDING_UPPER_TRACK_HEIGHT_MM } from './sliding-doors'
 import { formatMm } from '../utils'
@@ -198,7 +193,8 @@ export function plinthFrontOverhang(
   const overlayDoor = !f.innerDoors && counts.doorCount > 0
   const overlayDrawer = !f.innerDrawerFronts && counts.drawerCount > 0
   if (f.depthMode === 'with-door') {
-    if (f.innerDoors && overlayDoor && !overlayDrawer) return 0
+    const hasFronts = counts.doorCount > 0 || counts.drawerCount > 0
+    if (hasFronts && !overlayDoor && !overlayDrawer) return 0
     return frontDoorOverhang(thickness)
   }
   if (f.depthMode === 'without-door' || f.depthMode === 'no-doors') {
@@ -209,10 +205,7 @@ export function plinthFrontOverhang(
 
 export function parseNightstandParams(raw: Record<string, unknown>): NightstandParams {
   const d = DEFAULT_NIGHTSTAND_PARAMS
-  const num = (key: keyof NightstandParams, fallback: number) => {
-    const v = raw[key]
-    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback
-  }
+  const num = (key: keyof NightstandParams, fallback: number) => positiveOr(raw[key], fallback)
   const leg = num('legHeight', d.legHeight)
   const depth = num('depth', d.depth)
   const thickness = num('thickness', d.thickness)
@@ -445,8 +438,7 @@ export function generatePlinthCabinet(
   }
 
   const nPart = p.partitions?.length ?? 0
-  const { partitions } = resolvePartitions(p.partitions ?? [], m.innerW, p.thickness)
-  const columns = cabinetColumns(partitions, m.innerW, p.thickness)
+  const columns = topBaysOf(p, m.innerW, m.innerH)
   const bayCount = Math.max(1, columns.length)
   const bottomScrewsPerSide = confirmatCount(m.bottomOuter ? m.bottomD : m.sideD)
   const bottomScrewsTotal = bottomScrewsPerSide * 2
@@ -639,6 +631,7 @@ export function generatePlinthCabinet(
       shelfD: m.shelfD,
       frontHeight: m.sliding ? m.innerH : m.frontHeight,
       benchBoxes: opts.benchBoxes,
+      fasciaH: p.topStyle === 'fascia' ? p.railWidth : 0,
     },
     panels,
     hardware,
@@ -651,7 +644,8 @@ export function generatePlinthCabinet(
       {
         width: p.width,
         height: p.height,
-        plinthHeight: hasPlinth ? p.plinthHeight : m.bottomRaise,
+        openBelow: m.supportH,
+        openKind: p.useLegs ? 'legs' : hasPlinth ? 'plinth' : 'raised',
         dividerCentersMm: interior.backNails.dividerCentersMm,
       },
       panels,
@@ -677,7 +671,7 @@ export function generatePlinthCabinet(
     backDividerCentersMm: interior.backNails.dividerCentersMm,
     backPartialLengthsMm: interior.backNails.partialLengthsMm,
     backShelfLengthsMm: interior.backNails.shelfLengthsMm,
-    backPlinthMm: hasPlinth ? p.plinthHeight : m.bottomRaise,
+    backPlinthMm: m.supportH,
     shelfCount: interior.shelfCount,
     doorCount: m.sliding ? 0 : interior.doorCount,
     drawerCount: interior.drawerCount,

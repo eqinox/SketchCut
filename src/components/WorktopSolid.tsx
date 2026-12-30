@@ -1,4 +1,5 @@
-import { splashLength, splashThickness, STRIP_MM, stripLengths, type WorktopParams } from '@/lib/cabinets/worktop'
+import { shopStrip, stripPaint, stripProfile } from '@/lib/cabinets/strip-stock'
+import { ownsSplash, splashBehind, splashLength, splashThickness, stripLengths, type WorktopParams } from '@/lib/cabinets/worktop'
 import { isSteelSink, itemFront, itemSize, SINK_DEPTH_MM, sinkBowl, type WorktopItem } from '@/lib/cabinets/worktop-items'
 import { useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
 
@@ -82,7 +83,7 @@ function Splash({ params: p }: { params: WorktopParams }) {
   return (
     <Part
       x={-p.splashLeft}
-      y={-p.splashHeight}
+      y={-p.splashUp - p.splashHeight}
       z={p.depth - splashThickness(p)}
       w={splashLength(p)}
       h={p.splashHeight}
@@ -94,16 +95,31 @@ function Splash({ params: p }: { params: WorktopParams }) {
   )
 }
 
-/** The water strip along the wall, on the sides that were chosen. */
+/** The water strip along the wall, on the sides that were chosen. In a corner the two run into each other. */
 function Strips({ params: p }: { params: WorktopParams }) {
+  const strip = shopStrip(p.stripId)
+  const { deep, high } = strip
   const long = stripLengths(p)
-  const back = p.depth - (p.splash ? splashThickness(p) : 0)
-  const own = { y: -STRIP_MM, h: STRIP_MM, color: '#c4c8cb', metal: true, piece: 'strip' }
+  const back = p.depth - splashBehind(p)
+  const outline = stripProfile(strip)
+  const across = (from: (out: number) => number) => outline.map(([out, up]): [number, number] => [from(out), high - up])
+  const own = { y: -high, h: high, ...stripPaint(strip), piece: 'strip' }
+  const turn = (side: 'left' | 'right') => (p.stripEnds[side].at === 'turn' ? deep : 0)
+  const side = { z: 0, w: deep, d: back }
   return (
     <>
-      {long.stripBack != null && <Part x={0} z={back - STRIP_MM} w={long.stripBack} d={STRIP_MM} {...own} />}
-      {long.stripLeft != null && <Part x={0} z={0} w={STRIP_MM} d={long.stripLeft} {...own} />}
-      {long.stripRight != null && <Part x={p.width - STRIP_MM} z={0} w={STRIP_MM} d={long.stripRight} {...own} />}
+      {long.stripBack != null && (
+        <Part
+          x={-p.stripEnds.left.past - turn('left')}
+          z={back - deep}
+          w={long.stripBack + turn('left') + turn('right')}
+          d={deep}
+          profile={{ along: 'x', points: across((out) => deep - out) }}
+          {...own}
+        />
+      )}
+      {long.stripLeft != null && <Part x={0} {...side} profile={{ along: 'z', points: across((out) => out) }} {...own} />}
+      {long.stripRight != null && <Part x={p.width - deep} {...side} profile={{ along: 'z', points: across((out) => deep - out) }} {...own} />}
     </>
   )
 }
@@ -122,7 +138,7 @@ export function WorktopSolid({ params }: { params: WorktopParams }) {
   useCaptureSolid({ kind: 'box', x: 0, y: 0, z: 0, w: params.width, h: params.height, d: params.depth, color: params.color, piece: 'worktop', ...(holes.length > 0 ? { holes } : {}) })
   return (
     <>
-      {params.splash && <Splash params={params} />}
+      {ownsSplash(params) && <Splash params={params} />}
       <Strips params={params} />
       {placed.map(({ item, ...at }) => (item.kind === 'hob' ? <Hob key={item.id} item={item} {...at} /> : <Sink key={item.id} item={item} {...at} />))}
     </>

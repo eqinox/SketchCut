@@ -1,5 +1,7 @@
 import { FileDown, Printer, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { PickButton } from '@/components/ui/choice'
+import { Hint } from '@/components/ui/texts'
 import { finishById, type BoardFinish } from '@/lib/board-finishes'
 import { decorSheetFor, type DecorSheet } from '@/lib/finish-photo'
 import { SheetSvg, formatDim, labelableWasteRects, type SheetGrain } from '@/lib/layout-drawing'
@@ -110,14 +112,9 @@ export function CuttingLayout({
           <span className="rounded-md bg-[var(--color-secondary)] px-2 py-1 text-sm">
             Фира: <strong>{totalWastePercent.toFixed(1)}%</strong>
           </span>
-          <Button
-            variant={colored ? 'default' : 'outline'}
-            size="sm"
-            aria-pressed={colored}
-            onClick={() => setColored((on) => !on)}
-          >
+          <PickButton picked={colored} onClick={() => setColored((on) => !on)}>
             Цветен
-          </Button>
+          </PickButton>
           <Button variant="outline" size="sm" onClick={() => printCuttingPlan(result, grains)}>
             <Printer className="h-4 w-4" />
             Принтирай
@@ -136,20 +133,20 @@ export function CuttingLayout({
       </div>
 
       {colored && (
-        <p className="text-xs text-[var(--color-muted-foreground)]">
+        <Hint>
           {coloredFinishes.some((finish) => finish.image)
             ? 'Фладерът тече по дългата страна на плочата.'
             : 'Няма снимка на цвета — вижда се само боята, без посока на фладера.'}
           {coloredFinishes.some((finish) => finish.image) &&
             coloredFinishes.some((finish) => !finish.image) &&
             ' Цвят без снимка е само боя.'}
-        </p>
+        </Hint>
       )}
 
-      <p className="text-xs text-[var(--color-muted-foreground)]">
+      <Hint>
         Задръж детайл, докато се маркира, после влачи — приближават се автоматично към разрез
         (±3 см) · разрез: 3 мм
-      </p>
+      </Hint>
 
       {groups.map((group) => {
         const area = group.items.reduce((sum, item) => sum + item.sheet.sheetWidth * item.sheet.sheetHeight, 0)
@@ -197,7 +194,7 @@ export function CuttingLayout({
                       />
                     </div>
 
-                    <p className="mt-2 text-xs text-[var(--color-muted-foreground)]">
+                    <Hint className="mt-2">
                       {sheet.placed.length} детайла · Разрез: 3 мм
                       {labelableWasteRects(sheet.wasteRects).length > 0 && (
                         <>
@@ -209,7 +206,7 @@ export function CuttingLayout({
                           мм
                         </>
                       )}
-                    </p>
+                    </Hint>
                   </div>
                 )
               })}

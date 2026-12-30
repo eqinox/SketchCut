@@ -1,6 +1,7 @@
+import { ShoppingRows } from '@/components/ShoppingRows'
 import { Printer } from 'lucide-react'
 import { formatEur } from '@/lib/cabinets'
-import { clientNote, printShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
+import { printShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
 
 /**
  * The shopping list on the screen, with prices: boards, edge, fronts to order and hardware, the
@@ -16,20 +17,7 @@ export function ShoppingListView({ list }: { list: ShoppingList }) {
       {list.sections.map((section) => (
         <section key={section.title}>
           <h3 className="mb-1 border-b-2 border-neutral-900 pb-0.5 font-semibold">{section.title}</h3>
-          <ul>
-            {section.rows.map((row, index) => (
-              <li key={`${row.name}-${index}`} className="flex gap-2 border-b border-neutral-200 py-1.5">
-                <span className="min-w-0 flex-1">
-                  <span className="block">{row.name}</span>
-                  {clientNote(row) && <span className="block text-xs text-neutral-500">{clientNote(row)}</span>}
-                </span>
-                <span className="shrink-0 text-right font-semibold whitespace-nowrap tabular-nums">{row.qty}</span>
-                <span className="w-20 shrink-0 text-right whitespace-nowrap tabular-nums">
-                  {row.priceEur != null ? formatEur(row.priceEur) : '—'}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ShoppingRows rows={section.rows} />
         </section>
       ))}
       <div className="border-t-2 border-neutral-900 pt-1.5">

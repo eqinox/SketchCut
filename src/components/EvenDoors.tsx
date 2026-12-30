@@ -1,4 +1,5 @@
 import { DraftNumber } from '@/components/DraftNumber'
+import { Hint } from '@/components/ui/texts'
 import { layEven, spanOf, type EvenResult, type EvenRow, type EvenSpan } from '@/lib/even-doors'
 import { formatMm } from '@/lib/utils'
 
@@ -18,9 +19,9 @@ export function EvenDoors({ rows, nameOf, onLay }: { rows: EvenRow[]; nameOf: (c
   }
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-xs text-[var(--color-muted-foreground)]">
+      <Hint>
         Избери колко дълъг да е редът. Ширините на шкафовете се сменят така, че всички врати да са еднакви.
-      </p>
+      </Hint>
       {rows.map((row, index) => {
         const doors = row.parts.reduce((sum, part) => sum + part.doors, 0)
         const kept = row.parts.filter((part) => part.doors === 0)
@@ -35,10 +36,10 @@ export function EvenDoors({ rows, nameOf, onLay }: { rows: EvenRow[]; nameOf: (c
               {rows.length > 1 ? `Ред ${index + 1}: ` : ''}
               {row.parts.length === 1 ? '1 шкаф' : `${row.parts.length} шкафа`}, {doors === 1 ? '1 врата' : `${doors} врати`}
             </h4>
-            <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
+            <Hint className="mb-2">
               Ширини сега: {row.parts.map((part) => formatMm(part.width)).join(' + ')} = {formatMm(row.now.to - row.now.from)} мм
               {done ? '. Вратите са еднакви.' : ''}
-            </p>
+            </Hint>
             <div className="flex flex-col gap-1.5">
               {choices.map(([label, span]) => {
                 const laid = layEven(row, span)
@@ -78,11 +79,11 @@ export function EvenDoors({ rows, nameOf, onLay }: { rows: EvenRow[]; nameOf: (c
                   }}
                 />
               </label>
-              <p className="text-xs text-[var(--color-muted-foreground)]">Най-много {formatMm(Math.floor(row.free.to - row.free.from))} мм.</p>
+              <Hint>Най-много {formatMm(Math.floor(row.free.to - row.free.from))} мм.</Hint>
               {kept.length > 0 && (
-                <p className="text-xs text-[var(--color-muted-foreground)]">
+                <Hint>
                   Не се сменят: {kept.map((part) => `${nameOf(part.cabinetId)} (${part.why})`).join(', ')}.
-                </p>
+                </Hint>
               )}
             </div>
           </section>

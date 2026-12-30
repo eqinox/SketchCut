@@ -1,5 +1,6 @@
 import { parseBoardFinishes, type BoardFinish } from './board-finishes'
 import { withShopBoards } from './kronospan-color'
+import { amountOr, asRecord, readSaved, workDaysOr } from './saved-fields'
 import {
   DEFAULT_SLIDING_CAP_SKUS,
   DEFAULT_SLIDING_HANDLE_SKUS,
@@ -37,6 +38,8 @@ export interface HardwareSettings {
   worktopPricesEur: PriceByLength
   /** The plinth is paid by whole ones, as it is sold. Off: only for the part that is used. */
   billWholeKicks: boolean
+  /** The same for the water strip on the worktop. */
+  billWholeStrips: boolean
   /**
    * Only in a client's link: what the shops asked when it was sent, by `balkan-` and the code or `gstroy-` and the id.
    * The prices in the app change every week, the client's price must not.
@@ -96,8 +99,6 @@ export interface HardwareSettings {
   ledStripEurPerM: number
   /** Aluminium channel with its cover for the LED strip under wall cabinets, EUR per metre. 0: not set yet. */
   ledProfileEurPerM: number
-  /** Water strip on the worktop along the wall, EUR per metre. 0: not set yet. */
-  waterStripEurPerM: number
   /** Power supply for the LED strip, EUR each. */
   ledDriverEur: number
   /** Switch for the mirror light, EUR each. */
@@ -190,6 +191,7 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   billWholeSplashes: true,
   worktopPricesEur: {},
   billWholeKicks: true,
+  billWholeStrips: true,
   shopPricesEur: {},
   kitchenBaseHeightMm: 820,
   kitchenBaseDepthMm: 560,
@@ -221,7 +223,6 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
   mirrorSiliconeEur: 5,
   ledStripEurPerM: 6,
   ledProfileEurPerM: 0,
-  waterStripEurPerM: 0,
   ledDriverEur: 12,
   ledSwitchEur: 8,
   bedLiftMechanismEur: 25,
@@ -243,15 +244,6 @@ export const DEFAULT_HARDWARE_SETTINGS: HardwareSettings = {
 
 const SETTINGS_KEY = 'sketchcut-hardware-settings'
 
-function num(src: Record<string, unknown>, key: string, fallback: number): number {
-  const v = src[key]
-  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback
-}
-
-function flag(src: Record<string, unknown>, key: string, fallback: boolean): boolean {
-  return typeof src[key] === 'boolean' ? (src[key] as boolean) : fallback
-}
-
 /** Cutting + machine edging minutes are omitted from the bill. */
 export function omitsCuttingEdgingLabor(s: HardwareSettings): boolean {
   return s.skipCuttingEdgingLabor || s.skipBoardAndEdgeCost
@@ -259,8 +251,7 @@ export function omitsCuttingEdgingLabor(s: HardwareSettings): boolean {
 
 function mergePriceMap(defaults: PriceByLength, raw: unknown): PriceByLength {
   const out: PriceByLength = { ...defaults }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(asRecord(raw))) {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) out[key] = value
   }
   return out
@@ -271,14 +262,7 @@ function newerPrice(saved: number, old: number[], current: number): number {
   return old.includes(saved) ? current : saved
 }
 
-/** Work days as saved; any day out of 0–6 is dropped, and none at all keeps the usual ones. */
-function parseWorkDays(raw: unknown, fallback: number[]): number[] {
-  if (!Array.isArray(raw)) return [...fallback]
-  const days = [...new Set(raw.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6))].sort()
-  return days.length > 0 ? days : [...fallback]
-}
-
-export type WorktopBilling = Pick<HardwareSettings, 'billWholeWorktops' | 'billWholeSplashes' | 'billWholeKicks' | 'worktopPricesEur'>
+export type WorktopBilling = Pick<HardwareSettings, 'billWholeWorktops' | 'billWholeSplashes' | 'billWholeKicks' | 'billWholeStrips' | 'worktopPricesEur'>
 
 /** A shop's price: today's, or in a client's link the one from the day it was sent. */
 export function shopPrice<T extends number | null>(settings: Partial<Pick<HardwareSettings, 'shopPricesEur'>>, key: string, now: T): number | T {
@@ -300,75 +284,38 @@ export function clampKitchenSize(key: keyof KitchenSizes, mm: number): number {
   return Math.max(least, Math.min(most, Math.round(mm)))
 }
 
+const KITCHEN_SIZE_KEYS = Object.keys(KITCHEN_LIMITS) as (keyof KitchenSizes)[]
+
 export function kitchenSizes(settings: KitchenSizes): KitchenSizes {
-  const { kitchenBaseHeightMm, kitchenBaseDepthMm, kitchenSplashMm, kitchenWallHeightMm, kitchenWallDepthMm } = settings
-  return { kitchenBaseHeightMm, kitchenBaseDepthMm, kitchenSplashMm, kitchenWallHeightMm, kitchenWallDepthMm }
+  return Object.fromEntries(KITCHEN_SIZE_KEYS.map((key) => [key, settings[key]])) as KitchenSizes
 }
 
 /** Normalize stored/DB JSON into a full settings object. */
 export function parseHardwareSettings(raw: unknown): HardwareSettings {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const src = asRecord(raw)
   const d = DEFAULT_HARDWARE_SETTINGS
-  const smallScrewFallback = num(
-    src,
-    'screw4x16_1000PackEur',
-    num(src, 'hingeScrew1000PackEur', d.smallScrew1000PackEur),
-  )
+  const saved = readSaved(src, d)
+  for (const key of KITCHEN_SIZE_KEYS) saved[key] = clampKitchenSize(key, amountOr(src[key], d[key]))
   return {
-    hingeSoftCloseEur: num(src, 'hingeSoftCloseEur', d.hingeSoftCloseEur),
-    worktopEurPerM: Math.max(0, num(src, 'worktopEurPerM', d.worktopEurPerM)),
-    splashEurPerM: Math.max(0, num(src, 'splashEurPerM', d.splashEurPerM)),
-    billWholeWorktops: flag(src, 'billWholeWorktops', d.billWholeWorktops),
-    billWholeSplashes: flag(src, 'billWholeSplashes', d.billWholeSplashes),
+    ...saved,
     worktopPricesEur: mergePriceMap(d.worktopPricesEur, src.worktopPricesEur),
-    billWholeKicks: flag(src, 'billWholeKicks', d.billWholeKicks),
     shopPricesEur: mergePriceMap(d.shopPricesEur, src.shopPricesEur),
-    kitchenBaseHeightMm: clampKitchenSize('kitchenBaseHeightMm', num(src, 'kitchenBaseHeightMm', d.kitchenBaseHeightMm)),
-    kitchenBaseDepthMm: clampKitchenSize('kitchenBaseDepthMm', num(src, 'kitchenBaseDepthMm', d.kitchenBaseDepthMm)),
-    kitchenSplashMm: clampKitchenSize('kitchenSplashMm', num(src, 'kitchenSplashMm', d.kitchenSplashMm)),
-    kitchenWallHeightMm: clampKitchenSize('kitchenWallHeightMm', num(src, 'kitchenWallHeightMm', d.kitchenWallHeightMm)),
-    kitchenWallDepthMm: clampKitchenSize('kitchenWallDepthMm', num(src, 'kitchenWallDepthMm', d.kitchenWallDepthMm)),
-    hingeNormalEur: num(src, 'hingeNormalEur', d.hingeNormalEur),
-    useNormalHinge: flag(src, 'useNormalHinge', d.useNormalHinge),
-    workDays: parseWorkDays(src.workDays, d.workDays),
-    smallScrew1000PackEur: num(src, 'smallScrew1000PackEur', smallScrewFallback),
-    screw5x60_500PackEur: num(src, 'screw5x60_500PackEur', d.screw5x60_500PackEur),
-    shelfPinEur: num(src, 'shelfPinEur', d.shelfPinEur),
-    handleNormalEur: num(src, 'handleNormalEur', d.handleNormalEur),
-    handleTaraEur: num(src, 'handleTaraEur', d.handleTaraEur),
-    slidingHandleEurPerM: num(src, 'slidingHandleEurPerM', d.slidingHandleEurPerM),
-    slidingCapEurPerM: num(src, 'slidingCapEurPerM', d.slidingCapEurPerM),
+    workDays: workDaysOr(src.workDays, d.workDays),
+    // It had other names before.
+    smallScrew1000PackEur: [src.smallScrew1000PackEur, src.screw4x16_1000PackEur, src.hingeScrew1000PackEur].reduceRight(
+      (usual: number, value) => amountOr(value, usual),
+      d.smallScrew1000PackEur,
+    ),
     slidingUpperTrackEur: parseSlidingTrackPrices(src.slidingUpperTrackEur, d.slidingUpperTrackEur),
     slidingLowerTrackEur: parseSlidingTrackPrices(src.slidingLowerTrackEur, d.slidingLowerTrackEur),
-    slidingMvp005KitEur: num(src, 'slidingMvp005KitEur', d.slidingMvp005KitEur),
-    slidingSoftCloseEur: num(src, 'slidingSoftCloseEur', d.slidingSoftCloseEur),
     slidingHandleSkus: parseSlidingSkuList(src.slidingHandleSkus, d.slidingHandleSkus),
     slidingCapSkus: parseSlidingSkuList(src.slidingCapSkus, d.slidingCapSkus),
     slidingLinks: parseSlidingLinks(src.slidingLinks),
-    clothesRailEurPerM: num(src, 'clothesRailEurPerM', d.clothesRailEurPerM),
     // 112.4 was the old price that came with the program. It went up to 120, so the old one is replaced.
-    bedSlatFrameEur: newerPrice(num(src, 'bedSlatFrameEur', d.bedSlatFrameEur), [0, 112.4], d.bedSlatFrameEur),
-    mirrorEurPerM2: num(src, 'mirrorEurPerM2', d.mirrorEurPerM2),
-    mirrorEdgeEurPerM: num(src, 'mirrorEdgeEurPerM', d.mirrorEdgeEurPerM),
-    mirrorSiliconeEur: num(src, 'mirrorSiliconeEur', d.mirrorSiliconeEur),
-    ledStripEurPerM: num(src, 'ledStripEurPerM', d.ledStripEurPerM),
-    ledProfileEurPerM: Math.max(0, num(src, 'ledProfileEurPerM', d.ledProfileEurPerM)),
-    waterStripEurPerM: Math.max(0, num(src, 'waterStripEurPerM', d.waterStripEurPerM)),
-    ledDriverEur: num(src, 'ledDriverEur', d.ledDriverEur),
-    ledSwitchEur: num(src, 'ledSwitchEur', d.ledSwitchEur),
+    bedSlatFrameEur: newerPrice(saved.bedSlatFrameEur, [0, 112.4], d.bedSlatFrameEur),
     // 0 meant the price was never set. The mechanism with dampers costs 25 €.
-    bedLiftMechanismEur: newerPrice(num(src, 'bedLiftMechanismEur', d.bedLiftMechanismEur), [0], d.bedLiftMechanismEur),
-    bottlePulloutEur: Math.max(0, num(src, 'bottlePulloutEur', d.bottlePulloutEur)),
-    edgeMm2Eur: num(src, 'edgeMm2Eur', d.edgeMm2Eur),
-    edgeMm05Eur: num(src, 'edgeMm05Eur', d.edgeMm05Eur),
-    billWholeSheets: flag(src, 'billWholeSheets', d.billWholeSheets),
-    chipboardPriceEur: num(src, 'chipboardPriceEur', d.chipboardPriceEur),
+    bedLiftMechanismEur: newerPrice(saved.bedLiftMechanismEur, [0], d.bedLiftMechanismEur),
     boardFinishes: parseBoardFinishes(src.boardFinishes),
-    hardboardPriceEur: num(src, 'hardboardPriceEur', d.hardboardPriceEur),
-    billWholeHardboardSheets: flag(src, 'billWholeHardboardSheets', d.billWholeHardboardSheets),
-    skipCuttingEdgingLabor: flag(src, 'skipCuttingEdgingLabor', d.skipCuttingEdgingLabor),
-    skipBoardAndEdgeCost: flag(src, 'skipBoardAndEdgeCost', d.skipBoardAndEdgeCost),
-    externalDoors: flag(src, 'externalDoors', d.externalDoors),
     slideRollerEur: mergePriceMap(d.slideRollerEur, src.slideRollerEur),
     slideSoftFullEur: mergePriceMap(d.slideSoftFullEur, src.slideSoftFullEur),
     slideSoftPartialEur: mergePriceMap(d.slideSoftPartialEur, src.slideSoftPartialEur),

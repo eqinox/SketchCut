@@ -1,68 +1,18 @@
+import { useSolidPacks } from '@/lib/view3d/solid-packs'
+import { PaperButton, PhotoOpening } from '@/components/OpeningFields'
+import { CabinetCapture } from '@/components/CabinetCapture'
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CabinetPreview } from '@/components/CabinetPreview'
-import { HINGE_OPEN_3D_DEG } from '@/lib/cabinets/draw-3d'
-import { softHinges } from '@/lib/cabinets/soft-hinges'
-import { loadSettings } from '@/lib/settings'
-import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
-import { hingeOffsetsFromTop } from '@/lib/cabinets/hardware'
-import {
-  DrawPlaceContext,
-  SceneCaptureContext,
-  createCaptureStore,
-  useCaptureSolid,
-  type CaptureStore,
-  type SceneSolid,
-} from '@/lib/cabinets/scene-solids'
-import {
-  arrangeMany,
-  attachmentTouchesHost,
-  cabinetOuterSize,
-  groupOuterSize,
-  isCombinationType,
-  parseCombination,
-  paramsWithSpanHinges,
-  spanDoorCountOf,
-  spanDoorKey,
-  spanFrontBox,
-} from '@/lib/cabinets/compose'
-import { mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
-import { mirrorLeavesNoPull, parseDoorHinges, usualHingeSide } from '@/lib/cabinets/door-hinges'
-import { finishById, type BoardFinish } from '@/lib/board-finishes'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { cabinetOuterSize, groupOuterSize, isCombinationType } from '@/lib/cabinets/compose'
+import { type BoardFinish } from '@/lib/board-finishes'
 import { type RoomPlacement, type RoomSlide, type RoomStretch, mountRoomStudio, type FloorRect, type RoomLighting, type RoomStudio } from '@/lib/view3d/room-photo'
 import { pieceSpan, type RoomPlan } from '@/lib/room'
 import {
-  OPENING_NAME,
-  WALL_NAME,
-  clampOpening,
-  isFixture,
-  placeAt,
-  placedByClick,
-  RADIATOR_SECTION,
-  openingColor,
-  openingTop,
-  openingsIn,
-  swatchesFor,
-  fixtureInsert,
-  sashCount,
-  windowFrame,
-  alongForFar,
-  limitEndLabel,
-  limitStartLabel,
-  openingFar,
-  wallAlongLabel,
-  wallFarLabel,
-  wallLimits,
-  type RoomOpening,
+  DRAFT_OPENING_ID, clampOpening, withOpening, isFixture, placeAt, placedByClick, openingsIn, type RoomOpening,
   type RoomOpeningKind,
-  type RoomWall,
 } from '@/lib/room-openings'
 import { pullRaises, withRaisedPulls } from '@/lib/room-pulls'
-import { pullChoiceFrom, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
 import { generateId } from '@/lib/utils'
-import { DraftNumber } from '@/components/DraftNumber'
-import { RoomSwatchPicker, WindowFramePicker } from '@/components/RoomSwatchPicker'
-import { Button } from '@/components/ui/button'
 import { PhotoShotButton } from '@/components/PhotoShot'
 import { Loading3D, Refreshing3D } from '@/components/Loading3D'
 import { useDecorPictures, useDecorSheets, useFirstLoad, useSteady } from '@/lib/view3d/steady'
@@ -75,177 +25,12 @@ import { isFillerType } from '@/lib/cabinets/filler'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 import type { CabinetInstance } from '@/types'
 
-function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
-  // Also boards that are only in the Kronospan catalogue, not in this device's saved list.
-  return typeof id === 'string' ? finishById(finishes, id) : undefined
-}
-
-function MemberPreview({
-  cabinet,
-  finishes,
-  hideDoors,
-}: {
-  cabinet: CabinetInstance
-  finishes: BoardFinish[]
-  hideDoors: boolean
-}) {
-  const carcass = finishOf(finishes, cabinet.params.carcassFinishId)
-  const front = finishOf(finishes, cabinet.params.frontFinishId) ?? carcass
-  const back = finishOf(finishes, cabinet.params.backFinishId)
-  return (
-    <CabinetPreview
-      typeId={cabinet.typeId}
-      params={cabinet.params}
-      part="main"
-      captureSolids
-      showFronts
-      hideDoors={hideDoors}
-      doorView="closed"
-      carcassColor={carcass?.color}
-      carcassImage={carcass?.image}
-      frontColor={front?.color}
-      frontImage={front?.image}
-      backColor={back?.color}
-      backImage={back?.image}
-      finishes={finishes}
-    />
-  )
-}
-
-/** Builds a cabinet's 3D pieces off screen and hands them over. */
-export function CabinetCapture({
-  cabinet,
-  cabinets,
-  finishes,
-  onSolids,
-}: {
-  cabinet: CabinetInstance
-  cabinets: CabinetInstance[]
-  finishes: BoardFinish[]
-  onSolids: (id: string, solids: SceneSolid[]) => void
-}) {
-  const storeRef = useRef<CaptureStore | null>(null)
-  if (!storeRef.current) storeRef.current = createCaptureStore()
-  const store = storeRef.current
-  const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  useEffect(() => {
-    onSolids(cabinet.id, solids)
-  }, [cabinet.id, solids, onSolids])
-
-  const group = isCombinationType(cabinet.typeId) ? combinationCapture(cabinet, cabinets, finishes) : null
-  return (
-    <SceneCaptureContext.Provider value={store}>
-      <div className="hidden" aria-hidden>
-        {group ? (
-          <>
-            {group.guests.map((guest) => (
-              <DrawPlaceContext.Provider key={guest.key} value={{ x: guest.at.x, y: guest.at.y, localLeft: 0, localTop: 0 }}>
-                <MemberPreview cabinet={guest.cabinet} finishes={finishes} hideDoors={guest.hideDoors} />
-              </DrawPlaceContext.Provider>
-            ))}
-            <DrawPlaceContext.Provider value={{ x: group.host.at.x, y: group.host.at.y, localLeft: 0, localTop: 0 }}>
-              <MemberPreview cabinet={group.host.cabinet} finishes={finishes} hideDoors={group.host.hideDoors} />
-            </DrawPlaceContext.Provider>
-            {group.doors.map((door) => (
-              <SpanDoor key={`${door.x}-${door.y}-${door.w}`} door={door} color={group.doorColor} />
-            ))}
-          </>
-        ) : (
-          <MemberPreview cabinet={cabinet} finishes={finishes} hideDoors={false} />
-        )}
-      </div>
-    </SceneCaptureContext.Provider>
-  )
-}
-
-/**
- * A door over the whole joined cabinet (wardrobe and top cabinet together): a real hinged door in
- * 3D, so a click opens it first, and only then the drawers behind it. The hinges are on the side
- * away from its handle.
- */
-function SpanDoor({
-  door,
-  color,
-}: {
-  door: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number; place?: DoorPullPlace }
-  color: string
-}) {
-  const glass = door.glass
-  const sku = glass && door.noPull ? 'none' : door.sku
-  const side = door.hinge
-  useCaptureSolid({
-    kind: 'door',
-    hingeX: side === 'left' ? door.x : door.x + door.w,
-    y: door.y,
-    z: 0,
-    width: door.w,
-    height: door.h,
-    thickness: 18,
-    side,
-    openDeg: HINGE_OPEN_3D_DEG,
-    color,
-    hingeFromTop: hingeOffsetsFromTop(door.h),
-    pull: sku === 'none' ? undefined : { key: `span:${Math.round(door.pullX)}:${Math.round(door.y)}`, sku, place: door.place },
-    ...(glass ? { mirror: { x: glass.x, y: glass.y, width: glass.width, height: glass.height } } : {}),
-    ...(door.soft ? { soft: true } : {}),
-  })
-  return null
-}
-
-function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[], finishes: BoardFinish[]) {
-  const parsed = parseCombination(cabinet.params)
-  if (!parsed) return null
-  const found = cabinets.find((item) => item.id === parsed.hostId)
-  if (!found || isCombinationType(found.typeId)) return null
-  // The doors over both boxes: the inner drawers behind them step back so the handle misses them.
-  const host = { ...found, params: paramsWithSpanHinges(found, cabinets) }
-  const guests = parsed.members.flatMap((member, index) => {
-    if (member.place === 'host') return []
-    const item = cabinets.find((row) => row.id === member.cabinetId)
-    if (!item || isCombinationType(item.typeId)) return []
-    return [{ key: `${member.cabinetId}-${index}`, place: member.place, spanDoorCount: member.spanDoorCount, spanDoor: member.spanDoor, cabinet: item }]
-  })
-  const hostSize = cabinetOuterSize(host.typeId, host.params)
-  const guestSizes = guests.map((guest) => cabinetOuterSize(guest.cabinet.typeId, guest.cabinet.params))
-  const laid = arrangeMany(
-    hostSize,
-    guests.map((guest, index) => ({ size: guestSizes[index]!, place: guest.place })),
-  )
-  const rows = guests.map((guest) => ({ place: guest.place }))
-  const handles = pullChoiceFrom(host.params, undefined, host.typeId)
-  const mirror = parseMirrorSpec(host.params.doorMirror)
-  const hinges = parseDoorHinges(host.params.doorHinges)
-  const doors: { x: number; y: number; w: number; h: number; hinge: 'left' | 'right'; sku: PullSku; glass: MirrorGlass | null; noPull: boolean; soft: boolean; pullX: number; place?: DoorPullPlace }[] = []
-  const soft = softHinges(host.params, loadSettings().useNormalHinge)
-  guests.forEach((guest, index) => {
-    const leaves = spanDoorCountOf(guest)
-    if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
-    const box = spanFrontBox(hostSize, guestSizes[index]!, guest.place, laid.host, laid.guests[index]!)
-    const leafW = box.w / leaves
-    for (let leaf = 0; leaf < leaves; leaf++) {
-      const key = spanDoorKey(index, leaf)
-      const hinge = hinges[key] ?? usualHingeSide(leaf, leaves, true)
-      // Each leaf is cut 3 mm narrower than its share: 1.5 mm of fuga on each side, so two leaves
-      // (and the mirrors on them) stand 3 mm apart.
-      const x = box.x + leaf * leafW
-      const w = leafW - 2 * DOOR_SIDE_GAP_EACH
-      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
-      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, hinge, sku: handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`), glass, noPull: mirrorLeavesNoPull(mirror), soft, pullX: x, place: handles.place })
-    }
-  })
-  const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
-  return {
-    host: { cabinet: host, at: laid.host, hideDoors: doors.length > 0 },
-    guests: guests.map((guest, index) => ({
-      key: guest.key,
-      cabinet: guest.cabinet,
-      at: laid.guests[index]!,
-      hideDoors: spanDoorCountOf(guest) > 0 && attachmentTouchesHost(rows, index),
-    })),
-    doors,
-    doorColor: front?.color || '#c4a06a',
-  }
-}
+const WALL_TOOLS = [
+  ['look', 'Оглед'],
+  ['window', 'Прозорец'],
+  ['door', 'Врата'],
+  ['niche', 'Ниша'],
+] as const
 
 type WallTool = 'look' | RoomOpeningKind
 
@@ -379,7 +164,7 @@ export function RoomPhoto({
     onSelectRef.current = onSelectOpening
   })
   toolRef.current = tool
-  const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
+  const { packs, onSolids } = useSolidPacks()
 
   const byId = useMemo(() => new Map(cabinets.map((cabinet) => [cabinet.id, cabinet])), [cabinets])
   const placed = useMemo(
@@ -391,15 +176,6 @@ export function RoomPhoto({
       }),
     [room.pieces, byId, cabinets],
   )
-
-  const onSolids = useCallback((id: string, solids: SceneSolid[]) => {
-    setPacks((prev) => {
-      if (prev.get(id) === solids) return prev
-      const next = new Map(prev)
-      next.set(id, solids)
-      return next
-    })
-  }, [])
 
   const texturesLoading = useTexturesLoading()
   const packList = useMemo(() => [...packs.values()], [packs])
@@ -637,7 +413,7 @@ export function RoomPhoto({
       drag = {
         mode: 'draw',
         opening: {
-          id: '__draft__',
+          id: DRAFT_OPENING_ID,
           kind,
           wall: hit.wall,
           along: hit.along,
@@ -751,11 +527,7 @@ export function RoomPhoto({
 
   const selected = openingsIn(room).find((opening) => opening.id === selectedId) ?? null
   const patchOpening = (part: Partial<RoomOpening>) => {
-    if (!selected || !onChange) return
-    const next = openingsIn(room).map((opening) =>
-      opening.id === selected.id ? clampOpening(room, { ...opening, ...part }) : opening,
-    )
-    onChange({ ...room, openings: next })
+    if (selected && onChange) onChange({ ...room, openings: withOpening(room, openingsIn(room), selected.id, part) })
   }
 
   // „Нощно шкафче“, or „Нощно шкафче 2“ when the room has more than one of that kind.
@@ -812,29 +584,11 @@ export function RoomPhoto({
         <div className="mb-2 flex flex-wrap gap-1">
           {onChange && (
             <>
-          {(
-            [
-              ['look', 'Оглед'],
-              ['window', 'Прозорец'],
-              ['door', 'Врата'],
-              ['niche', 'Ниша'],
-            ] as [WallTool, string][]
-          ).map(([id, label]) => (
-            <Button
-              key={id}
-              type="button"
-              size="sm"
-              variant="outline"
-              className={
-                tool === id
-                  ? 'border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800'
-                  : 'border-neutral-400 bg-white text-neutral-900 hover:bg-neutral-100'
-              }
-              onClick={() => setTool(id)}
-            >
-              {label}
-            </Button>
-          ))}
+              {WALL_TOOLS.map(([id, label]) => (
+                <PaperButton key={id} picked={tool === id} onClick={() => setTool(id)}>
+                  {label}
+                </PaperButton>
+              ))}
             </>
           )}
           {photoButton && !failed && (
@@ -866,269 +620,17 @@ export function RoomPhoto({
           : 'Дръпни по стената от тук до тук — така задаваш от къде до къде е отворът. Готовия го хвани и го занеси на друга стена, или го изтрий.'}
       </p>
       {onChange && selected && (
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <p className="w-full text-xs font-medium text-neutral-700">
-            {OPENING_NAME[selected.kind]} · {WALL_NAME[selected.wall]}
-          </p>
-          <div className="flex w-full flex-wrap gap-1">
-            {(['front', 'back', 'left', 'right'] as RoomWall[]).map((wall) => (
-              <Button
-                key={wall}
-                type="button"
-                size="sm"
-                variant="outline"
-                className={
-                  selected.wall === wall
-                    ? 'border-neutral-900 bg-neutral-900 text-white hover:bg-neutral-800'
-                    : 'border-neutral-400 bg-white text-neutral-900 hover:bg-neutral-100'
-                }
-                onClick={() => patchOpening({ wall })}
-              >
-                {WALL_NAME[wall]}
-              </Button>
-            ))}
-          </div>
-          <label className="text-xs text-neutral-600">
-            Цвят
-            <span className="mt-1 flex items-center gap-1">
-              {swatchesFor(selected.kind).map((swatch) => (
-                <button
-                  key={swatch.color}
-                  type="button"
-                  title={swatch.name}
-                  aria-label={swatch.name}
-                  className="h-8 w-8 rounded border border-neutral-400"
-                  style={{
-                    background: swatch.color,
-                    outline: openingColor(selected) === swatch.color ? '2px solid #c2410c' : undefined,
-                  }}
-                  onClick={() => patchOpening({ color: swatch.color })}
-                />
-              ))}
-              <input
-                type="color"
-                aria-label="Цвят — друг цвят"
-                value={openingColor(selected)}
-                onChange={(event) => patchOpening({ color: event.target.value })}
-                className="h-8 w-10 cursor-pointer bg-transparent"
-              />
-            </span>
-          </label>
-          <MmField label="Широчина" value={selected.span} onChange={(span) => patchOpening({ span })} />
-          <MmField label="Височина" value={selected.height} onChange={(height) => patchOpening({ height })} />
-          {selected.kind !== 'door' && (
-            <MmField label="От пода" value={selected.sill} onChange={(sill) => patchOpening({ sill })} />
-          )}
-          <MmField label={wallAlongLabel(selected.wall)} value={selected.along} onChange={(along) => patchOpening({ along })} />
-          <MmField
-            label={wallFarLabel(selected.wall)}
-            value={openingFar(room, selected)}
-            onChange={(far) => patchOpening({ along: alongForFar(room, selected, far) })}
-          />
-          {selected.kind === 'niche' && (
-            <MmField label="Дълбочина" value={selected.depth} onChange={(depth) => patchOpening({ depth })} />
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="border-neutral-400 bg-white text-neutral-900 hover:bg-neutral-100"
-            onClick={() => {
-              onChange({ ...room, openings: openingsIn(room).filter((opening) => opening.id !== selected.id) })
-              setSelectedId(null)
-            }}
-          >
-            Изтрий
-          </Button>
-        </div>
+        <PhotoOpening
+          opening={selected}
+          room={room}
+          onPatch={patchOpening}
+          onRemove={() => {
+            onChange({ ...room, openings: openingsIn(room).filter((opening) => opening.id !== selected.id) })
+            setSelectedId(null)
+          }}
+        />
       )}
       {captures}
     </figure>
   )
 }
-
-/**
- * The picked window, door, niche, socket or switch: how far it is from each wall end, from the
- * floor and from the ceiling, to read and to type in. The same sizes are drawn on the wall in orange.
- */
-export function OpeningFields({
-  opening,
-  room,
-  onPatch,
-}: {
-  opening: RoomOpening
-  room: RoomPlan
-  onPatch: (part: Partial<RoomOpening>) => void
-}) {
-  const fixture = isFixture(opening.kind)
-  const door = opening.kind === 'door'
-  // Measured from a bump when one stands between it and the wall end.
-  const lim = wallLimits(room, opening, openingsIn(room))
-  const field = (label: string, value: number, commit: (value: number) => void) => (
-    <label className="text-[11px] text-[var(--color-muted-foreground)]">
-      {label}
-      <DraftNumber className="mt-0.5 h-8 w-full text-sm text-[var(--color-foreground)]" inputMode="numeric" value={Math.round(value)} onCommit={commit} />
-    </label>
-  )
-  return (
-    <div>
-      <select
-        aria-label="Стена"
-        className="mb-2 h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-card)] px-2 text-sm text-[var(--color-foreground)]"
-        value={opening.wall}
-        onChange={(event) => onPatch({ wall: event.target.value as RoomWall })}
-      >
-        {(['front', 'back', 'left', 'right'] as RoomWall[]).map((wall) => (
-          <option key={wall} value={wall}>
-            {WALL_NAME[wall]}
-          </option>
-        ))}
-      </select>
-      <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">Разстояния в мм.</p>
-      <div className="grid grid-cols-2 gap-1.5">
-        {field(limitStartLabel(opening.wall, lim.startBump), opening.along - lim.start, (gap) => onPatch({ along: lim.start + gap }))}
-        {field(limitEndLabel(opening.wall, lim.endBump), lim.end - opening.along - opening.span, (gap) =>
-          onPatch({ along: lim.end - opening.span - gap }),
-        )}
-        {!door && field('От пода', opening.sill, (sill) => onPatch({ sill }))}
-        {field('До тавана', openingTop(room, opening), (top) =>
-          door ? onPatch({ height: room.height - top }) : onPatch({ sill: room.height - opening.height - top }),
-        )}
-        {!fixture && field('Широчина', opening.span, (span) => onPatch({ span }))}
-        {!fixture && field('Височина', opening.height, (height) => onPatch({ height }))}
-        {opening.kind === 'niche' && field('Дълбочина', opening.depth, (depth) => onPatch({ depth }))}
-        {opening.kind === 'bump' && field('Колко излиза', opening.depth, (depth) => onPatch({ depth }))}
-        {opening.kind === 'radiator' &&
-          field('Брой секции', Math.max(1, Math.round(opening.span / RADIATOR_SECTION)), (n) =>
-            onPatch({ span: Math.max(1, Math.round(n)) * RADIATOR_SECTION }),
-          )}
-      </div>
-      <div className={opening.kind === 'door' ? 'hidden' : 'mt-2'}>
-        <RoomSwatchPicker
-          label="Цвят"
-          small
-          value={openingColor(opening)}
-          image={opening.image}
-          swatches={swatchesFor(opening.kind)}
-          // A bump can wear a pattern photo; the rest take a colour.
-          allowPhoto={opening.kind === 'bump'}
-          onPick={(look) => onPatch({ color: look.color, image: look.image })}
-        />
-        {opening.image && (
-          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-            {field('Шарката през (мм)', opening.imageSize ?? 1000, (imageSize) => onPatch({ imageSize }))}
-          </div>
-        )}
-        {isFixture(opening.kind) && opening.kind !== 'vent' && (
-          <div className="mt-2">
-            <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'switch' ? 'Клавиш' : 'Вътрешна част'}</p>
-            <RoomSwatchPicker
-              label={opening.kind === 'switch' ? 'Клавиш' : 'Вътрешна част'}
-              small
-              value={fixtureInsert(opening)}
-              swatches={INSERT_SWATCHES}
-              onPick={(look) => onPatch({ insert: look.color })}
-            />
-          </div>
-        )}
-        {(opening.kind === 'window' || opening.kind === 'door') && (
-          <div className="mt-2">
-            <p className="mb-1 text-[11px] text-[var(--color-muted-foreground)]">{opening.kind === 'window' ? 'Рамка и перваз' : 'Рамка'}</p>
-            <WindowFramePicker small value={windowFrame(opening)} onPick={(frame) => onPatch({ frame })} />
-            {opening.kind === 'door' && (
-              <>
-                <label className="mt-1.5 flex items-center gap-2 text-xs">
-                  <input type="checkbox" checked={opening.terrace === true} onChange={(event) => onPatch({ terrace: event.target.checked })} />
-                  Към тераса: стъклена, в дълбочината на стената
-                </label>
-                <div className="mt-1.5 flex items-center gap-1 text-xs">
-                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
-                  {(['left', 'right'] as const).map((side) => (
-                    <button
-                      key={side}
-                      type="button"
-                      aria-pressed={(opening.handle ?? 'right') === side}
-                      className={`rounded border px-2 py-0.5 ${
-                        (opening.handle ?? 'right') === side
-                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
-                          : 'border-[var(--color-border)]'
-                      }`}
-                      onClick={() => onPatch({ handle: side })}
-                    >
-                      {side === 'left' ? 'отляво' : 'отдясно'}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {opening.kind === 'window' && (
-              <>
-                <div className="mt-1.5 flex items-center gap-1 text-xs">
-                  <span className="mr-1 text-[var(--color-muted-foreground)]">Крила:</span>
-                  {([1, 2] as const).map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={sashCount(opening) === n}
-                      className={`rounded border px-2 py-0.5 ${
-                        sashCount(opening) === n
-                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
-                          : 'border-[var(--color-border)]'
-                      }`}
-                      onClick={() => onPatch({ sashes: n })}
-                    >
-                      {n === 1 ? 'единичен' : 'двоен'}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-1.5 flex items-center gap-1 text-xs">
-                  <span className="mr-1 text-[var(--color-muted-foreground)]">Дръжка (гледано от стаята):</span>
-                  {(['left', 'right'] as const).map((side) => (
-                    <button
-                      key={side}
-                      type="button"
-                      aria-pressed={(opening.handle ?? 'right') === side}
-                      className={`rounded border px-2 py-0.5 ${
-                        (opening.handle ?? 'right') === side
-                          ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-primary-foreground)]'
-                          : 'border-[var(--color-border)]'
-                      }`}
-                      onClick={() => onPatch({ handle: side })}
-                    >
-                      {side === 'left' ? 'отляво' : 'отдясно'}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {(opening.kind === 'window' || opening.terrace === true) && (
-              <label className="mt-1.5 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={opening.blinds !== false} onChange={(event) => onPatch({ blinds: event.target.checked })} />
-                Щори (кликни го в разходка, за да ги вдигнеш или спуснеш)
-              </label>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-/** Colours for a socket's face or a switch's rocker. */
-const INSERT_SWATCHES = [
-  { name: 'Тъмен (като на снимката)', color: '#4a463e' },
-  { name: 'Като рамката: бял', color: '#f5f5f4' },
-  { name: 'Сиво-син', color: '#7f8e98' },
-  { name: 'Антрацит', color: '#43474d' },
-  { name: 'Черен', color: '#1c1c1f' },
-]
-
-function MmField({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
-  return (
-    <label className="text-xs text-neutral-600">
-      {label}
-      <DraftNumber className="mt-1 h-8 w-28" inputMode="numeric" value={value} onCommit={onChange} />
-    </label>
-  )
-}
-

@@ -3,7 +3,9 @@ import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
 import { SoftHingesContext, softHinges } from '@/lib/cabinets/soft-hinges'
 import { loadSettings } from '@/lib/settings'
 import { useCallback, useContext, useState, type CSSProperties, type ReactNode } from 'react'
-import { CabinetPreview, DrawFrameContext, FRONT_FILL, GroupedPreviewContext } from '@/components/CabinetPreview'
+import { CabinetPreview } from '@/components/CabinetPreview'
+import { DrawFrameContext, GroupedPreviewContext } from '@/components/cabinet-preview/contexts'
+import { FRONT_FILL } from '@/components/cabinet-preview/logic/look'
 import { CapturedModel } from '@/components/CabinetModel'
 import {
   arrangeMany,

@@ -41,6 +41,8 @@ export type SceneSolid =
       round?: 'y' | 'z'
       /** A bent pipe through these points, from the box's own corner. */
       tube?: { r: number; points: [number, number, number][] }
+      /** The same cross-section all along the box (a water strip): its points from the box's own corner, across it and down. */
+      profile?: { along: 'x' | 'z'; points: [across: number, down: number][] }
       /** Openings through a flat board, from its left and front edge (a sink in a worktop). */
       holes?: { x: number; z: number; w: number; d: number }[]
       /** Openings through a standing board, from its left and top edge (a splashback's sockets). */
@@ -138,8 +140,12 @@ export type SceneSolid =
   | {
       kind: 'dim'
       label: string
-      /** A name tag on one point (x0 = x1), not a size: the name of an opening inside. */
-      tag?: boolean
+      /** A name on one point (x0 = x1), not a size: of an opening inside, or of a page. */
+      tag?: 'opening' | 'page'
+      /** The name is written upward: its opening is too narrow for it. */
+      turned?: boolean
+      /** The board whose own size it is. */
+      of?: string
       /** Drawing space: y grows downward, z toward the back. */
       x0: number
       y0: number
@@ -198,7 +204,7 @@ export const SceneCaptureContext = createContext<CaptureStore | null>(null)
 /** Moves a cabinet in the shared picture. localTop is its own drawing's carcass top. */
 export const DrawPlaceContext = createContext({ x: 0, y: 0, localLeft: 0, localTop: 0 })
 
-function placeSolid(solid: SceneSolid, place: { x: number; y: number; localLeft: number; localTop: number }): SceneSolid {
+export function placeSolid(solid: SceneSolid, place: { x: number; y: number; localLeft: number; localTop: number }): SceneSolid {
   const dx = place.x - place.localLeft
   const dy = place.y - place.localTop
   if (dx === 0 && dy === 0) return solid

@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { parsePartColors, DEFAULT_PART_COLORS } from './colors'
 import {
   confirmatCount,
@@ -35,7 +36,8 @@ import { DEFAULT_ASSEMBLY_TIME_SETTINGS } from '@/lib/assembly-time'
 import type { CabinetPartColors } from './colors'
 import type { InteriorFittings } from './fronts'
 import { cutDuctHoles, ductHoles, parseDuct, type Duct } from './duct'
-import { layoutInterior, type InteriorLayout } from './zones'
+import type { InteriorLayout } from './zones'
+import { cabinetInterior } from './interior'
 
 export const KITCHEN_WALL_TYPE_ID = 'kitchen-wall'
 
@@ -126,10 +128,7 @@ function parseHoodShape(raw: unknown): HoodShape {
 
 export function parseKitchenWallParams(raw: Record<string, unknown>): KitchenWallParams {
   const d = DEFAULT_KITCHEN_WALL_PARAMS
-  const num = (key: keyof KitchenWallParams, fallback: number) => {
-    const v = raw[key]
-    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback
-  }
+  const num = (key: keyof KitchenWallParams, fallback: number) => positiveOr(raw[key], fallback)
   const depth = num('depth', d.depth)
   return {
     width: num('width', d.width),
@@ -163,23 +162,7 @@ export function wallCarcassDepth(raw: Record<string, unknown>): number {
 
 /** Where its shelves and uprights are. */
 export function wallInterior(p: KitchenWallParams): InteriorLayout {
-  return layoutInterior({
-    innerH: p.height - 2 * p.thickness,
-    innerW: p.width - 2 * p.thickness,
-    thickness: p.thickness,
-    fixedShelves: p.fixedShelves,
-    partitions: p.partitions,
-    doorSpan: p.doorSpan,
-    doorCount: p.doorCount,
-    shelfCount: p.shelfCount,
-    movableShelves: p.movableShelves,
-    drawerFrontHeights: p.drawerFrontHeights,
-    cutFromOneBoard: p.cutFromOneBoard,
-    hasClothesRail: p.hasClothesRail,
-    clothesRails: p.clothesRails,
-    zones: p.zones,
-    overlayCovers: { top: true, bottom: true },
-  })
+  return cabinetInterior('kitchen-wall', p, { innerH: p.height - 2 * p.thickness, innerW: p.width - 2 * p.thickness })
 }
 
 /** How far the hood comes below the cabinet: nothing for a built-in one. */

@@ -1,3 +1,4 @@
+import { loadImage } from '@/lib/load-image'
 import { useSyncExternalStore } from 'react'
 import { generateId } from '@/lib/utils'
 
@@ -76,12 +77,7 @@ export function useRoomSwatches(): RoomSwatch[] {
 export async function photoCanvas(file: File, max = 1200): Promise<HTMLCanvasElement> {
   const url = URL.createObjectURL(file)
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image()
-      el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Снимката не се отвори.'))
-      el.src = url
-    })
+    const img = await loadImage(url, 'Снимката не се отвори.')
     const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight, 1))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))

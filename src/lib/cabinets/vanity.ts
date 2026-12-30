@@ -5,7 +5,7 @@ import {
   type AssemblyTimeSettings,
 } from '@/lib/assembly-time'
 import { confirmatCount, fastenerLine, KITCHEN_BASE_SCREWS_RAILS, SCREW_5X60 } from './hardware'
-import { DEFAULT_HARDBOARD_THICKNESS, hardboardCutSize } from './materials'
+import { BACK_EDGE_GAP_MM, DEFAULT_HARDBOARD_THICKNESS, hardboardCutSize } from './materials'
 import { DEFAULT_HARDWARE_SETTINGS } from '@/lib/settings'
 import {
   DEFAULT_NIGHTSTAND_PARAMS,
@@ -17,7 +17,7 @@ import {
 import type { RuleBlock } from './rule-text'
 import { edges, type CabinetGeneratorResult, type CabinetTypeDefinition, type GeneratedPanel } from './types'
 import { formatMm } from '../utils'
-import type { InteriorLayout, PartitionSpec } from './zones'
+import type { InteriorLayout, PartitionSpec, RailedBox } from './zones'
 
 export const VANITY_TYPE_ID = 'vanity'
 
@@ -189,6 +189,14 @@ export function vanityOpening(
   }
 }
 
+/** With a cupboard on both sides each has its own two rails under the top, and its openings end there. */
+export function vanityRailedBoxes(p: Parameters<typeof vanityOpening>[0]): RailedBox[] {
+  const opening = vanityOpening(p)
+  if (!opening || opening.error || opening.pedestals.length !== 2) return []
+  const T = p.thickness
+  return opening.pedestals.map((pedestal) => ({ x0: pedestal.x - T, x1: pedestal.x - T + pedestal.w, h: T }))
+}
+
 /** A compartment whose middle sits in the knee opening. Drawers there hang from the top. */
 export function zoneInVanityKnee(
   zone: { x0: number; x1: number },
@@ -247,15 +255,9 @@ export function vanityBackSpans(
   p: Pick<VanityParams, 'width' | 'thickness'>,
   opening: VanityOpening,
 ): { x: number; w: number }[] {
-  const T = p.thickness
-  const rightInner = p.width - T
-  return opening.pedestals.map((pedestal) => {
-    const atLeft = Math.abs(pedestal.x - T) < 1
-    const atRight = Math.abs(pedestal.x + pedestal.w - rightInner) < 1
-    if (atLeft && !atRight) return { x: pedestal.x, w: pedestal.w + T }
-    if (atRight && !atLeft) return { x: pedestal.x - T, w: pedestal.w + T }
-    return { x: pedestal.x, w: pedestal.w }
-  })
+  // Nailed over the box's own two sides, 1 mm in from their edges: the size it is cut to.
+  const over = p.thickness - BACK_EDGE_GAP_MM
+  return opening.pedestals.map((pedestal) => ({ x: pedestal.x - over, w: pedestal.w + 2 * over }))
 }
 
 function kneeWhere(knee: VanityKnee): string {
@@ -280,17 +282,15 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
   const partitions = mergeKneePartitions(parsed.partitions, opening.dividers)
   // A pedestal on both sides: each is its own box (bottom, plinths, two sides, two rails on top),
   // put together on its own; the top goes over both at the end.
-  const boxes = opening.pedestals.length === 2
-  const T = parsed.thickness
+  const benchBoxes = vanityRailedBoxes(parsed)
+  const boxes = benchBoxes.length > 0
   const built = generatePlinthCabinet(
     { ...parsed, useLegs: false, partitions, knee: parsed.knee, kneeWidth: opening.knee } as Record<string, unknown>,
     settings,
     {
       topInner: false,
       label: 'Тоалетка',
-      ...(boxes
-        ? { benchBoxes: opening.pedestals.map((pedestal) => ({ x0: pedestal.x - T, x1: pedestal.x - T + pedestal.w })) }
-        : {}),
+      ...(boxes ? { benchBoxes } : {}),
     },
   )
   const measured = measureNightstand({ ...parsed, useLegs: false }, false)
@@ -335,10 +335,11 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
   const hardwareSettings =
     (settings as { hardware?: { screw5x60_500PackEur?: number } } | undefined)?.hardware ??
     DEFAULT_HARDWARE_SETTINGS
-  const backHeight = hardboardCutSize(parsed.width, parsed.height, parsed.plinthHeight).height
+  // 1 mm in from every edge of its box, as on every other cabinet.
+  const backHeight = hardboardCutSize(parsed.width, parsed.height, parsed.plinthHeight).height - 2 * BACK_EDGE_GAP_MM
   const backs = parsed.hasBack
     ? groupedPanels(
-        opening.pedestals.map((pedestal) => ({ w: pedestal.w + 2 * parsed.thickness, name: pedestal.name })),
+        opening.pedestals.map((pedestal) => ({ w: pedestal.w + 2 * (parsed.thickness - BACK_EDGE_GAP_MM), name: pedestal.name })),
         (width, quantity, names) => ({
           role: 'back' as const,
           name: 'Фазер',
@@ -402,18 +403,30 @@ export function generateVanity(raw: Record<string, unknown>, settings?: unknown)
       return [panel]
     })
     .concat(boxRails, backs, fascia, mirror)
-    .map((panel) => {
-    if (panel.name !== 'Разделителна страница') return panel
-    if (!panel.note?.includes('Сяда на дъното като вътрешна страница')) return panel
-    return {
-      ...panel,
-      height: measured.sideH,
-      edges: edges({ left: true, bottom: true }, 'mm05'),
-      note: boxes
-        ? 'Кант 0.5 мм: предна и долна. Вътрешната страница на шкафчето, стига до пода. Дъното и блендите горе влизат между нея и крайната страница.'
-        : 'Кант 0.5 мм: предна и долна. Стига до пода. Дъното на шкафчето влиза в нея.',
-    }
-  })
+    .flatMap((panel) => {
+      if (panel.name !== 'Разделителна страница') return [panel]
+      if (!panel.note?.includes('Сяда на дъното като вътрешна страница')) return [panel]
+      // The pages beside the opening for the legs come first in the list; the others divide a cupboard.
+      const beside = Array.from({ length: opening.dividers.length }, (_, i) => `divider-${i}`)
+      const keys = panel.pieceKeys ?? []
+      const toFloor = keys.filter((key) => beside.includes(key))
+      const inside = keys.filter((key) => !beside.includes(key))
+      return [
+        {
+          ...panel,
+          height: measured.sideH,
+          quantity: toFloor.length,
+          pieceKeys: toFloor,
+          edges: edges({ left: true, bottom: true }, 'mm05'),
+          note: boxes
+            ? 'Кант 0.5 мм: предна и долна. Вътрешната страница на шкафчето, стига до пода. Дъното и блендите горе влизат между нея и крайната страница.'
+            : 'Кант 0.5 мм: предна и долна. Стига до пода. Дъното на шкафчето влиза в нея.',
+        },
+        ...(inside.length > 0
+          ? [{ ...panel, height: panel.height - (boxes ? benchBoxes[0]!.h : 0), quantity: inside.length, pieceKeys: inside, note: `${panel.note}${boxes ? ' Горе стига до блендите.' : ''}` }]
+          : []),
+      ]
+    })
   const bottomScrews = opening.pedestals.length * 2 * confirmatCount(measured.bottomD)
   let plinthScrews = 0
   for (const pedestal of opening.pedestals) {

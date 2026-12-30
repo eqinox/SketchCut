@@ -7,6 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Hint } from '@/components/ui/texts'
+import { TickRow } from '@/components/ui/tick-row'
+import { useCopy } from '@/lib/clipboard'
 import { CabinetDialog } from '@/components/CabinetDialog'
 import { CabinetSizeBadge } from '@/components/CabinetSizeBadge'
 import { PriceBreakdownView } from '@/components/PriceBreakdown'
@@ -33,7 +36,7 @@ import {
 import { isCombinationType, paramsWithSpanHinges, parseCombination, type AttachedCabinet } from '@/lib/cabinets/compose'
 import { isFillerType } from '@/lib/cabinets/filler'
 import { isKickType } from '@/lib/cabinets/kick'
-import { isWorktopType } from '@/lib/cabinets/worktop'
+import { isWorktopType, parseWorktopParams, stripLengths } from '@/lib/cabinets/worktop'
 import { dishwasherLegsMm, isDishwasherType, isRoomMadeType, parseDishwasherParams } from '@/lib/cabinets/dishwasher'
 import type { SavedCabinetGroup } from '@/lib/cabinets/apply'
 import type { HardwareSettings } from '@/lib/settings'
@@ -94,7 +97,7 @@ export function CabinetsPanel({
   cuttingPlans,
 }: CabinetsPanelProps) {
   const [open, setOpen] = useState(false)
-  const [copiedPrice, setCopiedPrice] = useState(false)
+  const { copied: copiedPrice, copy } = useCopy()
   const [listPrices, setListPrices] = useState(() => {
     try {
       return localStorage.getItem(LIST_PRICES_KEY) === '1'
@@ -226,6 +229,7 @@ export function CabinetsPanel({
         billWholeWorktops: h.billWholeWorktops,
         billWholeSplashes: h.billWholeSplashes,
         billWholeKicks: h.billWholeKicks,
+        billWholeStrips: h.billWholeStrips,
         skipBoardAndEdgeCost: h.skipBoardAndEdgeCost,
         edgeMm2Eur: h.edgeMm2Eur,
         edgeMm05Eur: h.edgeMm05Eur,
@@ -240,19 +244,7 @@ export function CabinetsPanel({
       })),
     }
     const text = `Капаро и списък за пазаруване от SketchCut:\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\``
-    try {
-      await navigator.clipboard.writeText(text)
-    } catch {
-      // Older phones: through a hidden text box.
-      const area = document.createElement('textarea')
-      area.value = text
-      document.body.appendChild(area)
-      area.select()
-      document.execCommand('copy')
-      area.remove()
-    }
-    setCopiedPrice(true)
-    window.setTimeout(() => setCopiedPrice(false), 2000)
+    await copy(text)
   }
 
   const buyoutOrder = collectBuyoutDoorOrderList(
@@ -265,16 +257,10 @@ export function CabinetsPanel({
 
   const joinable = cabinets.filter((cabinet) => !isCombinationType(cabinet.typeId) && !isRoomMadeType(cabinet.typeId))
 
-  const openAdd = () => {
-    setEditing(null)
-    setStartAttached([])
-    setFormKey((k) => k + 1)
-    setOpen(true)
-  }
-
-  const openEdit = (cabinet: CabinetInstance) => {
+  /** Null: a new cabinet. */
+  const openForm = (cabinet: CabinetInstance | null, attached: AttachedCabinet[] = []) => {
     setEditing(cabinet)
-    setStartAttached([])
+    setStartAttached(attached)
     setFormKey((k) => k + 1)
     setOpen(true)
   }
@@ -285,12 +271,7 @@ export function CabinetsPanel({
   if (editRequest && editRequest.nonce !== handledNonce) {
     setHandledNonce(editRequest.nonce)
     const cabinet = cabinets.find((item) => item.id === editRequest.cabinetId)
-    if (cabinet) {
-      setEditing(cabinet)
-      setStartAttached([])
-      setFormKey((k) => k + 1)
-      setOpen(true)
-    }
+    if (cabinet) openForm(cabinet)
   }
 
   const openJoin = () => {
@@ -305,10 +286,7 @@ export function CabinetsPanel({
     const host = joinable.find((cabinet) => cabinet.id === joinHost)
     if (!host || !joinGuest || joinHost === joinGuest) return
     setJoinOpen(false)
-    setEditing(host)
-    setStartAttached([{ cabinetId: joinGuest, place: 'right', joinScrews: false, spanDoor: false, spanDoorCount: 0 }])
-    setFormKey((k) => k + 1)
-    setOpen(true)
+    openForm(host, [{ cabinetId: joinGuest, place: 'right', joinScrews: false, spanDoor: false, spanDoorCount: 0 }])
   }
 
   const copyCabinet = (cabinet: CabinetInstance) => {
@@ -335,9 +313,9 @@ export function CabinetsPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <FoldTitle fold={fold}>Шкафове</FoldTitle>
-          <p className="text-xs text-[var(--color-muted-foreground)]">
+          <Hint>
             Генерират детайли и кант за разкроя · лесно се добавят нови типове
-          </p>
+          </Hint>
         </div>
         <div className={`flex-wrap items-end gap-3 ${fold.open ? 'flex' : 'hidden'}`}>
           <div>
@@ -362,141 +340,30 @@ export function CabinetsPanel({
               <span className="text-xs text-[var(--color-muted-foreground)]">€/ден</span>
             </div>
           </div>
-          <p className="pb-1 text-xs text-[var(--color-muted-foreground)]">
+          <Hint className="pb-1">
             {WORK_HOURS_PER_DAY} ч работа
             {hourly > 0 ? ` · ${formatEur(hourly)}/ч` : ''}
-          </p>
+          </Hint>
           <div className="space-y-2">
-            <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-              <Checkbox
-                className="mt-0.5"
-                checked={settings.hardware.billWholeSheets}
-                onCheckedChange={(c) =>
-                  onHardwareSettingsChange?.({ ...settings.hardware, billWholeSheets: c === true })
-                }
-              />
-              <span>
-                Цели закупени плочи ПДЧ
-                <span className="mt-0.5 block text-[var(--color-muted-foreground)]">
-                  3,5 изразходвани → цена за 4 плочи
-                </span>
-              </span>
-            </label>
-            <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-              <Checkbox
-                className="mt-0.5"
-                checked={settings.hardware.billWholeHardboardSheets}
-                onCheckedChange={(c) =>
-                  onHardwareSettingsChange?.({ ...settings.hardware, billWholeHardboardSheets: c === true })
-                }
-              />
-              <span>
-                Цели закупени плочи фазер
-                <span className="mt-0.5 block text-[var(--color-muted-foreground)]">
-                  3,5 изразходвани → цена за 4 плочи
-                </span>
-              </span>
-            </label>
-            {cabinets.some((cabinet) => isWorktopType(cabinet.typeId)) && (
-              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={settings.hardware.billWholeWorktops}
-                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeWorktops: c === true })}
-                />
-                <span>
-                  Цял кухненски плот
-                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от плота → цена за целия</span>
-                </span>
-              </label>
-            )}
-            {cabinets.some((cabinet) => isWorktopType(cabinet.typeId) && cabinet.params.splash === true) && (
-              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={settings.hardware.billWholeSplashes}
-                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeSplashes: c === true })}
-                />
-                <span>
-                  Цял гръб за кухня
-                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от гърба → цена за целия</span>
-                </span>
-              </label>
-            )}
-            {cabinets.some((cabinet) => isKickType(cabinet.typeId)) && (
-              <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={settings.hardware.billWholeKicks}
-                  onCheckedChange={(c) => onHardwareSettingsChange?.({ ...settings.hardware, billWholeKicks: c === true })}
-                />
-                <span>
-                  Цял цокъл
-                  <span className="mt-0.5 block text-[var(--color-muted-foreground)]">2 м от цокъла → цена за целия</span>
-                </span>
-              </label>
-            )}
-            <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-              <Checkbox
-                className="mt-0.5"
-                checked={
-                  settings.hardware.skipCuttingEdgingLabor || settings.hardware.skipBoardAndEdgeCost
-                }
-                disabled={settings.hardware.skipBoardAndEdgeCost}
-                onCheckedChange={(c) =>
-                  onHardwareSettingsChange?.({
-                    ...settings.hardware,
-                    skipCuttingEdgingLabor: c === true,
-                  })
-                }
-              />
-              <span>
-                Без труд за рязане и кантиране
-                <span className="mt-0.5 block text-[var(--color-muted-foreground)]">
-                  Без рязане, кантиране и обработка на кант
-                </span>
-              </span>
-            </label>
-            <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-              <Checkbox
-                className="mt-0.5"
-                checked={settings.hardware.skipBoardAndEdgeCost}
-                onCheckedChange={(c) =>
-                  onHardwareSettingsChange?.({
-                    ...settings.hardware,
-                    skipBoardAndEdgeCost: c === true,
-                  })
-                }
-              />
-              <span>
-                Без цена на плочи и кант
-                <span className="mt-0.5 block text-[var(--color-muted-foreground)]">
-                  Плочи, кант и трудът за тях не влизат
-                </span>
-              </span>
-            </label>
-            <label className="flex max-w-[16rem] cursor-pointer items-start gap-2 text-xs leading-snug">
-              <Checkbox
-                className="mt-0.5"
-                checked={settings.hardware.externalDoors}
-                onCheckedChange={(c) =>
-                  onHardwareSettingsChange?.({ ...settings.hardware, externalDoors: c === true })
-                }
-              />
-              <span>
-                Външни врати и чела
-                <span className="mt-0.5 block text-[var(--color-muted-foreground)]">
-                  Не влизат в разкроя · само фуги · панти и чела се слагат
-                </span>
-              </span>
-            </label>
+            {BILLING.filter(({ when }) => !when || cabinets.some(when)).map(({ name, label, hint }) => (
+              <TickRow
+                key={name}
+                compact
+                checked={settings.hardware[name] || (name === 'skipCuttingEdgingLabor' && settings.hardware.skipBoardAndEdgeCost)}
+                disabled={name === 'skipCuttingEdgingLabor' && settings.hardware.skipBoardAndEdgeCost}
+                hint={hint}
+                onChange={(on) => onHardwareSettingsChange?.({ ...settings.hardware, [name]: on })}
+              >
+                {label}
+              </TickRow>
+            ))}
           </div>
         </div>
       </div>
       <div className={fold.body}>
 
       <div className="flex flex-wrap gap-2">
-        <Button onClick={openAdd} variant="secondary" className="w-full sm:w-auto">
+        <Button onClick={() => openForm(null)} variant="secondary" className="w-full sm:w-auto">
           <Plus className="h-4 w-4" />
           Добави шкаф
         </Button>
@@ -596,16 +463,16 @@ export function CabinetsPanel({
                           {offIds.has(c.id) && <OffBadge />}
                         </div>
                         {offIds.has(c.id) && <OffNote />}
-                        <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
+                        <Hint className="mt-0.5">
                           {hostName}
                           {guestNames.length > 0 ? ` + ${guestNames.join(' + ')}` : ''}
-                        </p>
+                        </Hint>
                         {(() => {
                           // The doors over both cabinets, their hinges, glass and handles. The
                           // cabinets themselves are priced on their own rows.
                           const row = priced.find((r) => r.cabinet.id === c.id)
                           if (!row || row.result.panels.length + row.result.hardware.length === 0) {
-                            return <p className="text-xs text-[var(--color-muted-foreground)]">Без общи врати · шкафовете са с отделна цена</p>
+                            return <Hint>Без общи врати · шкафовете са с отделна цена</Hint>
                           }
                           return (
                             <p className="mt-0.5 text-xs tabular-nums">
@@ -618,7 +485,7 @@ export function CabinetsPanel({
                         })()}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
+                        <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openForm(c)}>
                           <Pencil className="h-4 w-4" />
                         </Button>
                         <Button
@@ -680,7 +547,7 @@ export function CabinetsPanel({
                         </span>
                       </p>
                     )}
-                    <p className="truncate text-xs text-[var(--color-muted-foreground)]">
+                    <Hint className="truncate">
                       {p.width} × {p.height} × {isFillerType(c.typeId) || isKickType(c.typeId) ? p.thickness : p.depth} мм
                       {washer ? (washer.builtIn ? ' · за вграждане' : ' · невградена') : ''}
                       {washer && dishwasherLegsMm(c.params) > 0 ? (washer.legLeft && washer.legRight ? ' · 2 крака' : ' · с крак') : ''}
@@ -708,7 +575,7 @@ export function CabinetsPanel({
                         : fit.drawerCount > 1
                           ? ` · ${fit.drawerCount} чекмеджета · водачи ${p.slideLength}`
                           : ''}
-                    </p>
+                    </Hint>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Input
@@ -746,7 +613,7 @@ export function CabinetsPanel({
                       </Button>
                     )}
                     {!worktop && (
-                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openEdit(c)}>
+                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Редактирай" onClick={() => openForm(c)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
                     )}
@@ -769,9 +636,9 @@ export function CabinetsPanel({
           {buyoutOrder.length > 0 && (
             <div className="rounded-md border border-amber-500/60 bg-[var(--color-background)] px-3 py-2">
               <p className="text-sm font-medium">Външни врати и чела — поръчай отделно</p>
-              <p className="mb-2 text-xs text-[var(--color-muted-foreground)]">
+              <Hint className="mb-2">
                 {buyoutOrderQty} бр. Не влизат в разкроя. Готов размер (само фуги), засега без цена.
-              </p>
+              </Hint>
               <div className="overflow-x-auto">
                 <table className="w-full border-separate border-spacing-0 text-sm">
                   <thead>
@@ -878,6 +745,28 @@ export function CabinetsPanel({
   )
 }
 
+type Switches = { [K in keyof HardwareSettings]: HardwareSettings[K] extends boolean ? K : never }[keyof HardwareSettings]
+const hasWorktop = (cabinet: CabinetInstance) => isWorktopType(cabinet.typeId)
+const WHOLE_SHEETS = '3,5 изразходвани → цена за 4 плочи'
+
+/** How the price is counted. `when`: only if the project has such a cabinet. */
+const BILLING: { name: Switches; label: string; hint: string; when?: (cabinet: CabinetInstance) => boolean }[] = [
+  { name: 'billWholeSheets', label: 'Цели закупени плочи ПДЧ', hint: WHOLE_SHEETS },
+  { name: 'billWholeHardboardSheets', label: 'Цели закупени плочи фазер', hint: WHOLE_SHEETS },
+  { name: 'billWholeWorktops', label: 'Цял кухненски плот', hint: '2 м от плота → цена за целия', when: hasWorktop },
+  { name: 'billWholeSplashes', label: 'Цял гръб за кухня', hint: '2 м от гърба → цена за целия', when: (cabinet) => hasWorktop(cabinet) && cabinet.params.splash === true },
+  { name: 'billWholeKicks', label: 'Цял цокъл', hint: '2 м от цокъла → цена за целия', when: (cabinet) => isKickType(cabinet.typeId) },
+  {
+    name: 'billWholeStrips',
+    label: 'Цял водобран',
+    hint: '2 м от водобрана → цена за целия',
+    when: (cabinet) => hasWorktop(cabinet) && Object.keys(stripLengths(parseWorktopParams(cabinet.params))).length > 0,
+  },
+  { name: 'skipCuttingEdgingLabor', label: 'Без труд за рязане и кантиране', hint: 'Без рязане, кантиране и обработка на кант' },
+  { name: 'skipBoardAndEdgeCost', label: 'Без цена на плочи и кант', hint: 'Плочи, кант и трудът за тях не влизат' },
+  { name: 'externalDoors', label: 'Външни врати и чела', hint: 'Не влизат в разкроя · само фуги · панти и чела се слагат' },
+]
+
 /** „Изключен“ next to a switched-off cabinet's name. */
 function OffBadge() {
   return (
@@ -889,8 +778,8 @@ function OffBadge() {
 
 function OffNote() {
   return (
-    <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
+    <Hint className="mt-0.5">
       Не влиза в разкроя, цената, стаята, списъка и офертата. Включи го пак с бутона.
-    </p>
+    </Hint>
   )
 }

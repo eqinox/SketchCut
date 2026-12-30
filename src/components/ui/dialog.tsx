@@ -26,8 +26,11 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => {
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    /** Buttons that stay in sight on the bar at the top, however far the window is scrolled. */
+    tools?: React.ReactNode
+  }
+>(({ className, children, tools, ...props }, ref) => {
   const closeRef = React.useRef<HTMLButtonElement>(null)
   return (
   <DialogPortal>
@@ -43,16 +46,18 @@ const DialogContent = React.forwardRef<
     >
       {/* On a phone: a line to pull the window down by, and the X, both in sight however far it is scrolled. */}
       <SheetBar
-        className="-mx-6 flex h-10 items-center bg-[var(--color-background)] sm:hidden"
+        className={cn('-mx-6 flex h-10 items-center bg-[var(--color-background)]', tools ? 'sm:-mt-6 sm:h-12' : 'sm:hidden')}
+        lineClassName="sm:hidden"
         onClose={() => closeRef.current?.click()}
       >
-        <DialogPrimitive.Close ref={closeRef} tabIndex={-1} className="absolute top-0 right-2 flex h-10 w-10 items-center justify-center opacity-70">
+        {tools && <div className="absolute inset-y-0 left-2 flex items-center sm:left-4">{tools}</div>}
+        <DialogPrimitive.Close ref={closeRef} tabIndex={-1} className="absolute top-0 right-2 flex h-10 w-10 items-center justify-center opacity-70 sm:top-1 sm:right-3">
           <X className="h-5 w-5" />
           <span className="sr-only">Затвори</span>
         </DialogPrimitive.Close>
       </SheetBar>
       {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 hidden rounded-sm sm:block opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-[var(--color-ring)]">
+      <DialogPrimitive.Close className={cn('absolute right-4 top-4 hidden rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-[var(--color-ring)]', !tools && 'sm:block')}>
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>

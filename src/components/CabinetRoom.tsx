@@ -1,202 +1,52 @@
-import { DOOR_SIDE_GAP_EACH } from '@/lib/cabinets/materials'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CabinetPreview } from '@/components/CabinetPreview'
+import { useSolidPacks } from '@/lib/view3d/solid-packs'
+import { CabinetCapture } from '@/components/CabinetCapture'
+import type { SpanDoor } from '@/lib/cabinets/joined'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Board, DecorSheetContext, createDrawCam } from '@/lib/cabinets/draw-3d'
-import {
-  arrangeMany,
-  attachmentTouchesHost,
-  cabinetOuterSize,
-  groupOuterSize,
-  isCombinationType,
-  parseCombination,
-  paramsWithSpanHinges,
-  spanDoorCountOf,
-  spanDoorKey,
-  spanFrontBox,
-} from '@/lib/cabinets/compose'
-import { MIRROR_GLASS_COLOR, mirrorCoversDoor, mirrorGlass, parseMirrorSpec, type MirrorGlass } from '@/lib/cabinets/mirror'
-import { mirrorLeavesNoPull, parseDoorHinges } from '@/lib/cabinets/door-hinges'
-import { pullChoiceFrom, type DoorPullPlace, type PullSku } from '@/lib/cabinets/pulls'
-import {
-  DrawPlaceContext,
-  SceneCaptureContext,
-  createCaptureStore,
-  type CaptureStore,
-  type SceneSolid,
-} from '@/lib/cabinets/scene-solids'
-import { finishById, type BoardFinish } from '@/lib/board-finishes'
+import { groupOuterSize } from '@/lib/cabinets/compose'
+import { MIRROR_GLASS_COLOR } from '@/lib/cabinets/mirror'
+import { type SceneSolid } from '@/lib/cabinets/scene-solids'
 import type { ProjectRoom } from '@/lib/project-room'
 import { defaultLift, pieceSpan, type RoomPiece } from '@/lib/room'
 import { mountRoomStudio, type RoomPlacement, type RoomStudio } from '@/lib/view3d/room-photo'
-import type { CabinetInstance } from '@/types'
 import { Loading3D, Refreshing3D } from '@/components/Loading3D'
 import { DecorReadyContext } from '@/lib/cabinets/decor-ready'
 import { useDecorPictures, useDecorSheets, useFirstLoad, useSteady } from '@/lib/view3d/steady'
 import { useTexturesLoading } from '@/lib/view3d/loading'
 
-function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
-  // Also boards that are only in the Kronospan catalogue, not in this device's saved list.
-  return typeof id === 'string' ? finishById(finishes, id) : undefined
-}
-
-function MemberPreview({
-  cabinet,
-  finishes,
-  hideDoors,
-}: {
-  cabinet: CabinetInstance
-  finishes: BoardFinish[]
-  hideDoors: boolean
-}) {
-  const carcass = finishOf(finishes, cabinet.params.carcassFinishId)
-  const front = finishOf(finishes, cabinet.params.frontFinishId) ?? carcass
-  const back = finishOf(finishes, cabinet.params.backFinishId)
+/** A closed door over more than one cabinet: a board, with its mirror in front. */
+function ClosedSpanDoor({ door, color }: { door: SpanDoor; color: string }) {
+  const { glass } = door
+  const cam = createDrawCam({ ox: 0, oy: 0 })
   return (
-    <CabinetPreview
-      typeId={cabinet.typeId}
-      params={cabinet.params}
-      part="main"
-      captureSolids
-      showFronts
-      hideDoors={hideDoors}
-      doorView="closed"
-      carcassColor={carcass?.color}
-      carcassImage={carcass?.image}
-      frontColor={front?.color}
-      frontImage={front?.image}
-      backColor={back?.color}
-      backImage={back?.image}
-      finishes={finishes}
-    />
-  )
-}
-
-function combinationCapture(cabinet: CabinetInstance, cabinets: CabinetInstance[], finishes: BoardFinish[]) {
-  const parsed = parseCombination(cabinet.params)
-  if (!parsed) return null
-  const found = cabinets.find((item) => item.id === parsed.hostId)
-  if (!found || isCombinationType(found.typeId)) return null
-  // The doors over both boxes: the inner drawers behind them step back so the handle misses them.
-  const host = { ...found, params: paramsWithSpanHinges(found, cabinets) }
-  const guests = parsed.members.flatMap((member, index) => {
-    if (member.place === 'host') return []
-    const item = cabinets.find((row) => row.id === member.cabinetId)
-    if (!item || isCombinationType(item.typeId)) return []
-    return [{ key: `${member.cabinetId}-${index}`, place: member.place, cabinet: item, span: member }]
-  })
-  const hostSize = cabinetOuterSize(host.typeId, host.params)
-  const guestSizes = guests.map((guest) => cabinetOuterSize(guest.cabinet.typeId, guest.cabinet.params))
-  const laid = arrangeMany(
-    hostSize,
-    guests.map((guest, index) => ({ size: guestSizes[index]!, place: guest.place })),
-  )
-  const rows = guests.map((guest) => ({ place: guest.place }))
-  const handles = pullChoiceFrom(host.params, undefined, host.typeId)
-  const mirror = parseMirrorSpec(host.params.doorMirror)
-  const hinges = parseDoorHinges(host.params.doorHinges)
-  const doors: { x: number; y: number; w: number; h: number; at: 'left' | 'right' | 'center'; sku: PullSku; place?: DoorPullPlace; glass: MirrorGlass | null }[] = []
-  guests.forEach((guest, index) => {
-    const leaves = spanDoorCountOf(guest.span)
-    if (leaves < 1 || !attachmentTouchesHost(rows, index)) return
-    const box = spanFrontBox(hostSize, guestSizes[index]!, guest.place, laid.host, laid.guests[index]!)
-    const leafW = box.w / leaves
-    for (let leaf = 0; leaf < leaves; leaf++) {
-      const key = spanDoorKey(index, leaf)
-      const chosen = hinges[key]
-      const at = chosen ? (chosen === 'left' ? 'right' : 'left') : leaf === 0 ? 'right' : leaf === leaves - 1 ? 'left' : 'center'
-      // Each leaf is cut 3 mm narrower than its share: 1.5 mm of fuga on each side, so two leaves
-      // (and the mirrors on them) stand 3 mm apart.
-      const x = box.x + leaf * leafW
-      const w = leafW - 2 * DOOR_SIDE_GAP_EACH
-      const glass = mirrorCoversDoor(mirror, key) ? mirrorGlass(w, box.h, mirror) : null
-      const sku = glass && mirrorLeavesNoPull(mirror) ? 'none' : handles.skuFor(`span:${Math.round(x)}:${Math.round(box.y)}`)
-      doors.push({ x: x + DOOR_SIDE_GAP_EACH, y: box.y, w, h: box.h, at, sku, place: handles.place, glass })
-    }
-  })
-  const front = finishOf(finishes, host.params.frontFinishId) ?? finishOf(finishes, host.params.carcassFinishId)
-  return {
-    host: { cabinet: host, at: laid.host, hideDoors: doors.length > 0 },
-    guests: guests.map((guest, index) => ({
-      key: guest.key,
-      cabinet: guest.cabinet,
-      at: laid.guests[index]!,
-      hideDoors: spanDoorCountOf(guest.span) > 0 && attachmentTouchesHost(rows, index),
-    })),
-    doors,
-    doorColor: front?.color || '#c4a06a',
-  }
-}
-
-function NeighborCapture({
-  cabinet,
-  cabinets,
-  finishes,
-  onSolids,
-}: {
-  cabinet: CabinetInstance
-  cabinets: CabinetInstance[]
-  finishes: BoardFinish[]
-  onSolids: (id: string, solids: SceneSolid[]) => void
-}) {
-  const storeRef = useRef<CaptureStore | null>(null)
-  if (!storeRef.current) storeRef.current = createCaptureStore()
-  const store = storeRef.current
-  const solids = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  useEffect(() => {
-    onSolids(cabinet.id, solids)
-  }, [cabinet.id, solids, onSolids])
-  const group = isCombinationType(cabinet.typeId) ? combinationCapture(cabinet, cabinets, finishes) : null
-  return (
-    <SceneCaptureContext.Provider value={store}>
-      <div className="hidden" aria-hidden>
-        {group ? (
-          <>
-            {group.guests.map((guest) => (
-              <DrawPlaceContext.Provider key={guest.key} value={{ x: guest.at.x, y: guest.at.y, localLeft: 0, localTop: 0 }}>
-                <MemberPreview cabinet={guest.cabinet} finishes={finishes} hideDoors={guest.hideDoors} />
-              </DrawPlaceContext.Provider>
-            ))}
-            <DrawPlaceContext.Provider value={{ x: group.host.at.x, y: group.host.at.y, localLeft: 0, localTop: 0 }}>
-              <MemberPreview cabinet={group.host.cabinet} finishes={finishes} hideDoors={group.host.hideDoors} />
-            </DrawPlaceContext.Provider>
-            {group.doors.flatMap((door) => [
-              <Board
-                key={`${door.x}-${door.y}-${door.w}`}
-                x={door.x}
-                y={door.y}
-                z={0}
-                w={door.w}
-                h={door.h}
-                d={18}
-                color={group.doorColor}
-                cam={createDrawCam({ ox: 0, oy: 0 })}
-                faces={{ front: true, top: true, right: true }}
-                pull={door.sku === 'none' ? undefined : { key: `span:${Math.round(door.x - DOOR_SIDE_GAP_EACH)}:${Math.round(door.y)}`, sku: door.sku, at: door.at, place: door.place }}
-              />,
-              ...(door.glass
-                ? [
-                    <Board
-                      key={`${door.x}-${door.y}-${door.w}-glass`}
-                      x={door.x + door.glass.x}
-                      y={door.y + door.glass.y}
-                      z={-4}
-                      w={door.glass.width}
-                      h={door.glass.height}
-                      d={4}
-                      color={MIRROR_GLASS_COLOR}
-                      cam={createDrawCam({ ox: 0, oy: 0 })}
-                      faces={{ front: true }}
-                      mirrorGlass
-                    />,
-                  ]
-                : []),
-            ])}
-          </>
-        ) : (
-          <MemberPreview cabinet={cabinet} finishes={finishes} hideDoors={false} />
-        )}
-      </div>
-    </SceneCaptureContext.Provider>
+    <>
+      <Board
+        x={door.x}
+        y={door.y}
+        z={0}
+        w={door.w}
+        h={door.h}
+        d={18}
+        color={color}
+        cam={cam}
+        faces={{ front: true, top: true, right: true }}
+        pull={door.pull && { ...door.pull, at: door.at }}
+      />
+      {glass && (
+        <Board
+          x={door.x + glass.x}
+          y={door.y + glass.y}
+          z={-4}
+          w={glass.width}
+          h={glass.height}
+          d={4}
+          color={MIRROR_GLASS_COLOR}
+          cam={cam}
+          faces={{ front: true }}
+          mirrorGlass
+        />
+      )}
+    </>
   )
 }
 
@@ -271,16 +121,7 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
   const hostRef = useRef<HTMLDivElement>(null)
   const studioRef = useRef<RoomStudio | null>(null)
   const [failed, setFailed] = useState(false)
-  const [packs, setPacks] = useState<ReadonlyMap<string, SceneSolid[]>>(new Map())
-
-  const onSolids = useCallback((id: string, next: SceneSolid[]) => {
-    setPacks((prev) => {
-      if (prev.get(id) === next) return prev
-      const map = new Map(prev)
-      map.set(id, next)
-      return map
-    })
-  }, [])
+  const { packs, onSolids } = useSolidPacks()
 
   const texturesLoading = useTexturesLoading()
   const packList = useMemo(() => [solids, ...packs.values()], [solids, packs])
@@ -405,8 +246,9 @@ export function CabinetRoom({ scene, solids }: { scene: ProjectRoom; solids: Sce
   return (
     <div>
       {neighborCabinets.map((cabinet) => (
-        <NeighborCapture
+        <CabinetCapture
           key={cabinet.id}
+          Door={ClosedSpanDoor}
           cabinet={cabinet}
           cabinets={scene.cabinets}
           finishes={scene.finishes}

@@ -1,5 +1,5 @@
 import { formatMm } from '../utils'
-import type { InteriorLayout } from './zones'
+import { fixedShelfBoards, type InteriorLayout } from './zones'
 import type { GeneratedPanel, PanelHole } from './types'
 
 /**
@@ -30,13 +30,7 @@ type Upright = { key: string; x: number; y0: number; y1: number }
 
 export function shelfBoards(layout: InteriorLayout, T: number): ShelfBoard[] {
   const fixed = layout.shelves.flatMap((shelf): ShelfBoard[] => {
-    const bays =
-      shelf.spanX0 != null && shelf.spanX1 != null
-        ? [{ x0: shelf.spanX0, x1: shelf.spanX1 }]
-        : shelf.columnIndex == null
-          ? layout.columns
-          : layout.columns.slice(shelf.columnIndex, shelf.columnIndex + 1)
-    return bays.map((bay) => ({ key: `shelf-${shelf.specIndex}`, x0: T + bay.x0, x1: T + bay.x1, y0: T + shelf.yBottom, y1: T + shelf.yTop }))
+    return fixedShelfBoards(shelf, layout.columns).map((bay) => ({ key: `shelf-${shelf.specIndex}`, x0: T + bay.x0, x1: T + bay.x1, y0: T + shelf.yBottom, y1: T + shelf.yTop }))
   })
   const movable = layout.zones.flatMap((zone) =>
     zone.movable.map((shelf, i): ShelfBoard => {

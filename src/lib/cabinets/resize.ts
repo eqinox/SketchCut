@@ -1,5 +1,4 @@
 import { BED_MATTRESS_ALLOWANCE_MM, bedError, parseBedParams } from './bed'
-import { parseBoxParams } from './box'
 import { isCombinationType } from './compose'
 import { BOTTLE_CABINET_WIDTH_MM, parseKitchenBaseParams } from './kitchen-base'
 import { parseKitchenWallParams } from './kitchen-wall'
@@ -11,25 +10,16 @@ import {
   kitchenBaseFrontTopExtra,
   remainingFrontHeight,
 } from './materials'
-import { measureNightstand, parseNightstandParams } from './nightstand'
-import { parseSectionParams } from './section'
+import { measureNightstand } from './nightstand'
 import { SLIDING_DRAWER_FROM_BOTTOM_MM, type DoorStyle } from './sliding-doors'
-import { kitchenClearInnerH, kitchenTopBetweenSides } from './types'
+import { kitchenClearInnerH } from './types'
 import { mergeKneePartitions, parseVanityParams, vanityKneeError, vanityOpening, type VanityParams } from './vanity'
-import { parseWardrobeParams } from './wardrobe'
 import { followsCabinets } from './kick'
 import { dishwasherError, isDishwasherType } from './dishwasher'
 import { isFillerType } from './filler'
 import { fridgeError, isFridgeType } from './fridge'
-import {
-  allDrawerFrontHeights,
-  frontStackOpeningHeight,
-  layoutInterior,
-  validateZoneFronts,
-  zoneStackOpeningHeight,
-  type InteriorLayout,
-  type ZoneFittings,
-} from './zones'
+import { allDrawerFrontHeights, frontStackOpeningHeight, validateZoneFronts, zoneStackOpeningHeight, type InteriorLayout, type ZoneFittings } from './zones'
+import { plinthParams, topBetweenSides, cabinetInterior } from './interior'
 
 /** What is wrong with a cabinet's sizes, in words for the user, or null when it can be made. */
 export function cabinetSizeError(
@@ -70,6 +60,13 @@ export function cabinetSizeError(
   const hingedDoors = sliding ? 0 : p.doorCount
   const zoneErr = validateZoneFronts(layout, frontH, clearanceBottom, inset)
   if (zoneErr) return zoneErr
+  for (const zone of layout.zones) {
+    const at = zone.movable.map((shelf) => shelf.yBottom).sort((a, b) => a - b)
+    // Each needs its own thickness: over the bottom, over the one under it and under what is above.
+    if (at.some((y, i) => y < (i === 0 ? 0 : at[i - 1]! + p.thickness) - 0.5) || (at.length > 0 && at[at.length - 1]! + p.thickness > zone.innerH + 0.5)) {
+      return `${zone.label}: рафтовете не се събират във височината.`
+    }
+  }
   if (layout.shelves.length === 0 && layout.partitions.length === 0) {
     const opening = frontStackOpeningHeight(frontH, inset?.innerH ?? frontH, {
       insetDrawers: inset?.drawers,
@@ -77,7 +74,7 @@ export function cabinetSizeError(
       hasDrawers: p.drawerFrontHeights.length > 0,
       hasDoors: hingedDoors > 0,
     })
-    const leftover = remainingFrontHeight(opening, p.drawerFrontHeights, hingedDoors > 0, clearanceBottom)
+    const leftover = remainingFrontHeight(opening, layout.zones[0]?.drawerFrontHeights ?? p.drawerFrontHeights, hingedDoors > 0, clearanceBottom)
     if (leftover < 0) {
       return clearanceBottom > 0
         ? `Челата на чекмеджетата не събират във височината (фуга ${DOOR_CLEARANCE_TOP} мм отгоре, ${clearanceBottom} мм от дъното заради релсата и ${DRAWER_DOOR_GAP} мм между тях).`
@@ -91,15 +88,6 @@ export function cabinetSizeError(
 export type CabinetSizes = { w: number; h: number; d: number }
 
 type Params = Record<string, unknown>
-
-/** The filled-in params of a cabinet on a plinth. */
-function plinthParams(typeId: string, raw: Params) {
-  if (typeId === 'vanity') return parseVanityParams(raw)
-  if (typeId === 'section') return parseSectionParams(raw)
-  if (typeId === 'box') return parseBoxParams(raw)
-  if (typeId === 'wardrobe') return parseWardrobeParams(raw)
-  return parseNightstandParams(raw)
-}
 
 function filledParams(typeId: string, raw: Params) {
   if (typeId === 'kitchen-base') return parseKitchenBaseParams(raw)
@@ -119,8 +107,7 @@ function measured(
   const params = (base ?? wall ?? box)!
   const insetFronts = params as { innerDrawerFronts?: boolean; innerDoors?: boolean }
   const sliding = typeId === 'wardrobe' || (typeId === 'section' && raw.doorStyle === 'sliding')
-  const topInner = typeId === 'section' || typeId === 'wardrobe' || (typeId === 'box' && raw.topOver !== true)
-  const m = box ? measureNightstand(box, topInner) : null
+  const m = box ? measureNightstand(box, topBetweenSides(typeId, raw)) : null
   const topExtra = base ? kitchenBaseFrontTopExtra(base.doorTopGap) : 0
   const innerH = m
     ? m.innerH
@@ -130,35 +117,10 @@ function measured(
   const innerW = m ? m.innerW : params.width - 2 * params.thickness
   const frontH = sliding ? innerH : m ? m.frontHeight : params.height - topExtra
   const bottom = sliding ? SLIDING_DRAWER_FROM_BOTTOM_MM : 0
-  const zones = params.zones ?? {}
-  const layout = layoutInterior({
-    innerH,
-    innerW,
-    thickness: params.thickness,
-    fixedShelves: params.fixedShelves ?? [],
-    partitions: params.partitions ?? [],
-    doorSpan: params.doorSpan ?? 'full',
-    doorCount: sliding ? 0 : params.doorCount,
-    shelfCount: params.shelfCount,
-    movableShelves: params.movableShelves,
-    drawerFrontHeights: params.drawerFrontHeights,
-    cutFromOneBoard: params.cutFromOneBoard,
-    hasClothesRail: params.hasClothesRail,
-    clothesRails: params.clothesRails,
-    overlayCovers: m
-      ? sliding
-        ? { top: false, bottom: false }
-        : { top: m.frontCoversTop, bottom: m.frontCoversBottom }
-      : wall
-        ? { top: true, bottom: true }
-        : base && kitchenTopBetweenSides(base.topStyle)
-          ? { topExtra }
-          : { top: false, bottom: true, topExtra },
-    zones: sliding ? Object.fromEntries(Object.entries(zones).map(([id, z]) => [id, z ? { ...z, doorCount: 0 as const } : z])) : zones,
-  })
-  const inset = { drawers: insetFronts.innerDrawerFronts, doors: insetFronts.innerDoors, innerH }
+  const layout = cabinetInterior(typeId, params, { innerH, innerW, box: m, sliding })
+  const inset = { drawers: insetFronts.innerDrawerFronts, doors: insetFronts.innerDoors, innerH: layout.insetFrontH }
   const error = cabinetSizeError(typeId, params, layout, frontH, bottom, inset)
-  const opening = frontStackOpeningHeight(frontH, innerH, {
+  const opening = frontStackOpeningHeight(frontH, inset.innerH, {
     insetDrawers: inset.drawers,
     insetDoors: inset.doors,
     hasDrawers: true,

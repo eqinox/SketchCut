@@ -16,6 +16,7 @@ import { doorCutSize, kitchenBaseFrontTopExtra } from './materials'
 import { parseDoorHinges, parseHingeLines, usualHingeSide, type DoorHinges } from './door-hinges'
 import type { CabinetGeneratorResult, GeneratedPanel } from './types'
 import { formatMm } from '@/lib/utils'
+import { topBetweenSides } from './interior'
 
 export type CabinetPlace = 'left' | 'right' | 'above' | 'below'
 
@@ -159,7 +160,7 @@ function doorClearanceMm(typeId: string, params: Record<string, unknown>): { top
         : !Number.isFinite(rawPlinth) || rawPlinth <= 0
           ? 0
           : rawPlinth
-  const innerTop = typeId === 'section' || typeId === 'wardrobe' || (typeId === 'box' && params.topOver !== true)
+  const innerTop = topBetweenSides(typeId, params)
   const coveringTop = !innerTop && params.topStyle !== 'none' && params.topStyle !== 'fascia'
   return { top: coveringTop ? thickness : 0, plinth }
 }

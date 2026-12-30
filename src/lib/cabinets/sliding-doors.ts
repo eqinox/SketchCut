@@ -2,7 +2,7 @@ import { pricedLine, SLIDE_REAR_CLEARANCE_MM } from './hardware'
 import { DOOR_CLEARANCE_TOP, DOOR_SIDE_GAP_EACH, INNER_DRAWER_SIDE_GAP_EACH } from './materials'
 import { DEFAULT_PANEL_THICKNESS, edges, type GeneratedPanel, type HardwareItem } from './types'
 import type { HardwareSettings } from '@/lib/settings'
-import { MIN_ZONE_CLEAR_MM, type PartitionSpec } from './zones'
+import { MIN_ZONE_CLEAR_MM, slidingFrontSpan, type PartitionSpec } from './zones'
 import { formatMm } from '../utils'
 import type { RuleSection } from './rule-text'
 import {
@@ -429,9 +429,10 @@ export function assessThreeSlidingDoors(input: {
       }
     }
     if (!hasDrawer) return
+    const front = slidingFrontSpan(col, innerW)
     const span = input.insetDrawers
       ? { left: col.x0 + gap, right: col.x1 - gap }
-      : { left: col.frontX0 + gap, right: col.frontX1 - gap }
+      : { left: front.x0 + gap, right: front.x1 - gap }
     const width = span.right - span.left
     const fitsLeft = span.right <= clear - luft + 0.5
     const fitsMiddle = span.left >= gabarit + luft - 0.5 && span.right <= innerW - gabarit - luft + 0.5
@@ -608,54 +609,19 @@ export function appendSlidingDoors(
   if (bought) return
 
   const cutH = leaves[0]?.cutH ?? 0
-  const handleCount = leaves.reduce(
-    (n, leaf) => n + (leaf.edges.left === 'handle' ? 1 : 0) + (leaf.edges.right === 'handle' ? 1 : 0),
-    0,
-  )
-  const capCount = leaves.reduce(
-    (n, leaf) => n + (leaf.edges.left === 'cap' ? 1 : 0) + (leaf.edges.right === 'cap' ? 1 : 0),
-    0,
-  )
-  const handleSku = handleCount > 0
-    ? pickSlidingSku(hardwareSettings.slidingHandleSkus ?? [], cutH, input.handleSkuId)
-    : null
-  const capSku = capCount > 0
-    ? pickSlidingSku(hardwareSettings.slidingCapSkus ?? [], cutH, input.capSkuId)
-    : null
-  if (handleSku && handleCount > 0) {
-    if (handleSku.lengthMm < cutH) {
-      notes.push(
-        `Кант дръжка D1L ${handleSku.code} е ${formatMm(handleSku.lengthMm)} мм, а рязането е ${formatMm(cutH)} мм — избери по-дълъг профил.`,
-      )
+  const profiles = [
+    { edge: 'handle', name: 'Кант дръжка D1L', tooShort: 'Кант дръжка D1L', skus: hardwareSettings.slidingHandleSkus, picked: input.handleSkuId },
+    { edge: 'cap', name: 'Алуминиев профил D2', tooShort: 'Профил D2', skus: hardwareSettings.slidingCapSkus, picked: input.capSkuId },
+  ] as const
+  for (const { edge, name, tooShort, skus, picked } of profiles) {
+    const count = leaves.reduce((n, leaf) => n + Number(leaf.edges.left === edge) + Number(leaf.edges.right === edge), 0)
+    const sku = count > 0 ? pickSlidingSku(skus ?? [], cutH, picked) : null
+    if (!sku) continue
+    if (sku.lengthMm < cutH) {
+      notes.push(`${tooShort} ${sku.code} е ${formatMm(sku.lengthMm)} мм, а рязането е ${formatMm(cutH)} мм — избери по-дълъг профил.`)
     }
     hardware.push(
-      pricedLine(
-        {
-          id: `sliding-handle-${handleSku.id}`,
-          name: `Кант дръжка D1L ${handleSku.code} (${handleSku.color})`,
-          unitPriceEur: handleSku.priceEur,
-        },
-        handleCount,
-        slidingSkuLabel(handleSku),
-      ),
-    )
-  }
-  if (capSku && capCount > 0) {
-    if (capSku.lengthMm < cutH) {
-      notes.push(
-        `Профил D2 ${capSku.code} е ${formatMm(capSku.lengthMm)} мм, а рязането е ${formatMm(cutH)} мм — избери по-дълъг профил.`,
-      )
-    }
-    hardware.push(
-      pricedLine(
-        {
-          id: `sliding-cap-${capSku.id}`,
-          name: `Алуминиев профил D2 ${capSku.code} (${capSku.color})`,
-          unitPriceEur: capSku.priceEur,
-        },
-        capCount,
-        slidingSkuLabel(capSku),
-      ),
+      pricedLine({ id: `sliding-${edge}-${sku.id}`, name: `${name} ${sku.code} (${sku.color})`, unitPriceEur: sku.priceEur }, count, slidingSkuLabel(sku)),
     )
   }
 }

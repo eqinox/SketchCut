@@ -4,10 +4,14 @@ import { isWorktopType, parseWorktopParams } from '@/lib/cabinets/worktop'
 import { flushCarcassDepth, frontDoorOverhang } from '@/lib/cabinets/types'
 import type { RoomPlan } from '@/lib/room'
 import { columnOf } from '@/lib/room-place'
+import { splashUpOf } from '@/lib/splash'
 import type { StandingCabinet } from '@/lib/worktops'
 
-/** Where a cabinet with a hood stands: `over` is from the worktop to its lowest point (the hood or, for a built-in one, the cabinet). */
-export type HoodSeat = { over: number; splashTop: number }
+/**
+ * Where a cabinet with a hood stands: `over` is from the worktop to its lowest point (the hood or, for a
+ * built-in one, the cabinet). Over a low cabinet the splashback starts `up` higher, level with the other worktops.
+ */
+export type HoodSeat = { over: number; up: number; splashTop: number }
 
 /** The worktop under this wall cabinet and the top edge of the splashback on it. Null: no worktop under it. */
 export function hoodSeat(row: StandingCabinet, standing: StandingCabinet[], splashMm: number): HoodSeat | null {
@@ -19,8 +23,11 @@ export function hoodSeat(row: StandingCabinet, standing: StandingCabinet[], spla
   }
   if (!top) return null
   const base = top.lift + top.h
-  const worktop = parseWorktopParams(top.params)
-  return { over: row.lift - hoodDrop(row.typeId, row.params) - base, splashTop: base + (worktop.splash ? worktop.splashHeight : splashMm) }
+  const tops = standing.flatMap((other) => (isWorktopType(other.typeId) ? [{ params: parseWorktopParams(other.params), piece: other }] : []))
+  const own = tops.find((other) => other.piece === top)!
+  const worktop = own.params
+  const up = splashUpOf(own, tops)
+  return { over: row.lift - hoodDrop(row.typeId, row.params) - base, up, splashTop: base + up + (worktop.splash ? worktop.splashHeight : splashMm) }
 }
 
 /** What the height of a seated cabinet was worked out from. */

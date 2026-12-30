@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS, type AssemblyStep, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { DEFAULT_HARDWARE_SETTINGS, shopPrice, type HardwareSettings } from '@/lib/settings'
 import { formatMm } from '../utils'
@@ -55,10 +56,7 @@ export type KickParams = {
 }
 
 export function parseKickParams(raw: Record<string, unknown>): KickParams {
-  const num = (key: string, usual: number) => {
-    const value = raw[key]
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : usual
-  }
+  const num = (key: string, usual: number) => positiveOr(raw[key], usual)
   const width = num('width', 2000)
   const boards = Array.isArray(raw.boards) ? raw.boards.filter((mm): mm is number => typeof mm === 'number' && mm > 0) : []
   return {

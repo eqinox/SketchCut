@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS, type AssemblyStep, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { formatMm } from '../utils'
 import { KITCHEN_BASE_JOINERY } from './joinery'
@@ -37,10 +38,7 @@ export const DEFAULT_FILLER_PARAMS: FillerParams = { width: FILLER_WIDTHS_MM[0],
 
 export function parseFillerParams(raw: Record<string, unknown>): FillerParams {
   const d = DEFAULT_FILLER_PARAMS
-  const num = (key: 'width' | 'height' | 'depth' | 'thickness') => {
-    const value = raw[key]
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : d[key]
-  }
+  const num = (key: 'width' | 'height' | 'depth' | 'thickness') => positiveOr(raw[key], d[key])
   return {
     width: num('width'),
     height: num('height'),

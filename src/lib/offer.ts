@@ -1,6 +1,7 @@
 import { addSaveBar, htmlPagePdf } from '@/lib/print-save'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { finishDate, formatDate, weeksLabel, workDaysLabel, workDaysNeeded } from '@/lib/lead-time'
+import { asRecord, numberOf, workDaysOr } from '@/lib/saved-fields'
 import { clientNote, parseShoppingList, sectionSumEur, type ShoppingList } from '@/lib/shopping-list'
 
 /**
@@ -21,20 +22,17 @@ export type Offer = {
 }
 
 export function parseOffer(raw: unknown): Offer | undefined {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const row = raw as Record<string, unknown>
-  const num = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : null)
-  const total = num(row.totalEur)
-  const deposit = num(row.depositEur)
+  const row = asRecord(raw)
+  const total = numberOf(row.totalEur)
+  const deposit = numberOf(row.depositEur)
   const shopping = parseShoppingList(row.shopping)
   if (total == null || deposit == null || !shopping) return undefined
-  const days = Array.isArray(row.workDays) ? row.workDays.filter((day): day is number => Number.isInteger(day) && day >= 0 && day <= 6) : []
   return {
-    createdAt: num(row.createdAt) ?? Date.now(),
+    createdAt: numberOf(row.createdAt) ?? Date.now(),
     totalEur: total,
     depositEur: deposit,
-    laborMinutes: Math.max(0, num(row.laborMinutes) ?? 0),
-    workDays: days.length > 0 ? days : [5, 6],
+    laborMinutes: Math.max(0, numberOf(row.laborMinutes) ?? 0),
+    workDays: workDaysOr(row.workDays, [5, 6]),
     shopping,
   }
 }

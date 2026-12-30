@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { LabeledInput } from '@/components/ui/labeled-input'
 import { login, logout, register } from '@/lib/firebase'
 import { formatFirebaseError } from '@/lib/firebase-errors'
 import type { User } from 'firebase/auth'
@@ -69,26 +70,15 @@ export function AuthDialog({ open, onOpenChange, user }: AuthDialogProps) {
           </Button>
         ) : (
           <div className="space-y-4">
-            <div>
-              <Label htmlFor="auth-email">Имейл</Label>
-              <Input
-                id="auth-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-              />
-            </div>
-            <div>
-              <Label htmlFor="auth-password">Парола</Label>
-              <Input
-                id="auth-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-              />
-            </div>
+            <LabeledInput id="auth-email" label="Имейл" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+            <LabeledInput
+              id="auth-password"
+              label="Парола"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
             {error && <p className="text-sm text-[var(--color-destructive)]">{error}</p>}
             <div className="flex gap-2">
               <Button className="flex-1" disabled={loading} onClick={() => handleAuth('login')}>

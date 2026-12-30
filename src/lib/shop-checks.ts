@@ -7,6 +7,7 @@ export const SHOP_LISTS: { id: string; what: string; shop: string }[] = [
   { id: 'gstroy-worktops', what: 'Плотове и гърбове', shop: 'G-Stroy' },
   { id: 'kronospan-worktops', what: 'Цветове за плотове', shop: 'Kronospan' },
   { id: 'balkan-kicks', what: 'Цокли', shop: 'Балкан Юг' },
+  { id: 'balkan-strips', what: 'Водобрани', shop: 'Балкан Юг' },
   { id: 'balkan-pulls', what: 'Дръжки', shop: 'Балкан Юг' },
 ]
 

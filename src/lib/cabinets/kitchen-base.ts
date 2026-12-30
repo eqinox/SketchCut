@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { parsePartColors, DEFAULT_PART_COLORS } from './colors'
 import {
   fastenerLine,
@@ -8,10 +9,7 @@ import {
 } from './hardware'
 import { KITCHEN_BASE_JOINERY, measureCarcass } from './joinery'
 import { appendHardboard, appendHangingFascias, appendZonedInterior, parseInteriorFittings } from './fronts'
-import {
-  cabinetColumns,
-  resolvePartitions,
-} from './zones'
+import { topBaysOf } from './zones'
 import {
   DEFAULT_LEG_HEIGHT,
   DEFAULT_PANEL_THICKNESS,
@@ -80,10 +78,7 @@ export const DEFAULT_KITCHEN_BASE_PARAMS: KitchenBaseParams = {
 
 export function parseKitchenBaseParams(raw: Record<string, unknown>): KitchenBaseParams {
   const d = DEFAULT_KITCHEN_BASE_PARAMS
-  const num = (key: keyof KitchenBaseParams, fallback: number) => {
-    const v = raw[key]
-    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback
-  }
+  const num = (key: keyof KitchenBaseParams, fallback: number) => positiveOr(raw[key], fallback)
   const leg = num('legHeight', d.legHeight)
   const depth = num('depth', d.depth)
   const fittings = parseInteriorFittings(raw, depth)
@@ -132,10 +127,9 @@ export function generateKitchenBase(
     KITCHEN_BASE_JOINERY,
   )
 
-  const { partitions } = resolvePartitions(p.partitions ?? [], m.innerW, p.thickness)
-  const columns = cabinetColumns(partitions, m.innerW, p.thickness)
-  const bayCount = Math.max(1, columns.length)
   const innerH = kitchenClearInnerH(p.height, p.thickness, p.topStyle)
+  const columns = topBaysOf(p, m.innerW, innerH)
+  const bayCount = Math.max(1, columns.length)
   const railScrews =
     p.topStyle === 'rails'
       ? KITCHEN_BASE_SCREWS_RAILS * bayCount
@@ -293,6 +287,7 @@ export function generateKitchenBase(
       innerH,
       sideD: m.sideD,
       sideH: m.sideH,
+      fasciaH: p.topStyle === 'fascia' ? p.railWidth : 0,
       thickness: p.thickness,
       width: p.width,
       frontHeight: p.height - topExtra,

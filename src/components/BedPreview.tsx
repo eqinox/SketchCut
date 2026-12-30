@@ -1,93 +1,16 @@
-import { partFaces } from '@/lib/cabinets/colors'
 import {
   BETWEEN_FACES,
   Board,
   BOX_FACES,
-  DRAW_STROKE,
   DimText,
   WorldDim,
-  SIDE_LEFT_BODY,
   SIDE_RIGHT,
   SketchSvg,
   createDrawCam,
-  usePiecePaint,
-  type DrawCam,
 } from '@/lib/cabinets/draw-3d'
 import { BED_FRAME_HEIGHT_MM, measureBed, type BedParams } from '@/lib/cabinets/bed'
 import { STEEL, useCaptureSolid, type SceneSolid } from '@/lib/cabinets/scene-solids'
 import { formatMm } from '@/lib/utils'
-
-type ScreenPt = { x: number; y: number }
-
-/** Keep the part of a face that sits above the bottom panel's top edge. Screen y grows downward. */
-function clipAbove(pts: ScreenPt[], limitY: number): ScreenPt[] {
-  const out: ScreenPt[] = []
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]
-    const b = pts[(i + 1) % pts.length]
-    const aIn = a.y <= limitY
-    const bIn = b.y <= limitY
-    if (aIn && bIn) out.push(b)
-    else if (aIn !== bIn) {
-      const t = (limitY - a.y) / (b.y - a.y)
-      const hit = { x: a.x + (b.x - a.x) * t, y: limitY }
-      out.push(hit)
-      if (bIn) out.push(b)
-    }
-  }
-  return out
-}
-
-/** Front run of the middle page. From this side its edge stops at the bottom panel's top edge. Not a second board. */
-function MiddleToBottom({
-  view,
-  x,
-  y,
-  z,
-  w,
-  h,
-  d,
-  color,
-  coverY,
-}: {
-  view: DrawCam
-  x: number
-  y: number
-  z: number
-  w: number
-  h: number
-  d: number
-  color: string
-  coverY: number
-}) {
-  const paint = usePiecePaint('middle', color)
-  const tone = partFaces(paint.color)
-  const chosen = paint.chosen
-  const yb = y + h
-  const x2 = x + w
-  const z2 = z + d
-  const limitY = view.proj(0, coverY, 0).y
-  const at = (px: number, py: number, pz: number) => view.proj(px, py, pz)
-  const edge = {
-    stroke: chosen ? '#1d4ed8' : DRAW_STROKE,
-    strokeWidth: chosen ? 2.8 : 1.5,
-    strokeLinejoin: 'round' as const,
-  }
-  const face = (corners: [number, number, number][], fill: string) => {
-    const clipped = clipAbove(corners.map(([px, py, pz]) => at(px, py, pz)), limitY)
-    if (clipped.length < 3) return null
-    return <polygon points={clipped.map((p) => `${p.x},${p.y}`).join(' ')} fill={fill} {...edge} />
-  }
-  return (
-    <g
-      style={paint.onClick ? { cursor: 'pointer' } : undefined}
-      onClick={paint.onClick}
-    >
-      {face([[x, y, z], [x2, y, z], [x2, y, z2], [x, y, z2]], tone.top)}
-      {face([[x2, y, z], [x2, y, z2], [x2, yb, z2], [x2, yb, z]], tone.side)}
-    </g>
-  )
-}
 
 type FramePart = Extract<SceneSolid, { kind: 'lift' }>['parts'][number]
 
@@ -217,6 +140,7 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
 
   return (
     <SketchSvg vbW={vbW} vbH={vbH} height={460} label="Легло, вътрешните страници на кръст">
+      {/* From the back to the front and from the left to the right: each board comes over the ones behind it. */}
       {params.headboard && (
         <Board
           x={0}
@@ -227,7 +151,7 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
           d={T}
           color={wood.side} pick="headboard"
           cam={view}
-          faces={{ front: true, right: true }}
+          faces={BOX_FACES}
         />
       )}
       <Board
@@ -239,9 +163,20 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
         d={sideD}
         color={wood.side} pick="side-left"
         cam={view}
-        faces={SIDE_LEFT_BODY}
+        faces={BOX_FACES}
       />
-      <Board x={leftRailX} y={innerY} z={zSide} w={T} h={m.innerHeight} d={sideD} color={wood.shelf} pick="inner-left" cam={view} faces={{ front: true, top: true, right: true }} />
+      <Board
+        x={T}
+        y={bottomTop - m.sideHeight}
+        z={zEnd - T}
+        w={m.topWidth}
+        h={m.sideHeight}
+        d={T}
+        color={wood.rail} pick="top"
+        cam={view}
+        faces={BETWEEN_FACES}
+      />
+      <Board x={leftRailX} y={innerY} z={zSide} w={T} h={m.innerHeight} d={sideD} color={wood.shelf} pick="inner-left" cam={view} faces={BOX_FACES} />
       {params.liftMechanism && liftD > 40 && (
         <Board
           x={leftSupportX}
@@ -252,10 +187,21 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
           d={liftD}
           color={wood.rail} pick="lift-left"
           cam={view}
-          faces={SIDE_LEFT_BODY}
+          faces={BOX_FACES}
         />
       )}
-      <Board x={rightRailX} y={innerY} z={zSide} w={T} h={m.innerHeight} d={sideD} color={wood.shelf} pick="inner-right" cam={view} faces={{ front: true, top: true }} />
+      <Board x={leftSupportX} y={innerY} z={zCross} w={half} h={m.innerHeight} d={T} color={wood.shelf} pick="support-left" cam={view} faces={BETWEEN_FACES} />
+      <Board
+        x={midX}
+        y={innerY}
+        z={zSide}
+        w={T}
+        h={m.innerHeight}
+        d={sideD}
+        color={wood.side} pick="middle"
+        cam={view}
+        faces={BOX_FACES}
+      />
       {params.liftMechanism && liftD > 40 && (
         <Board
           x={m.width - 3 * T}
@@ -266,34 +212,11 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
           d={liftD}
           color={wood.rail} pick="lift-right"
           cam={view}
-          faces={{ front: true, left: true }}
+          faces={BETWEEN_FACES}
         />
       )}
-
-      <Board
-        x={T}
-        y={bottomTop - m.sideHeight}
-        z={zEnd - T}
-        w={m.topWidth}
-        h={m.sideHeight}
-        d={T}
-        color={wood.rail} pick="top"
-        cam={view}
-        faces={{ front: true }}
-      />
-      <Board
-        x={midX}
-        y={innerY}
-        z={zSide}
-        w={T}
-        h={m.innerHeight}
-        d={sideD}
-        color={wood.side} pick="middle"
-        cam={view}
-        faces={{ front: true, top: true, right: true }}
-      />
-      <Board x={leftSupportX} y={innerY} z={zCross} w={half} h={m.innerHeight} d={T} color={wood.shelf} pick="support-left" cam={view} faces={BETWEEN_FACES} />
       <Board x={rightSupportX} y={innerY} z={zCross} w={half} h={m.innerHeight} d={T} color={wood.shelf} pick="support-right" cam={view} faces={BETWEEN_FACES} />
+      <Board x={rightRailX} y={innerY} z={zSide} w={T} h={m.innerHeight} d={sideD} color={wood.shelf} pick="inner-right" cam={view} faces={BETWEEN_FACES} />
       {/* The slat frame. With a lift mechanism the 3D picture builds it as one piece that rises. */}
       {showFrame && frame.map((part, i) => (
         <Board
@@ -333,17 +256,6 @@ export function BedPreview({ params, showDims, showFrame = true }: { params: Bed
         color={wood.bottom} pick="bottom"
         cam={view}
         faces={BOX_FACES}
-      />
-      <MiddleToBottom
-        view={view}
-        x={midX}
-        y={innerY}
-        z={zSide}
-        w={T}
-        h={m.innerHeight}
-        d={zCross - zSide}
-        color={wood.side}
-        coverY={bottomTop - m.sideHeight}
       />
 
       {showDims && (

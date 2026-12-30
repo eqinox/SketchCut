@@ -1,3 +1,4 @@
+import { loadImage } from '@/lib/load-image'
 /**
  * A supplier photo of a decor is usually a small swatch with white bars.
  * We keep the colour, then build one large sheet so the drawing reads as a
@@ -296,15 +297,6 @@ export async function prepareDecorPhoto(file: Blob): Promise<{ image: string; co
 }
 
 const sheetCache = new Map<string, Promise<DecorSheet>>()
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('decor'))
-    img.src = url
-  })
-}
 
 /** A worktop's picture is this wide: the whole depth of a worktop, 1 px to the millimetre. */
 const WORKTOP_PICTURE_MM = 700

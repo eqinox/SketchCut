@@ -1,3 +1,4 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS, collectCabinetAssembly, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { DEFAULT_HARDWARE_SETTINGS, omitsCuttingEdgingLabor, type HardwareSettings } from '@/lib/settings'
 import { formatMm } from '../utils'
@@ -64,10 +65,7 @@ export function parseEndLeg(raw: unknown): EndLegChoice {
 
 export function parseDishwasherParams(raw: Record<string, unknown>): DishwasherParams {
   const d = DEFAULT_DISHWASHER_PARAMS
-  const num = (key: 'width' | 'height' | 'depth' | 'thickness') => {
-    const value = raw[key]
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : d[key]
-  }
+  const num = (key: 'width' | 'height' | 'depth' | 'thickness') => positiveOr(raw[key], d[key])
   return {
     width: num('width'),
     height: num('height'),

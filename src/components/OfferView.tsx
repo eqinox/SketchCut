@@ -1,8 +1,9 @@
+import { ShoppingRows } from '@/components/ShoppingRows'
 import { CalendarDays, Printer } from 'lucide-react'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { formatDate } from '@/lib/lead-time'
 import { offerLeadTime, offerNumber, printOffer, type Offer } from '@/lib/offer'
-import { clientNote, sectionSumEur } from '@/lib/shopping-list'
+import { sectionSumEur } from '@/lib/shopping-list'
 
 /**
  * The offer as the client reads it: the furniture, the materials with their prices, the deposit,
@@ -61,20 +62,7 @@ export function OfferView({ offer, linkId }: { offer: Offer; linkId?: string }) 
       {offer.shopping.sections.map((section) => (
         <section key={section.title}>
           <h4 className="mb-0.5 border-b border-neutral-400 text-[13px] font-medium text-neutral-700">{section.title}</h4>
-          <ul>
-            {section.rows.map((row, index) => (
-              <li key={`${row.name}-${index}`} className="flex gap-2 border-b border-neutral-100 py-1">
-                <span className="min-w-0 flex-1">
-                  <span className="block">{row.name}</span>
-                  {clientNote(row) && <span className="block text-xs text-neutral-500">{clientNote(row)}</span>}
-                </span>
-                <span className="shrink-0 text-right whitespace-nowrap tabular-nums">{row.qty}</span>
-                <span className="w-20 shrink-0 text-right whitespace-nowrap tabular-nums">
-                  {row.priceEur != null ? formatEur(row.priceEur) : '—'}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ShoppingRows rows={section.rows} tight />
           <p className="flex justify-between py-0.5 text-xs font-semibold tabular-nums">
             <span>Общо {section.title.toLowerCase()}</span>
             <span>{formatEur(sectionSumEur(section))}</span>

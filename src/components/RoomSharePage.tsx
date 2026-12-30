@@ -375,6 +375,11 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
     setPanel((now) => (now === next ? null : next))
   }
 
+  const colourPanels = [
+    ...(variants.length > 0 ? [{ id: 'variants', label: 'Варианти', title: 'Готовите варианти на цветовете', Icon: Layers } as const] : []),
+    ...(groups.length > 0 ? [{ id: 'colors', label: 'Цветове', title: 'Виж мебелите в други цветове', Icon: Palette } as const] : []),
+  ]
+
   const bar = (
     <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-black/55 p-1 text-white shadow-lg backdrop-blur-sm">
       <BarButton
@@ -424,34 +429,21 @@ function ClientRoom({ share, linkId }: { share: RoomShare; linkId: string }) {
         on={panel === 'variants' || panel === 'colors' || panel === 'handles' || panel === 'shopping'}
         glow={!triedColors && (variants.length > 0 || groups.length > 0) && !panel}
       >
-        {variants.length > 0 && (
+        {colourPanels.map(({ id, label, title, Icon }) => (
           <BarButton
+            key={id}
             wide
-            on={panel === 'variants'}
-            label="Варианти"
-            title="Готовите варианти на цветовете"
+            on={panel === id}
+            label={label}
+            title={title}
             onClick={() => {
               setTriedColors(true)
-              openPanel('variants')
+              openPanel(id)
             }}
           >
-            <Layers className="h-4 w-4" />
+            <Icon className="h-4 w-4" />
           </BarButton>
-        )}
-        {groups.length > 0 && (
-          <BarButton
-            wide
-            on={panel === 'colors'}
-            label="Цветове"
-            title="Виж мебелите в други цветове"
-            onClick={() => {
-              setTriedColors(true)
-              openPanel('colors')
-            }}
-          >
-            <Palette className="h-4 w-4" />
-          </BarButton>
-        )}
+        ))}
         <BarButton wide on={panel === 'handles'} label="Дръжки" onClick={() => openPanel('handles')}>
           <GripHorizontal className="h-4 w-4" />
         </BarButton>

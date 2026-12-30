@@ -1,5 +1,6 @@
 import { parseBoardFinishes, type BoardFinish } from '@/lib/board-finishes'
 import { isCombinationType, parseCombination } from '@/lib/cabinets/compose'
+import { pricesByMetre } from '@/lib/cabinets/strip-stock'
 import { loadPublicShare, savePublicShare } from '@/lib/firebase'
 import { parseRoomPlan, type RoomPlan } from '@/lib/room'
 import { generateId } from '@/lib/utils'
@@ -220,6 +221,8 @@ function encodedBytes(value: unknown): number {
 export async function publishRoomShare(
   ownerId: string,
   share: RoomShare,
+  /** The saved project it is made from: the client's choice comes back to it. */
+  projectId?: string | null,
 ): Promise<{ id: string; url: string; droppedPhotos: boolean }> {
   if (share.cabinets.length === 0) throw new Error('Няма мебел за линка.')
   let body = share
@@ -244,7 +247,7 @@ export async function publishRoomShare(
       ...(body.offer ? { offer: body.offer } : {}),
     }),
   ) as Record<string, unknown>
-  await savePublicShare(ownerId, id, { ownerId, ...plain, createdAt: Date.now() })
+  await savePublicShare(ownerId, id, { ownerId, ...plain, ...(projectId ? { projectId } : {}), createdAt: Date.now() })
   return { id, url: shareUrl(id), droppedPhotos }
 }
 
@@ -296,9 +299,12 @@ function parsePricing(raw: unknown): SharePricing | undefined {
   const out: SharePricing = { sheets }
   if (row.hardware && typeof row.hardware === 'object') {
     // A link sent before whole worktops were counted keeps the price the client has seen.
-    out.hardware = parseHardwareSettings({ billWholeWorktops: false, billWholeSplashes: false, ...row.hardware })
-    // The same for fitting the sink and the hob: older links did not count it.
-    out.assemblyTime = parseAssemblyTimeSettings({ installSinkMinutes: 0, installHobMinutes: 0, ...(row.assemblyTime as object | undefined) })
+    const sent = row.hardware as Record<string, unknown>
+    // The water strip went by the metre then.
+    const strips = 'billWholeStrips' in sent ? {} : pricesByMetre(typeof sent.waterStripEurPerM === 'number' ? sent.waterStripEurPerM : 0)
+    out.hardware = parseHardwareSettings({ billWholeWorktops: false, billWholeSplashes: false, billWholeStrips: false, ...sent, shopPricesEur: { ...strips, ...(sent.shopPricesEur as object | undefined) } })
+    // The same for fitting the sink, the hob and the strip: older links did not count it.
+    out.assemblyTime = parseAssemblyTimeSettings({ installSinkMinutes: 0, installHobMinutes: 0, installStripMinutes: 0, ...(row.assemblyTime as object | undefined) })
     out.dailyRateEur = typeof row.dailyRateEur === 'number' && Number.isFinite(row.dailyRateEur) ? row.dailyRateEur : 0
   }
   return out

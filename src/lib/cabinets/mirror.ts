@@ -1,3 +1,4 @@
+import { asRecord } from '@/lib/saved-fields'
 import type { HardwareSettings } from '@/lib/settings'
 import { formatMm } from '@/lib/utils'
 import type { AssemblyStep } from '@/lib/assembly-time'
@@ -93,7 +94,7 @@ function mm(value: unknown, fallback: number): number {
 }
 
 export function parseMirrorSpec(raw: unknown): MirrorSpec {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const src = asRecord(raw)
   const mode: MirrorMode = src.mode === 'rise' || src.mode === 'inset' ? src.mode : 'full'
   return {
     enabled: src.enabled === true,

@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { nameTagSize, spreadDrawnNumbers, writeDimNumber, type DimNumber } from './dim-numbers'
 import { SketchStageContext } from './sketch-stage'
 import { bandsForBoard, EdgeBandsContext } from './edge-bands'
 import { DecorReadyContext } from '@/lib/cabinets/decor-ready'
@@ -784,6 +785,7 @@ export function ClothesRailBar({
 /** A size in millimetres, captured for the turning view. The drawing still writes its own text. */
 export function WorldDim({
   label,
+  of,
   x0,
   y0,
   z0 = 0,
@@ -792,6 +794,7 @@ export function WorldDim({
   z1 = 0,
 }: {
   label: string
+  of?: string
   x0: number
   y0: number
   z0?: number
@@ -799,7 +802,7 @@ export function WorldDim({
   y1: number
   z1?: number
 }) {
-  useCaptureSolid(label ? { kind: 'dim', label, x0, y0, z0, x1, y1, z1 } : null)
+  useCaptureSolid(label ? { kind: 'dim', label, of, x0, y0, z0, x1, y1, z1 } : null)
   return null
 }
 
@@ -809,6 +812,8 @@ export function DimText({
   label,
   fontSize,
   rotate = 0,
+  run = 0,
+  off = 0,
   fill = DRAW_DIM,
 }: {
   x: number
@@ -816,9 +821,15 @@ export function DimText({
   label: string
   fontSize: number
   rotate?: number
+  /** Length of its line: the number may slide along it to get clear of another. */
+  run?: number
+  /** How far under the middle of the number its line is. */
+  off?: number
   fill?: string
 }) {
   return (
+    // Moved as a whole by `spreadDrawnNumbers` when it is over another number.
+    <g data-dim-number={writeDimNumber({ x, y, fontSize, rotate, run, off })}>
     <text
       x={x}
       y={y}
@@ -835,6 +846,25 @@ export function DimText({
     >
       {label}
     </text>
+    </g>
+  )
+}
+
+/** A name in a frame. It moves clear of the numbers like them, but stays inside `within`. */
+export function NameTag({ label, x, y, fontSize, rotate = 0, run, within, round }: Omit<DimNumber, 'within'> & {
+  within: NonNullable<DimNumber['within']>
+  round: boolean
+}) {
+  const { w, h } = nameTagSize(label, fontSize)
+  return (
+    <g data-dim-number={writeDimNumber({ x, y, fontSize, rotate, run, within })}>
+      <g transform={rotate ? `rotate(${rotate} ${x} ${y})` : undefined}>
+        <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={round ? h / 2 : 0} fill={DRAW_PAPER} stroke={DRAW_DIM} strokeWidth={Math.max(2, fontSize * 0.05)} />
+        <text x={x} y={y} textAnchor="middle" dominantBaseline="central" fontSize={fontSize} fontWeight="700" fill={DRAW_DIM}>
+          {label}
+        </text>
+      </g>
+    </g>
   )
 }
 
@@ -882,8 +912,16 @@ export const SketchGroupContext = createContext(false)
  */
 export const DoorNumbersContext = createContext<Readonly<Record<string, number>> | null>(null)
 
-/** True when the openings inside get their names in the 3D picture (with the door numbers). */
-export const CompartmentTagsContext = createContext(false)
+/** What inside the cabinet is written by name. */
+export type InsideNames = {
+  /** The openings as the dialog calls them, or (`spaces`) also as the shelves on pins split them. */
+  openings: false | 'names' | 'spaces'
+  /** The numbers of the pages between them. */
+  pages: boolean
+  /** The numbers of the fixed shelves. */
+  shelves: boolean
+}
+export const InsideNamesContext = createContext<InsideNames>({ openings: false, pages: false, shelves: false })
 
 export function SketchSvg({
   vbW,
@@ -900,6 +938,11 @@ export function SketchSvg({
 }) {
   const grouped = useContext(SketchGroupContext)
   const stage = useContext(SketchStageContext)
+  const sheet = useRef<SVGSVGElement>(null)
+  // After every drawing: the numbers are where the sizes put them, some over others.
+  useLayoutEffect(() => {
+    if (sheet.current) spreadDrawnNumbers(sheet.current)
+  })
   if (stage) {
     return (
       <svg
@@ -909,7 +952,7 @@ export function SketchSvg({
         role="img"
         aria-label={label}
       >
-        <svg x={stage.left} y={stage.top} width={vbW} height={vbH} viewBox={`0 0 ${vbW} ${vbH}`} style={{ pointerEvents: 'auto' }}>
+        <svg ref={sheet} x={stage.left} y={stage.top} width={vbW} height={vbH} viewBox={`0 0 ${vbW} ${vbH}`} style={{ pointerEvents: 'auto' }}>
           {children}
         </svg>
       </svg>
@@ -917,6 +960,7 @@ export function SketchSvg({
   }
   return (
     <svg
+      ref={sheet}
       viewBox={`0 0 ${vbW} ${vbH}`}
       className="w-full select-none"
       style={{ height: grouped ? '100%' : `${height}px`, background: grouped ? 'transparent' : DRAW_PAPER }}

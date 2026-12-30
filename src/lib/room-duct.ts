@@ -3,7 +3,7 @@ import { parseDuct, shelfBoards, type Duct, type DuctPoint } from '@/lib/cabinet
 import { isFillerType } from '@/lib/cabinets/filler'
 import { followsCabinets } from '@/lib/cabinets/kick'
 import type { RoomPlan } from '@/lib/room'
-import { alongGrowsRight, openingsIn, type RoomOpening, type RoomWall } from '@/lib/room-openings'
+import { alongGrowsRight, DRAFT_OPENING_ID, openingsIn, type RoomOpening, type RoomWall } from '@/lib/room-openings'
 import type { StandingCabinet } from '@/lib/worktops'
 
 /** Left between the pipe and a board that runs along it. */
@@ -34,7 +34,7 @@ export type DuctPlan = {
 }
 
 export function wallPipe(room: RoomPlan): RoomOpening | undefined {
-  return openingsIn(room).find((opening) => opening.kind === 'vent' && opening.id !== '__draft__')
+  return openingsIn(room).find((opening) => opening.kind === 'vent' && opening.id !== DRAFT_OPENING_ID)
 }
 
 /** The cabinet whose hood goes to the pipe: with two hoods, the first one. */

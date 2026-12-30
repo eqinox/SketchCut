@@ -54,6 +54,23 @@ export function addOverallDimensions(
   }
 }
 
+/** The look of a name: green for an opening, white for a page. */
+function nameTag(el: HTMLElement, of: 'opening' | 'page', turned = false): HTMLElement {
+  el.style.cssText =
+    'font:700 12px/16px system-ui,sans-serif;white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.35);' +
+    (of === 'opening' ? 'border-radius:11px;background:#047857;color:#fff;' : 'border-radius:2px;background:#fff;color:#1c1917;') +
+    // Narrower than it is on a page of its own: the names stand side by side.
+    (turned ? 'padding:7px 0;line-height:15px;font-size:11px;writing-mode:vertical-rl' : 'padding:2px 7px')
+  if (turned) {
+    // Read from the bottom up, as on the drawing. The element itself is moved by its transform.
+    const text = document.createElement('span')
+    text.textContent = el.textContent
+    text.style.cssText = 'display:inline-block;transform:rotate(180deg)'
+    el.replaceChildren(text)
+  }
+  return el
+}
+
 /** Sizes from the drawing. The number stays readable while the cabinet turns. */
 export function addDimensions(parent: Group, solids: SceneSolid[], bin: Disposable[]) {
   const dims = solids.filter((solid): solid is Extract<SceneSolid, { kind: 'dim' }> => solid.kind === 'dim')
@@ -73,10 +90,7 @@ export function addDimensions(parent: Group, solids: SceneSolid[], bin: Disposab
     const el = document.createElement('div')
     el.textContent = dim.label
     if (dim.tag) {
-      el.style.cssText =
-        'padding:2px 7px;border-radius:11px;background:#047857;color:#fff;font:700 12px/16px system-ui,sans-serif;' +
-        'white-space:nowrap;pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.35)'
-      const tag = new CSS2DObject(el)
+      const tag = new CSS2DObject(nameTag(el, dim.tag, dim.turned))
       tag.position.copy(a)
       parent.add(tag)
       bin.push({ dispose: () => el.remove() })

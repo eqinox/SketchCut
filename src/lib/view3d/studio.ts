@@ -1,3 +1,4 @@
+import { wakeOnCall } from '@/lib/view3d/wake-on-call'
 import {
   ACESFilmicToneMapping,
   Box3,
@@ -468,11 +469,15 @@ export function mountCabinetStudio(
     }
   }
 
-  const hitMoving = (event: PointerEvent) => {
+  /** Sends the ray through the pointer. */
+  const aimAt = (event: PointerEvent) => {
     const rect = renderer.domElement.getBoundingClientRect()
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
     pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
     raycaster.setFromCamera(pointer, camera)
+  }
+  const hitMoving = (event: PointerEvent) => {
+    aimAt(event)
     const hits = raycaster.intersectObjects(root.children, true)
     for (const hit of hits) {
       const key = movingKeyOf(hit.object)
@@ -482,10 +487,7 @@ export function mountCabinetStudio(
   }
   /** The nearest board under the pointer and, when it is a door or drawer, how it moves. */
   const hitBoard = (event: PointerEvent) => {
-    const rect = renderer.domElement.getBoundingClientRect()
-    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-    raycaster.setFromCamera(pointer, camera)
+    aimAt(event)
     for (const hit of raycaster.intersectObjects(root.children, true)) {
       const moving = movingKeyOf(hit.object)
       const piece = pieceOf(hit.object)
@@ -660,19 +662,10 @@ export function mountCabinetStudio(
   }
   frame = requestAnimationFrame(tick)
 
-  const wakeOnCall = <T extends object>(api: T): T => {
-    for (const key of Object.keys(api) as (keyof T)[]) {
-      const value = api[key]
-      if (typeof value === 'function') {
-        api[key] = ((...args: unknown[]) => {
-          invalidate(1200)
-          shadowUntil = performance.now() + 1200
-          mirrorsDirty = true
-          return (value as (...a: unknown[]) => unknown)(...args)
-        }) as T[keyof T]
-      }
-    }
-    return api
+  const wakeAll = () => {
+    invalidate(1200)
+    shadowUntil = performance.now() + 1200
+    mirrorsDirty = true
   }
   let seeThrough = false
   let ledOn = true
@@ -1006,6 +999,6 @@ export function mountCabinetStudio(
       if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement)
       if (labels.domElement.parentElement === host) host.removeChild(labels.domElement)
     },
-  })
+  }, wakeAll)
   return api
 }

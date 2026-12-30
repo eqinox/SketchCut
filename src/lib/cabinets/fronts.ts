@@ -97,36 +97,13 @@ import {
   type SlidingTrackColor,
 } from '@/lib/sliding-hardware'
 import {
-  MAX_FIXED_SHELVES,
-  MAX_PARTITIONS,
-  MIN_ZONE_CLEAR_MM,
-  layoutInterior,
-  layoutCounts,
-  parseDoorSpan,
-  parseFixedShelves,
-  parseMovableShelves,
-  parsePartitions,
-  parseClothesRails,
-  parseZoneMap,
-  fixedShelfMeasureLabel,
-  movableShelfMeasureLabel,
-  partitionMeasureLabel,
-  consecutiveZoneFrontRuns,
-  shelvesForColumn,
-  canCombineZoneFrontRun,
-  zoneFrontStackKind,
-  frontStackOpeningHeight,
-  zoneStackOpeningHeight,
-  type CabinetZoneId,
-  type DoorSpan,
-  type FixedShelfSpec,
-  type OverlayFrontCovers,
-  type LaidOutZone,
-  type MovableShelfSpec,
-  type ClothesRailSpec,
-  type PartitionSpec,
-  type ZoneFittings,
-  type InteriorLayout,
+  MAX_FIXED_SHELVES, MAX_PARTITIONS, MIN_ZONE_CLEAR_MM, layoutInterior, layoutCounts, parseDoorSpan,
+  parseFixedShelves, parseMovableShelves, parsePartitions, parseClothesRails, parseZoneMap, fixedShelfMeasureLabel,
+  movableShelfMeasureLabel, partitionMeasureLabel, consecutiveZoneFrontRuns, fixedShelfBoards, canCombineZoneFrontRun,
+  zoneFrontStackKind, frontStackOpeningHeight, zoneStackOpeningHeight, slidingFrontSpan, type CabinetZoneId,
+  type DoorSpan, type FixedShelfSpec, type OverlayFrontCovers, type LaidOutZone, type MovableShelfSpec,
+  type ClothesRailSpec, type PartitionSpec, type ZoneFittings, type InteriorLayout, withoutHingedDoors, frontsInOneLine,
+  zoneInsetFrontHeight,
 } from './zones'
 
 export interface InteriorFittings {
@@ -294,7 +271,7 @@ export function parseInteriorFittings(raw: Record<string, unknown>, slideDepth: 
   const movableShelves = parseMovableShelves(raw.movableShelves)
   const clothesRails = parseClothesRails(raw.clothesRails, raw.hasClothesRail === true)
   const slidingDoorCount = doorCount === 2 ? parseSlidingDoorCount(raw.slidingDoorCount) : 2
-  return {
+  return frontsInOneLine({
     shelfCount: movableShelves.length > 0 ? movableShelves.length : parseShelfCount(raw.shelfCount),
     movableShelves,
     hasBack: raw.hasBack === true,
@@ -342,7 +319,7 @@ export function parseInteriorFittings(raw: Record<string, unknown>, slideDepth: 
     ...(typeof raw.innerDrawerSetback === 'number' && Number.isFinite(raw.innerDrawerSetback) && raw.innerDrawerSetback >= 0
       ? { innerDrawerSetback: Math.min(200, Math.round(raw.innerDrawerSetback)) }
       : {}),
-  }
+  })
 }
 
 /** A handle stands up to 28 mm off the front; with a few mm to spare it misses the closed door. */
@@ -352,23 +329,23 @@ export const INNER_DRAWER_REAR_CLEARANCE_MM = 10
 
 /**
  * Where inner drawers sit and which slide they get. Behind doors, a drawer with a handle starts
- * `INNER_DRAWER_HANDLE_SETBACK_MM` back (unless a setback is typed in), and the slide is the
+ * `INNER_DRAWER_HANDLE_SETBACK_MM` back (unless a setback is typed in), measured from the back of a
+ * door that itself goes between the sides. A door under them is not in their way. The slide is the
  * longest one that still fits behind the front, no longer than the one chosen.
  */
 export function innerDrawerFit(
-  f: Pick<
-    InteriorFittings,
-    'innerDrawerFronts' | 'innerDrawerSetback' | 'spanDoorHingeLines' | 'handleSku' | 'includeHandles' | 'slideLength' | 'slideKind' | 'doorStyle'
-  >,
-  fullDoorCount: number,
+  f: Pick<InteriorFittings, 'slideLength' | 'slideKind'> &
+    Partial<Pick<InteriorFittings, 'innerDoors' | 'innerDrawerFronts' | 'innerDrawerSetback' | 'spanDoorHingeLines' | 'handleSku' | 'includeHandles' | 'doorStyle'>>,
+  layout: Pick<InteriorLayout, 'fullDoorCount' | 'fullDrawerFrontHeights'>,
   sideD: number,
   thickness: number,
 ): { setback: number; slideLength: number; auto: boolean } {
   if (!f.innerDrawerFronts || f.doorStyle === 'sliding') return { setback: 0, slideLength: f.slideLength, auto: true }
   const typed = typeof f.innerDrawerSetback === 'number'
-  const doorsInFront = fullDoorCount > 0 || (f.spanDoorHingeLines?.length ?? 0) > 0
+  const doorsOver = layout.fullDoorCount > 0 && layout.fullDrawerFrontHeights.length === 0
+  const doorsInFront = doorsOver || (f.spanDoorHingeLines?.length ?? 0) > 0
   const handle = f.includeHandles !== false && f.handleSku !== 'none'
-  const setback = typed ? f.innerDrawerSetback! : doorsInFront && handle ? INNER_DRAWER_HANDLE_SETBACK_MM : 0
+  const setback = typed ? f.innerDrawerSetback! : doorsInFront && handle ? INNER_DRAWER_HANDLE_SETBACK_MM + (doorsOver && f.innerDoors ? thickness : 0) : 0
   const room = sideD - setback - thickness - INNER_DRAWER_REAR_CLEARANCE_MM
   const fits = SLIDE_LENGTHS[f.slideKind].filter((len) => len <= Math.min(f.slideLength, room))
   const slideLength = fits.length > 0 ? fits[fits.length - 1]! : SLIDE_LENGTHS[f.slideKind][0]!
@@ -396,7 +373,7 @@ export type BackNailGeometry = {
 }
 
 export function backNailGeometry(
-  layout: { partitions: { xLeft: number; xRight: number; riseMm?: number }[]; partialPartitions: { height: number }[]; columns: { innerW: number }[]; shelves: { columnIndex?: number | null; spanX0?: number; spanX1?: number }[] },
+  layout: { partitions: { xLeft: number; xRight: number; riseMm?: number }[]; partialPartitions: { height: number }[]; columns: { x0: number; x1: number }[]; shelves: Parameters<typeof fixedShelfBoards>[0][] },
   thickness: number,
 ): BackNailGeometry {
   const T = thickness
@@ -404,29 +381,34 @@ export function backNailGeometry(
     .filter((part) => part.riseMm == null)
     .map((part) => T + (part.xLeft + part.xRight) / 2)
   const partialLengthsMm = layout.partialPartitions.map((part) => part.height)
-  const shelfLengthsMm: number[] = []
-  layout.columns.forEach((col, index) => {
-    for (const shelf of shelvesForColumn(layout.shelves, index)) {
-      const span =
-        shelf.spanX0 != null && shelf.spanX1 != null ? shelf.spanX1 - shelf.spanX0 : col.innerW
-      if (span > 0) shelfLengthsMm.push(span)
-    }
-  })
+  const shelfLengthsMm = layout.shelves.flatMap((shelf) => fixedShelfBoards(shelf, layout.columns)).map((board) => board.x1 - board.x0)
   return { dividerCentersMm, partialLengthsMm, shelfLengthsMm }
+}
+
+/** What stays open under the back: it ends with the bottom, never lower. */
+export type BackOpenBelow = 'plinth' | 'legs' | 'raised'
+
+export function backBelowText(open: number, kind: BackOpenBelow = 'plinth'): string {
+  if (!(open > 0)) return 'покрива целия гръб'
+  if (kind === 'legs') return `стига до долния край на дъното, крачетата ${formatMm(open)} мм не се покриват`
+  if (kind === 'raised') return `стига до долния край на дъното, под него остават ${formatMm(open)} мм`
+  return `цокълът ${formatMm(open)} мм не се покрива`
 }
 
 export function appendHardboard(
   input: {
     width: number
     height: number
-    plinthHeight?: number
+    /** From the floor to the underside of the bottom: the plinth, the legs or the raised bottom. */
+    openBelow?: number
+    openKind?: BackOpenBelow
     dividerCentersMm?: number[]
   },
   panels: GeneratedPanel[],
   notes: string[],
 ): void {
-  const plinth = Math.max(0, input.plinthHeight ?? 0)
-  const cut = hardboardCutSize(input.width, input.height, plinth)
+  const open = Math.max(0, input.openBelow ?? 0)
+  const cut = hardboardCutSize(input.width, input.height, open)
   const plan = planHardboardBack({
     width: cut.width,
     height: cut.height,
@@ -436,9 +418,7 @@ export function appendHardboard(
   const split = plan.pieces.length > 1
   const nailed = `Кове се върху страниците, плота и дъното, на ${BACK_EDGE_GAP_MM} мм от всеки край${split ? ' и от средата на разделителната' : ''}.`
   notes.push(
-    plinth > 0
-      ? `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — цокълът ${plinth} мм не се покрива.${split ? ' Над 1 м се дели на разделителната страница.' : ''} ${nailed}`
-      : `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — покрива целия гръб.${split ? ' Над 1 м се дели на разделителната страница.' : ''} ${nailed}`,
+    `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм на гърба: ${sizes} — ${backBelowText(open, input.openKind)}.${split ? ' Над 1 м се дели на разделителната страница.' : ''} ${nailed}`,
   )
   const bySize = new Map<string, { width: number; height: number; quantity: number }>()
   for (const piece of plan.pieces) {
@@ -458,8 +438,8 @@ export function appendHardboard(
       edges: edges({}),
       material: 'hardboard',
       note:
-        plinth > 0
-          ? `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм. Без кант. Цокълът не се запълва. Разкроява се отделно от ПДЧ.`
+        open > 0
+          ? `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм. Без кант. ${input.openKind === 'legs' ? 'Стига до дъното, крачетата не се покриват.' : input.openKind === 'raised' ? 'Стига до дъното.' : 'Цокълът не се запълва.'} Разкроява се отделно от ПДЧ.`
           : `Фазер ${DEFAULT_HARDBOARD_THICKNESS} мм. Без кант. Покрива целия гръб. Разкроява се отделно от ПДЧ.`,
     })
   }
@@ -580,8 +560,8 @@ export function appendFixedShelves(
     columnInnerWs?: number[]
     /** Per-spec bay: `null` = every column, otherwise that column only. */
     shelfColumns?: (number | null)[]
-    /** Width of a shelf that fills only one opening. `null` uses the column width. */
-    shelfWidths?: (number | null)[]
+    /** The boards of each shelf, when they are known. Otherwise it is as wide as its column. */
+    shelfWidths?: number[][]
     hole?: PanelHole
     depthNote?: string
     shelfKeys?: string[]
@@ -595,16 +575,17 @@ export function appendFixedShelves(
   const allBays = (input.columnInnerWs?.filter((w) => w > 0) ?? []).length > 1
     ? input.columnInnerWs!.filter((w) => w > 0)
     : [input.innerW]
-  const pieces: { w: number; key?: string }[] = []
-  const pushPiece = (w: number | undefined, key?: string) => {
-    if (typeof w === 'number' && w > 0) pieces.push({ w, key })
+  // With one opening, only a shelf cut around a page is in parts: the one over it is whole.
+  const pieces: { w: number; key?: string; part: boolean }[] = []
+  const pushPiece = (w: number | undefined, key?: string, part = allBays.length > 1) => {
+    if (typeof w === 'number' && w > 0) pieces.push({ w, key, part })
   }
   if (input.shelfColumns && input.shelfColumns.length > 0) {
     input.shelfColumns.forEach((col, index) => {
       const key = input.shelfKeys?.[index]
-      const span = input.shelfWidths?.[index]
-      if (typeof span === 'number' && span > 0) {
-        pushPiece(span, key)
+      const widths = input.shelfWidths?.[index]
+      if (widths) {
+        for (const w of widths) pushPiece(w, key, allBays.length > 1 || widths.length > 1)
         return
       }
       if (col == null) {
@@ -640,17 +621,17 @@ export function appendFixedShelves(
       `Фиксиран рафт — ${perSide} на страница`,
     ),
   )
-  const byWidth = new Map<number, string[]>()
+  const byWidth = new Map<number, { keys: string[]; part: boolean }>()
   for (const piece of pieces) {
-    const keys = byWidth.get(piece.w) ?? []
-    keys.push(piece.key ?? '')
-    byWidth.set(piece.w, keys)
+    const same = byWidth.get(piece.w) ?? { keys: [], part: piece.part }
+    same.keys.push(piece.key ?? '')
+    byWidth.set(piece.w, same)
   }
-  for (const [w, keys] of byWidth) {
+  for (const [w, { keys, part }] of byWidth) {
       const hole = input.hole && panelHoleFits(w, input.sideD, input.hole) ? input.hole : undefined
       panels.push({
       role: 'shelf',
-      name: pieces.length > input.count || allBays.length > 1 ? 'Фиксиран рафт (част)' : 'Фиксиран рафт',
+      name: part ? 'Фиксиран рафт (част)' : 'Фиксиран рафт',
       width: w,
       height: input.sideD,
       quantity: keys.length,
@@ -762,6 +743,8 @@ export function appendDoorsAndDrawers(
     externalDoors?: boolean
     /** Inner drawer fronts sit between the sides (3+3 mm gaps). Outer overlay the sides. */
     innerDrawerFronts?: boolean
+    /** Outer drawer fronts behind sliding doors: `width` already stops before the outer sides. */
+    behindSlidingDoors?: boolean
     /** Inner doors sit between the sides (3+3 mm gaps). Outer overlay the sides. */
     innerDoors?: boolean
     /** Clear width between the boards that bound this opening (for inner fronts). */
@@ -992,7 +975,9 @@ export function appendDoorsAndDrawers(
             ...(input.pieceStem ? { pieceKeys: [`drawer-front-${input.pieceStem}-${i}`] } : {}),
             note: insetDrawers
               ? 'Вътрешно чело — влиза между страниците. Фуга 3 мм отляво и 3 мм отдясно. Кант 2 мм от 4 страни. Размерът е за рязане (без канта).'
-              : 'Външно чело — покрива канта на страниците. Кант 2 мм от 4 страни. Размерът е за рязане (без канта).',
+              : input.behindSlidingDoors
+                ? 'Външно чело зад плъзгащи врати — покрива канта на разделителите, а до външната страница спира на 3 мм. Кант 2 мм от 4 страни. Размерът е за рязане (без канта).'
+                : 'Външно чело — покрива канта на страниците. Кант 2 мм от 4 страни. Размерът е за рязане (без канта).',
           })
         }
       })
@@ -1288,6 +1273,8 @@ export function appendZonedInterior(
      * each box's two sides lie together on the bench, not the cabinet's two outer sides.
      */
     benchBoxes?: { x0: number; x1: number }[]
+    /** Height of the fascia hanging from the top. */
+    fasciaH?: number
   },
   panels: GeneratedPanel[],
   hardware: HardwareItem[],
@@ -1325,12 +1312,14 @@ export function appendZonedInterior(
     cutFromOneBoard: f.cutFromOneBoard,
     hasClothesRail: f.hasClothesRail,
     clothesRails: f.clothesRails,
-    zones: sliding
-      ? Object.fromEntries(
-          Object.entries(f.zones ?? {}).map(([id, z]) => [id, z ? { ...z, doorCount: 0 as const } : z]),
-        )
-      : f.zones,
+    zones: sliding ? withoutHingedDoors(f.zones) : f.zones,
     overlayCovers: input.overlayCovers,
+    innerDoors: f.innerDoors,
+    innerDrawerFronts: f.innerDrawerFronts,
+    fasciaH: input.fasciaH,
+    slidingTrack: sliding,
+    // Each of them has its own two rails under the top.
+    railedBoxes: input.benchBoxes?.map((box) => ({ ...box, h: input.thickness })),
   })
   const zoned = layout.shelves.length > 0 || layout.partitions.length > 0
   const zoneNote = zoned ? 'zoned' : undefined
@@ -1411,9 +1400,7 @@ export function appendZonedInterior(
         positionsNote: `Позиция: ${pos}.`,
         columnInnerWs,
         shelfColumns: layout.shelves.map((s) => s.columnIndex ?? null),
-        shelfWidths: layout.shelves.map((s) =>
-          s.spanX0 != null && s.spanX1 != null ? s.spanX1 - s.spanX0 : null,
-        ),
+        shelfWidths: layout.shelves.map((s) => fixedShelfBoards(s, layout.columns).map((board) => exactMm(board.x1 - board.x0))),
         hole: input.shelfHole,
         depthNote: fixedDepthNote,
         shelfKeys: layout.shelves.map((shelf) => `shelf-${shelf.specIndex}`),
@@ -1464,7 +1451,7 @@ export function appendZonedInterior(
   let doorCount = 0
   let drawerCount = 0
   // Inner drawers behind doors sit back so their handles miss the door; the slide is what fits then.
-  const innerFit = innerDrawerFit(f, layout.fullDoorCount, shelfReferenceD, input.thickness)
+  const innerFit = innerDrawerFit(f, layout, shelfReferenceD, input.thickness)
   const drawerSlide = sliding ? f.slideLength : innerFit.slideLength
   if (!sliding && f.innerDrawerFronts && (layout.zones.some((z) => z.drawerFrontHeights.length > 0) || layout.fullDrawerFrontHeights.length > 0)) {
     if (innerFit.setback > 0) {
@@ -1573,7 +1560,7 @@ export function appendZonedInterior(
         innerDrawerFronts: f.innerDrawerFronts,
         innerDoors: f.innerDoors,
         innerWidth: input.innerW,
-        innerHeight: input.innerH,
+        innerHeight: layout.insetFrontH,
         pieceStem: 'full',
         topGap: input.frontTopGap,
         bottlePullout: input.bottlePullout,
@@ -1602,7 +1589,7 @@ export function appendZonedInterior(
         innerDrawerFronts: f.innerDrawerFronts,
         innerDoors: f.innerDoors,
         innerWidth: input.innerW,
-        innerHeight: input.innerH,
+        innerHeight: layout.insetFrontH,
         pieceStem: 'full',
         topGap: input.frontTopGap,
       },
@@ -1651,7 +1638,7 @@ export function appendZonedInterior(
           innerDrawerFronts: f.innerDrawerFronts,
           innerDoors: f.innerDoors,
           innerWidth: (z.innerW > 0 ? z.innerW : input.innerW) - fillW,
-          innerHeight: z.innerH,
+          innerHeight: zoneInsetFrontHeight(z),
           bottlePullout: input.bottlePullout,
           pieceStem: z.id,
         },
@@ -1667,9 +1654,11 @@ export function appendZonedInterior(
   } else {
     for (const z of layout.zones) {
       if (z.drawerFrontHeights.length === 0) continue
+      const span = slidingFrontSpan(z, input.innerW)
       const r = appendDoorsAndDrawers(
         {
-          width: z.frontWidth > 0 ? z.frontWidth : input.width,
+          width: span.x1 - span.x0,
+          behindSlidingDoors: true,
           frontHeight: z.frontHeight,
           topGap: z.isLast ? input.frontTopGap : undefined,
           thickness: input.thickness,
@@ -1684,7 +1673,7 @@ export function appendZonedInterior(
           innerDrawerFronts: f.innerDrawerFronts,
           innerDoors: f.innerDoors,
           innerWidth: z.innerW > 0 ? z.innerW : input.innerW,
-          innerHeight: z.innerH,
+          innerHeight: zoneInsetFrontHeight(z),
           pieceStem: z.id,
         },
         panels,

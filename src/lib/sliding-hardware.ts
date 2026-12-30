@@ -1,5 +1,7 @@
 /** Sliding-wardrobe hardware catalogs, sold as whole bars / kits. */
 
+import { amountOr, asRecord, positiveOr, pricesOr } from './saved-fields'
+
 export const SLIDING_TRACK_LENGTH_MM = 3000
 export const SLIDING_UPPER_TRACK_DEPTH_MM = 80
 export const SLIDING_UPPER_TRACK_HEIGHT_MM = 44
@@ -104,22 +106,13 @@ export function parseSlidingSkuId(raw: unknown): string {
 }
 
 function parseSku(raw: unknown, fallback: SlidingProfileSku): SlidingProfileSku {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...fallback }
-  const row = raw as Record<string, unknown>
-  const lengthMm =
-    typeof row.lengthMm === 'number' && Number.isFinite(row.lengthMm) && row.lengthMm > 0
-      ? Math.round(row.lengthMm)
-      : fallback.lengthMm
-  const priceEur =
-    typeof row.priceEur === 'number' && Number.isFinite(row.priceEur) && row.priceEur >= 0
-      ? row.priceEur
-      : fallback.priceEur
+  const row = asRecord(raw)
   return {
     id: typeof row.id === 'string' && row.id ? row.id : fallback.id,
     code: typeof row.code === 'string' && row.code ? row.code : fallback.code,
     color: typeof row.color === 'string' && row.color ? row.color : fallback.color,
-    lengthMm,
-    priceEur,
+    lengthMm: Math.round(positiveOr(row.lengthMm, fallback.lengthMm)),
+    priceEur: amountOr(row.priceEur, fallback.priceEur),
   }
 }
 
@@ -152,20 +145,12 @@ export function parseSlidingTrackPrices(
   raw: unknown,
   defaults: Record<SlidingTrackColor, number>,
 ): Record<SlidingTrackColor, number> {
-  const out = { ...defaults }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  const src = raw as Record<string, unknown>
-  for (const id of SLIDING_TRACK_COLOR_IDS) {
-    const v = src[id]
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[id] = v
-  }
-  return out
+  return pricesOr(raw, defaults)
 }
 
 export function parseSlidingLinks(raw: unknown): SlidingHardwareLinks {
   const d = DEFAULT_SLIDING_LINKS
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...d }
-  const src = raw as Record<string, unknown>
+  const src = asRecord(raw)
   const str = (key: keyof SlidingHardwareLinks) =>
     typeof src[key] === 'string' && (src[key] as string).trim() ? (src[key] as string).trim() : d[key]
   return {

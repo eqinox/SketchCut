@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
+import { PartRow } from '@/components/ui/part-row'
+import { Hint } from '@/components/ui/texts'
 import type { BoardFinish } from '@/lib/board-finishes'
 import { formatEur } from '@/lib/cabinets'
 import { pullName } from '@/lib/cabinets/pulls'
-import { fetchClientReplies, type ClientChoices, type ClientReply } from '@/lib/client-room'
+import { reloadClientReplies, removeClientReply, useClientReplies, type SortedReplies } from '@/lib/client-replies'
+import type { ClientChoices, ClientReply } from '@/lib/client-room'
 import { captureVariant, variantFinishIds, variantMatches, type ColorVariant } from '@/lib/color-variants'
 import { generateId } from '@/lib/utils'
-import { deleteClientReply } from '@/lib/firebase'
 import { finishLabel, resolveBoardFinish } from '@/lib/kronospan-color'
 import { PLAIN_BOARD } from '@/lib/project-colors'
 import { buildRoomShare, publishRoomShare, savePreview, type OwnerPricing } from '@/lib/room-share'
@@ -13,6 +15,15 @@ import type { RoomPlan } from '@/lib/room'
 import { formatDate, WEEK_DAYS } from '@/lib/lead-time'
 import { offerLeadTime } from '@/lib/offer'
 import type { CabinetInstance } from '@/types'
+
+/** `needs`: what the prices must have for it. */
+const CLIENT_SEES: { name: 'showPrice' | 'showBoardPrice' | 'showCabinetPrices' | 'showShoppingList' | 'showOffer'; label: string; needs?: 'shoppingList' | 'offer' }[] = [
+  { name: 'showPrice', label: 'Клиентът вижда крайната цена и как се мени с цвета и дръжките' },
+  { name: 'showBoardPrice', label: 'Клиентът вижда цената на плочата, когато сменя цвета' },
+  { name: 'showCabinetPrices', label: 'Клиентът вижда цената на всеки шкаф над него в 3D' },
+  { name: 'showShoppingList', label: 'Клиентът вижда списъка за пазаруване с цените (плочи, кант, фурнитура)', needs: 'shoppingList' },
+  { name: 'showOffer', label: 'Клиентът вижда оферта: материали, капаро, изработка, крайна цена и срок', needs: 'offer' },
+]
 
 /**
  * The link for a client: it opens only the 3D room, on the whole screen, to walk round as in a
@@ -23,6 +34,8 @@ export function RoomLink({
   cabinets,
   finishes,
   userId,
+  projectId,
+  replies,
   pricing,
   onWorkDaysChange,
   onApplyChoices,
@@ -33,6 +46,10 @@ export function RoomLink({
   cabinets: CabinetInstance[]
   finishes: BoardFinish[]
   userId: string | null
+  /** The saved project that is open: the link remembers it, so the client's choice comes back to it. */
+  projectId?: string | null
+  /** What clients sent, by project. */
+  replies?: SortedReplies
   /** The workshop's prices. Without them the link cannot show a price. */
   pricing?: OwnerPricing | null
   /** Saves the days the workshop works on orders. */
@@ -47,11 +64,8 @@ export function RoomLink({
   const [busy, setBusy] = useState(false)
   const [url, setUrl] = useState('')
   const [note, setNote] = useState('')
-  const [showPrice, setShowPrice] = useState(false)
-  const [showBoardPrice, setShowBoardPrice] = useState(false)
-  const [showShoppingList, setShowShoppingList] = useState(false)
-  const [showOffer, setShowOffer] = useState(false)
-  const [showCabinetPrices, setShowCabinetPrices] = useState(false)
+  /** What the client sees; nothing until it is ticked. */
+  const [show, setShow] = useState({ showPrice: false, showBoardPrice: false, showShoppingList: false, showOffer: false, showCabinetPrices: false })
   const [daysOpen, setDaysOpen] = useState(false)
   const placed = room.pieces.length > 0
 
@@ -61,8 +75,8 @@ export function RoomLink({
     setNote('')
     setUrl('')
     try {
-      const share = buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer, showCabinetPrices }, pricing)
-      const result = await publishRoomShare(userId, share)
+      const share = buildRoomShare(room, cabinets, finishes, show, pricing)
+      const result = await publishRoomShare(userId, share, projectId)
       setUrl(result.url)
       try {
         await navigator.clipboard.writeText(result.url)
@@ -81,7 +95,7 @@ export function RoomLink({
   const preview = () => {
     if (!placed) return
     try {
-      const address = savePreview(buildRoomShare(room, cabinets, finishes, { showPrice, showBoardPrice, showShoppingList, showOffer, showCabinetPrices }, pricing))
+      const address = savePreview(buildRoomShare(room, cabinets, finishes, show, pricing))
       window.open(address, '_blank', 'noopener')
     } catch {
       setNote('Прегледът не се отвори.')
@@ -105,58 +119,20 @@ export function RoomLink({
         />
       )}
       <div className="mt-2 flex flex-col gap-1.5 text-sm">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={showPrice}
-            disabled={!pricing}
-            onChange={(event) => setShowPrice(event.target.checked)}
-          />
-          Клиентът вижда крайната цена и как се мени с цвета и дръжките
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={showBoardPrice}
-            disabled={!pricing}
-            onChange={(event) => setShowBoardPrice(event.target.checked)}
-          />
-          Клиентът вижда цената на плочата, когато сменя цвета
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={showCabinetPrices}
-            disabled={!pricing}
-            onChange={(event) => setShowCabinetPrices(event.target.checked)}
-          />
-          Клиентът вижда цената на всеки шкаф над него в 3D
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={showShoppingList}
-            disabled={!pricing?.shoppingList}
-            onChange={(event) => setShowShoppingList(event.target.checked)}
-          />
-          Клиентът вижда списъка за пазаруване с цените (плочи, кант, фурнитура)
-        </label>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            className="h-4 w-4"
-            checked={showOffer}
-            disabled={!pricing?.offer}
-            onChange={(event) => setShowOffer(event.target.checked)}
-          />
-          Клиентът вижда оферта: материали, капаро, изработка, крайна цена и срок
-        </label>
+        {CLIENT_SEES.map(({ name, label, needs }) => (
+          <label key={name} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={show[name]}
+              disabled={needs ? !pricing?.[needs] : !pricing}
+              onChange={(event) => setShow((now) => ({ ...now, [name]: event.target.checked }))}
+            />
+            {label}
+          </label>
+        ))}
         {/* Worked out only while the offer is on: it builds the whole project. */}
-        {pricing?.offer && showOffer && <OfferLeadTime pricing={pricing} open={daysOpen} onOpen={setDaysOpen} onChange={onWorkDaysChange} />}
+        {pricing?.offer && show.showOffer && <OfferLeadTime pricing={pricing} open={daysOpen} onOpen={setDaysOpen} onChange={onWorkDaysChange} />}
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         {userId && (
@@ -185,6 +161,11 @@ export function RoomLink({
         <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">Сложи мебел в стаята, за да има какво да се разглежда.</p>
       )}
       {note && <p className="mt-2 text-sm">{note}</p>}
+      {url && !projectId && (
+        <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">
+          Проектът не е запазен. Запази го, за да се връща и изборът на клиента, когато го заредиш.
+        </p>
+      )}
       {url && (
         <input
           readOnly
@@ -194,7 +175,7 @@ export function RoomLink({
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
-      {userId && <ClientReplies userId={userId} finishes={finishes} onApply={onApplyChoices} />}
+      {userId && replies && <ClientReplies userId={userId} replies={replies} finishes={finishes} onApply={onApplyChoices} />}
     </div>
   )
 }
@@ -227,11 +208,11 @@ function VariantList({
   return (
     <div className="mt-3 rounded-md border border-[var(--color-border)] p-2">
       <h5 className="text-sm font-semibold">Варианти на цветовете за клиента</h5>
-      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
+      <Hint className="mt-1">
         Запази цветовете на проекта като вариант. После ги смени — цяла група от «Цветове на проекта» или отделна страница с
         десен бутон в 3D — и запази следващия. Клиентът превключва вариантите от бутона «Варианти» в линка. След промяна
         направи линка наново.
-      </p>
+      </Hint>
       <ul className="mt-2 flex flex-col gap-1.5">
         {variants.map((variant) => {
           const ids = variantFinishIds(variant)
@@ -306,7 +287,7 @@ function VariantList({
         + Запази сегашните цветове като вариант
       </button>
       {current && variants.length > 0 && (
-        <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">Смени цветове в проекта, за да запазиш следващ вариант.</p>
+        <Hint className="mt-1">Смени цветове в проекта, за да запазиш следващ вариант.</Hint>
       )}
     </div>
   )
@@ -334,144 +315,169 @@ function FinishDot({ finishes, id }: { finishes: BoardFinish[]; id: string }) {
   )
 }
 
-/** What clients sent from their links («Изпрати избора»): newest first, to put on the project or delete. */
+/** What clients sent from the links of this project («Изпрати избора»): newest first, to put on the project or delete. */
 function ClientReplies({
   userId,
+  replies,
   finishes,
   onApply,
 }: {
   userId: string
+  replies: SortedReplies
   finishes: BoardFinish[]
   onApply?: (choices: ClientChoices) => void
 }) {
-  const [replies, setReplies] = useState<ClientReply[] | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  // The reply waiting for a second click to be deleted (asked on the page: some browsers block pop-ups).
-  const [asking, setAsking] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      setReplies(await fetchClientReplies(userId))
-    } catch (problem) {
-      setError(problem instanceof Error && problem.message ? problem.message : 'Изборите не се заредиха.')
-    } finally {
-      setLoading(false)
-    }
-  }, [userId])
-
-  useEffect(() => {
-    let cancel = false
-    fetchClientReplies(userId)
-      .then((rows) => {
-        if (!cancel) setReplies(rows)
-      })
-      .catch((problem: unknown) => {
-        if (!cancel) setError(problem instanceof Error && problem.message ? problem.message : 'Изборите не се заредиха.')
-      })
-    return () => {
-      cancel = true
-    }
-  }, [userId])
-
-  const remove = async (id: string) => {
-    setAsking(null)
-    try {
-      await deleteClientReply(userId, id)
-      setReplies((rows) => rows?.filter((row) => row.id !== id) ?? null)
-    } catch (problem) {
-      setError(problem instanceof Error && problem.message ? problem.message : 'Не се изтри.')
-    }
-  }
+  const { rows, loading, error } = useClientReplies(userId)
+  const [othersOpen, setOthersOpen] = useState(false)
+  const { here, elsewhere, loose } = replies
+  const others = elsewhere.length + loose.length
 
   return (
     <div className="mt-4">
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-semibold">
-          Избор от клиенти{replies && replies.length > 0 ? ` (${replies.length})` : ''}
+          Избор от клиенти{here.length > 0 ? ` (${here.length})` : ''}
         </h4>
         <button
           type="button"
           className="rounded-md border border-neutral-300 px-2 py-1 text-xs disabled:opacity-50"
           disabled={loading}
-          onClick={() => void load()}
+          onClick={() => void reloadClientReplies(userId)}
         >
           {loading ? 'Зарежда…' : 'Обнови'}
         </button>
       </div>
-      <p className="mt-1 text-xs text-[var(--color-muted-foreground)]">
-        Каквото клиентът е избрал от своя линк и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете, дръжките, пантите и водачите
-        в този проект (може да се върне с «Назад»).
-      </p>
+      <Hint className="mt-1">
+        Каквото клиентът е избрал от линка на този проект и е натиснал «Изпрати избора». «Сложи в проекта» сменя цветовете, дръжките,
+        пантите и водачите (може да се върне с «Назад»). Изборът се показва пак, когато заредиш проекта.
+      </Hint>
       {error && <p className="mt-2 text-sm text-[var(--color-destructive)]">{error}</p>}
-      {replies && replies.length === 0 && <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">Още няма изпратени избори.</p>}
+      {rows && here.length === 0 && (
+        <p className="mt-2 text-sm text-[var(--color-muted-foreground)]">За този проект още няма изпратени избори.</p>
+      )}
       <ul className="mt-2 flex flex-col gap-2">
-        {replies?.map((reply) => {
-          const swaps = Object.entries(reply.choices.colors)
-          const handle = reply.choices.handle ? pullName(reply.choices.handle) : null
-          const motion = (m: string | null | undefined) => (m === 'soft' ? 'с плавно прибиране' : 'обикновени')
-          const nothing = swaps.length === 0 && !handle && !reply.choices.hinges && !reply.choices.slides
-          return (
-            <li key={reply.id} className="rounded-md border border-[var(--color-border)] p-2 text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                <span className="font-medium">{reply.name || 'Без име'}</span>
-                <span className="text-xs text-[var(--color-muted-foreground)]">
-                  {reply.createdAt ? new Date(reply.createdAt).toLocaleString('bg-BG', { dateStyle: 'short', timeStyle: 'short' }) : ''}
-                </span>
-              </div>
-              {reply.choices.variant && <p className="mt-1">Вариант: <span className="font-medium">{reply.variantName || 'без име'}</span></p>}
-              {nothing && !reply.choices.variant && <p className="mt-1">Харесва го както е в проекта.</p>}
-              {swaps.map(([from, to]) => (
-                <p key={from} className="mt-1 flex flex-wrap items-center gap-1">
-                  <FinishDot finishes={finishes} id={from} />
-                  <span>{finishName(finishes, from)}</span>
-                  <span aria-hidden>→</span>
-                  <FinishDot finishes={finishes} id={to} />
-                  <span className="font-medium">{finishName(finishes, to)}</span>
-                </p>
-              ))}
-              {handle && <p className="mt-1">Дръжки: {handle}</p>}
-              {reply.choices.hinges && <p className="mt-1">Панти: {motion(reply.choices.hinges)}</p>}
-              {reply.choices.slides && <p className="mt-1">Водачи: {motion(reply.choices.slides)}</p>}
-              {reply.price != null && <p className="mt-1">Цена, която видя: {formatEur(reply.price)}</p>}
-              {reply.note && <p className="mt-1 rounded bg-[var(--color-muted)] px-2 py-1 whitespace-pre-wrap">{reply.note}</p>}
-              <div className="mt-2 flex flex-wrap gap-2">
-                {onApply && (!nothing || !!reply.choices.variant) && (
-                  <button
-                    type="button"
-                    className="rounded-md border border-neutral-400 bg-white px-2 py-1 text-xs text-neutral-900"
-                    onClick={() => onApply(reply.choices)}
-                  >
-                    Сложи в проекта
-                  </button>
-                )}
-                {asking === reply.id ? (
-                  <>
-                    <span className="self-center text-xs">Да го изтрия ли?</span>
-                    <button
-                      type="button"
-                      className="rounded-md border border-red-700 bg-red-700 px-2 py-1 text-xs text-white"
-                      onClick={() => void remove(reply.id)}
-                    >
-                      Да, изтрий
-                    </button>
-                    <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(null)}>
-                      Не
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(reply.id)}>
-                    Изтрий
-                  </button>
-                )}
-              </div>
-            </li>
-          )
-        })}
+        {here.map((reply) => (
+          <ReplyCard key={reply.id} userId={userId} reply={reply} finishes={finishes} onApply={onApply} />
+        ))}
       </ul>
+      {others > 0 && (
+        <button
+          type="button"
+          className="mt-2 w-fit rounded-md border border-[var(--color-border)] px-2.5 py-1 text-sm"
+          aria-expanded={othersOpen}
+          onClick={() => setOthersOpen(!othersOpen)}
+        >
+          {othersOpen ? 'Скрий другите избори' : `Други избори (${others})`}
+        </button>
+      )}
+      {othersOpen && elsewhere.length > 0 && (
+        <div className="mt-2">
+          <Hint>За други проекти. Зареди проекта, за да видиш какво е избрано.</Hint>
+          <ul className="mt-1 flex flex-col gap-1">
+            {elsewhere.map(({ reply, project }) => (
+              <li key={reply.id} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                <span className="font-medium">{project}</span>
+                <span>{reply.name || 'Без име'}</span>
+                <span className="text-xs text-[var(--color-muted-foreground)]">{replyTime(reply)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {othersOpen && loose.length > 0 && (
+        <div className="mt-2">
+          <Hint>Без проект: проектът не е запазен или е изтрит.</Hint>
+          <ul className="mt-1 flex flex-col gap-2">
+            {loose.map((reply) => (
+              <ReplyCard key={reply.id} userId={userId} reply={reply} finishes={finishes} onApply={onApply} />
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
+  )
+}
+
+function replyTime(reply: ClientReply): string {
+  return reply.createdAt ? new Date(reply.createdAt).toLocaleString('bg-BG', { dateStyle: 'short', timeStyle: 'short' }) : ''
+}
+
+/** One client's choice: the colours, the handles, the hinges and slides, the price they saw and their note. */
+function ReplyCard({
+  userId,
+  reply,
+  finishes,
+  onApply,
+}: {
+  userId: string
+  reply: ClientReply
+  finishes: BoardFinish[]
+  onApply?: (choices: ClientChoices) => void
+}) {
+  // Waits for a second click before it is deleted (asked on the page: some browsers block pop-ups).
+  const [asking, setAsking] = useState(false)
+  const swaps = Object.entries(reply.choices.colors)
+  const handle = reply.choices.handle ? pullName(reply.choices.handle) : null
+  const motion = (m: string | null | undefined) => (m === 'soft' ? 'с плавно прибиране' : 'обикновени')
+  const nothing = swaps.length === 0 && !handle && !reply.choices.hinges && !reply.choices.slides
+  return (
+    <li className="text-sm">
+      <PartRow
+        className="mt-0"
+        name={reply.name || 'Без име'}
+        summary={[replyTime(reply), reply.price != null ? formatEur(reply.price) : ''].filter(Boolean).join(' · ')}
+      >
+      {reply.choices.variant && <p className="mt-1">Вариант: <span className="font-medium">{reply.variantName || 'без име'}</span></p>}
+      {nothing && !reply.choices.variant && <p className="mt-1">Харесва го както е в проекта.</p>}
+      {swaps.map(([from, to]) => (
+        <p key={from} className="mt-1 flex flex-wrap items-center gap-1">
+          <FinishDot finishes={finishes} id={from} />
+          <span>{finishName(finishes, from)}</span>
+          <span aria-hidden>→</span>
+          <FinishDot finishes={finishes} id={to} />
+          <span className="font-medium">{finishName(finishes, to)}</span>
+        </p>
+      ))}
+      {handle && <p className="mt-1">Дръжки: {handle}</p>}
+      {reply.choices.hinges && <p className="mt-1">Панти: {motion(reply.choices.hinges)}</p>}
+      {reply.choices.slides && <p className="mt-1">Водачи: {motion(reply.choices.slides)}</p>}
+      {reply.price != null && <p className="mt-1">Цена, която видя: {formatEur(reply.price)}</p>}
+      {reply.note && <p className="mt-1 rounded bg-[var(--color-muted)] px-2 py-1 whitespace-pre-wrap">{reply.note}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {onApply && (!nothing || !!reply.choices.variant) && (
+          <button
+            type="button"
+            className="rounded-md border border-neutral-400 bg-white px-2 py-1 text-xs text-neutral-900"
+            onClick={() => onApply(reply.choices)}
+          >
+            Сложи в проекта
+          </button>
+        )}
+        {asking ? (
+          <>
+            <span className="self-center text-xs">Да го изтрия ли завинаги?</span>
+            <button
+              type="button"
+              className="rounded-md border border-red-700 bg-red-700 px-2 py-1 text-xs text-white"
+              onClick={() => {
+                setAsking(false)
+                void removeClientReply(userId, reply.id)
+              }}
+            >
+              Да, изтрий
+            </button>
+            <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(false)}>
+              Не
+            </button>
+          </>
+        ) : (
+          <button type="button" className="rounded-md border border-neutral-300 px-2 py-1 text-xs" onClick={() => setAsking(true)}>
+            Изтрий
+          </button>
+        )}
+      </div>
+      </PartRow>
+    </li>
   )
 }
 

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { BookOpen } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { ButtonChoice } from '@/components/ui/choice'
 import {
   Dialog,
   DialogContent,
@@ -34,19 +34,7 @@ export function RulesDialog({
             времената, които си променяш, са в Настройки.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap gap-1">
-          {sections.map((s) => (
-            <Button
-              key={s.id}
-              type="button"
-              size="sm"
-              variant={s.id === current?.id ? 'default' : 'outline'}
-              onClick={() => setSectionId(s.id)}
-            >
-              {s.title}
-            </Button>
-          ))}
-        </div>
+        <ButtonChoice label="Правила за" value={current?.id} options={sections.map((s) => [s.id, s.title] as const)} onPick={setSectionId} />
         {current && (
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             {current.blocks.map((block) => (

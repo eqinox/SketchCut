@@ -1,6 +1,10 @@
+import { asRecord } from '../saved-fields'
 import {
   DOOR_CLEARANCE_TOP,
+  DOOR_SIDE_GAP_EACH,
   DRAWER_DOOR_GAP,
+  INNER_DRAWER_SIDE_GAP_EACH,
+  INNER_FRONT_BOTTOM_GAP,
   MAX_SHELVES,
   drawerBoxRails,
   parseDoorCount,
@@ -105,6 +109,13 @@ export interface PartitionSpec {
    * The shelf stays one piece.
    */
   startsAtShelf?: number | null
+  /**
+   * For a page that stops at a shelf or stands on one: how many fixed shelves were there before it.
+   * What came first stays whole. The page ends at the shelves from before it; one added after it is
+   * cut around the page. Missing in cabinets saved without it: a page under a shelf goes on to that
+   * shelf, one over a shelf ends at the next shelf above.
+   */
+  afterShelves?: number
   /**
    * Path of the bay this full-height page splits.
    * Empty: it splits the whole cabinet into Страна 1, Страна 2, …
@@ -331,6 +342,53 @@ export interface ResolvedFixedShelf extends FixedShelfSpec {
   /** Inner-left span when the shelf fills only one opening, such as side 1.1. */
   spanX0?: number
   spanX1?: number
+  /** Pages from before this shelf, left to right: they stay whole and the shelf is cut around them. */
+  cuts?: { x0: number; x1: number }[]
+}
+
+/** The boards of a fixed shelf, from the inner left: one in each side, and one on each side of a page it is cut around. */
+export function fixedShelfBoards(
+  shelf: { columnIndex?: number | null; spanX0?: number; spanX1?: number; cuts?: { x0: number; x1: number }[] },
+  columns: { x0: number; x1: number }[],
+): { x0: number; x1: number }[] {
+  const whole =
+    shelf.spanX0 != null && shelf.spanX1 != null
+      ? [{ x0: shelf.spanX0, x1: shelf.spanX1 }]
+      : columns
+          .filter((_, index) => shelf.columnIndex == null || shelf.columnIndex === index)
+          .map((column) => ({ x0: column.x0, x1: column.x1 }))
+  return whole.flatMap((board) => {
+    const boards: { x0: number; x1: number }[] = []
+    let x0 = board.x0
+    for (const cut of shelf.cuts ?? []) {
+      if (cut.x1 <= x0 || cut.x0 >= board.x1) continue
+      boards.push({ x0, x1: cut.x0 })
+      x0 = cut.x1
+    }
+    boards.push({ x0, x1: board.x1 })
+    return boards.filter((one) => one.x1 - one.x0 > 0.5)
+  })
+}
+
+/** A page still standing in the way of a shelf was there before it: the shelf is cut around it. */
+function cutAroundPages(
+  shelf: ResolvedFixedShelf,
+  columns: ResolvedColumn[],
+  pages: ResolvedPartialPartition[],
+): ResolvedFixedShelf {
+  const boards = fixedShelfBoards(shelf, columns)
+  const cuts = pages
+    .filter((page) => {
+      const foot = page.y0 ?? 0
+      return (
+        foot < shelf.yTop - 0.5 &&
+        foot + page.height > shelf.yBottom + 0.5 &&
+        boards.some((board) => page.xLeft < board.x1 - 0.5 && page.xRight > board.x0 + 0.5)
+      )
+    })
+    .map((page) => ({ x0: page.xLeft, x1: page.xRight }))
+    .sort((a, b) => a.x0 - b.x0)
+  return cuts.length > 0 ? { ...shelf, cuts } : shelf
 }
 
 /** Inner faces: from the inside of the carcass to the facing face of the shelf. */
@@ -341,6 +399,36 @@ export function defaultShelfFaces(from: FixedShelfFrom): { fromFace: PanelFace; 
 
 function parseFace(raw: unknown, fallback: PanelFace): PanelFace {
   return raw === 'top' || raw === 'bottom' ? raw : fallback
+}
+
+/**
+ * Where a board (a shelf going up, a page going across) stands when it is measured from the near side of
+ * the cabinet, from the far one, or from another board. 0 is the inner face of the near side.
+ */
+function measuredBoard({
+  onward,
+  fromNear,
+  toFar,
+  offsetMm,
+  inner,
+  thickness,
+  origin,
+}: {
+  /** Measured from the near side on; else back from the far one. */
+  onward: boolean
+  /** From the near face of the side or the board it is measured from. */
+  fromNear: boolean
+  /** To the far face of this board. */
+  toFar: boolean
+  offsetMm: number
+  inner: number
+  thickness: number
+  origin?: { near: number; far: number } | null
+}): { start: number; end: number; near: number } {
+  const side = onward ? { near: -thickness, far: 0 } : { near: inner, far: inner + thickness }
+  const start = (origin ?? side)[fromNear ? 'near' : 'far']
+  const end = onward ? start + offsetMm : start - offsetMm
+  return { start, end, near: toFar ? end - thickness : end }
 }
 
 /**
@@ -370,20 +458,28 @@ export function measureFixedShelf(
   const faces = defaultShelfFaces(spec.from)
   const fromFace = spec.fromFace ?? faces.fromFace
   const toFace = spec.toFace ?? faces.toFace
-  let startY: number
-  let endY: number
-  if (origin) {
-    startY = fromFace === 'bottom' ? origin.yBottom : origin.yTop
-    endY = spec.from === 'bottom' ? startY + spec.offsetMm : startY - spec.offsetMm
-  } else if (spec.from === 'bottom') {
-    startY = fromFace === 'bottom' ? -T : 0
-    endY = startY + spec.offsetMm
-  } else {
-    startY = fromFace === 'top' ? innerH + T : innerH
-    endY = startY - spec.offsetMm
-  }
-  const yBottom = toFace === 'top' ? endY - T : endY
-  return { startY, endY, yBottom, yTop: yBottom + T, fromFace, toFace }
+  const { start, end, near } = measuredBoard({
+    onward: spec.from === 'bottom',
+    fromNear: fromFace === 'bottom',
+    toFar: toFace === 'top',
+    offsetMm: spec.offsetMm,
+    inner: innerH,
+    thickness: T,
+    origin: origin && { near: origin.yBottom, far: origin.yTop },
+  })
+  return { startY: start, endY: end, yBottom: near, yTop: near + T, fromFace, toFace }
+}
+
+/** The same for an opening that is only a part of the cabinet, from `y0` up to `y1`. */
+function measureShelfInOpening(
+  spec: FixedShelfSpec,
+  opening: { y0: number; y1: number },
+  thickness: number,
+  ref?: { yBottom: number; yTop: number } | null,
+) {
+  const { y0, y1 } = opening
+  const m = measureFixedShelf(spec, y1 - y0, thickness, ref ? { yBottom: ref.yBottom - y0, yTop: ref.yTop - y0 } : null)
+  return { ...m, startY: m.startY + y0, endY: m.endY + y0, yBottom: m.yBottom + y0, yTop: m.yTop + y0 }
 }
 
 function shelfOriginPanel(
@@ -553,35 +649,9 @@ export function middleShelfClearances(
   const T = thickness
   const extra = occupied ?? []
   const list = specs.slice(0, MAX_SHELVES)
-  if (list.some((s) => linkedShelfRef(s) != null)) {
-    const resolved = resolveMovableShelves(list, innerH, T, 0, bounds, extra)
-    const exact = resolved.filter((s) => s.from !== 'middle')
-    const useRails = extra.length > 0 && list.some((s) => s.from === 'middle' && s.gapIndex != null)
-    const gaps = remainingOpenings(innerH, useRails ? [...exact, ...extra] : exact)
-    if (gaps.length === 0) gaps.push({ start: 0, end: innerH })
-    const picked = pickOpening(gaps, innerH, bounds)
-    const defaultGi = Math.max(
-      0,
-      gaps.findIndex((g) => g.start === picked.start && g.end === picked.end),
-    )
-    const counts = gaps.map(() => 0)
-    for (const s of list) {
-      if (s.from !== 'middle') continue
-      const gi =
-        typeof s.gapIndex === 'number' && Number.isFinite(s.gapIndex)
-          ? Math.min(gaps.length - 1, Math.max(0, Math.round(s.gapIndex)))
-          : defaultGi
-      counts[gi] += 1
-    }
-    return gaps
-      .map((g, i) => ({
-        gapIndex: i,
-        count: counts[i],
-        gapMm: counts[i] < 1 ? 0 : (g.end - g.start - counts[i] * T) / (counts[i] + 1),
-      }))
-      .filter((x) => x.count > 0)
-  }
-  const anchored = list.filter((s) => s.from !== 'middle').map((s) => resolveAnchoredMovable(s, innerH, T))
+  const anchored = list.some((s) => linkedShelfRef(s) != null)
+    ? resolveMovableShelves(list, innerH, T, 0, bounds, extra).filter((s) => s.from !== 'middle')
+    : list.filter((s) => s.from !== 'middle').map((s) => resolveAnchoredMovable(s, innerH, T))
   const useRails = extra.length > 0 && list.some((s) => s.from === 'middle' && s.gapIndex != null)
   const gaps = remainingOpenings(innerH, useRails ? [...anchored, ...extra] : anchored)
   if (gaps.length === 0) gaps.push({ start: 0, end: innerH })
@@ -1067,6 +1137,10 @@ function parseStopsAtShelf(raw: unknown): number | null {
   return Number.isInteger(n) && n >= 0 ? n : null
 }
 
+function parseAfterShelves(raw: unknown): { afterShelves?: number } {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? { afterShelves: Math.round(raw) } : {}
+}
+
 function parseFromPartition(raw: unknown): number | null {
   if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0) return raw
   const n = Number.parseInt(String(raw ?? ''), 10)
@@ -1201,20 +1275,16 @@ export function measurePartition(
   const faces = defaultPartitionFaces(spec.from)
   const fromFace = spec.fromFace ?? faces.fromFace
   const toFace = spec.toFace ?? faces.toFace
-  let startX: number
-  let endX: number
-  if (origin) {
-    startX = fromFace === 'left' ? origin.xLeft : origin.xRight
-    endX = spec.from === 'left' ? startX + spec.offsetMm : startX - spec.offsetMm
-  } else if (spec.from === 'left') {
-    startX = fromFace === 'left' ? -T : 0
-    endX = startX + spec.offsetMm
-  } else {
-    startX = fromFace === 'right' ? innerW + T : innerW
-    endX = startX - spec.offsetMm
-  }
-  const xLeft = toFace === 'right' ? endX - T : endX
-  return { startX, endX, xLeft, xRight: xLeft + T, fromFace, toFace }
+  const { start, end, near } = measuredBoard({
+    onward: spec.from === 'left',
+    fromNear: fromFace === 'left',
+    toFar: toFace === 'right',
+    offsetMm: spec.offsetMm,
+    inner: innerW,
+    thickness: T,
+    origin: origin && { near: origin.xLeft, far: origin.xRight },
+  })
+  return { startX: start, endX: end, xLeft: near, xRight: near + T, fromFace, toFace }
 }
 
 export function partitionMeasureLabel(spec: PartitionSpec): string {
@@ -1264,6 +1334,10 @@ export interface ResolvedZone {
   rowIndex: number
   isLeft: boolean
   isRight: boolean
+  /** A fascia hangs in front of this opening: fronts between the sides begin under it. */
+  frontDrop?: number
+  /** The gap left under fronts between the sides. */
+  frontRise?: number
   /** Clear width between the boards that bound this compartment. */
   innerW: number
   /** Inner-left → left of this opening. */
@@ -1379,7 +1453,8 @@ export function parseFixedShelves(raw: unknown): FixedShelfSpec[] {
         toFace: 'bottom',
         columnIndex: parseColumnIndex(src.columnIndex),
         fromShelf: null,
-        ...(spanPaths ? { spanPaths } : bayPath ? { bayPath, ...(opening ? { opening } : {}) } : {}),
+        ...(spanPaths ? { spanPaths } : bayPath ? { bayPath } : {}),
+        ...(opening && (spanPaths || bayPath) ? { opening } : {}),
       })
       if (out.length >= MAX_FIXED_SHELF_SPECS) break
       continue
@@ -1398,7 +1473,8 @@ export function parseFixedShelves(raw: unknown): FixedShelfSpec[] {
       toFace: parseFace(src.toFace, faces.toFace),
       columnIndex: parseColumnIndex(src.columnIndex),
       fromShelf: parseFromPartition(src.fromShelf),
-      ...(spanPaths ? { spanPaths } : bayPath ? { bayPath, ...(opening ? { opening } : {}) } : {}),
+      ...(spanPaths ? { spanPaths } : bayPath ? { bayPath } : {}),
+      ...(opening && (spanPaths || bayPath) ? { opening } : {}),
     })
     if (out.length >= MAX_FIXED_SHELF_SPECS) break
   }
@@ -1423,6 +1499,7 @@ export function parsePartitions(raw: unknown): PartitionSpec[] {
         ...(Number.isFinite(gapN) && gapN >= 0 ? { gapIndex: Math.round(gapN) } : {}),
         stopsAtShelf: parseStopsAtShelf(src.stopsAtShelf),
         startsAtShelf: parseStopsAtShelf(src.startsAtShelf),
+        ...parseAfterShelves(src.afterShelves),
         ...(typeof src.splitsPath === 'string' && src.splitsPath ? { splitsPath: src.splitsPath } : {}),
       })
       if (out.length >= MAX_PARTITIONS) break
@@ -1443,6 +1520,7 @@ export function parsePartitions(raw: unknown): PartitionSpec[] {
       ...(Number.isFinite(gapN) && gapN >= 0 ? { gapIndex: Math.round(gapN) } : {}),
       stopsAtShelf: parseStopsAtShelf(src.stopsAtShelf),
       startsAtShelf: parseStopsAtShelf(src.startsAtShelf),
+      ...parseAfterShelves(src.afterShelves),
       ...(typeof src.splitsPath === 'string' && src.splitsPath ? { splitsPath: src.splitsPath } : {}),
     })
     if (out.length >= MAX_PARTITIONS) break
@@ -1451,7 +1529,7 @@ export function parsePartitions(raw: unknown): PartitionSpec[] {
 }
 
 export function parseZoneFittings(raw: unknown): ZoneFittings {
-  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const src = asRecord(raw)
   const movableShelves = parseMovableShelves(src.movableShelves)
   const clothesRails = parseClothesRails(src.clothesRails, src.hasClothesRail === true)
   return {
@@ -1686,6 +1764,8 @@ export function evenBayDividerSpecs(
   columnIndex: number,
   stopsAtShelf?: number | null,
   parentPath = '',
+  /** Fixed shelves there are now: the new pages come after them. */
+  afterShelves?: number,
 ): { specs: PartitionSpec[]; columnShift: number; error: string | null } {
   const T = thickness
   const count = parts - 1
@@ -1758,6 +1838,7 @@ export function evenBayDividerSpecs(
         offsetMm: bayX0 + (i + 1) * opening + i * T,
         gapIndex: columnIndex,
         stopsAtShelf,
+        ...(afterShelves != null ? { afterShelves } : {}),
       })
       continue
     }
@@ -1991,20 +2072,6 @@ export function resolvePartialPartitions(
         error: above ? 'Няма страна за разделителната страница отгоре.' : 'Няма страна за разделителната страница отдолу.',
       }
     }
-    const nextShelf = above
-      ? shelves
-          .filter((row) => shelfCoversColumn(row, col, colIndex) && row.yBottom > shelf.yTop + 0.5)
-          .sort((a, b) => a.yBottom - b.yBottom)[0]
-      : undefined
-    const y0 = above ? shelf.yTop : 0
-    const top = above ? (nextShelf ? nextShelf.yBottom : innerH) : shelf.yBottom
-    const height = top - y0
-    if (height < MIN_ZONE_CLEAR_MM) {
-      return {
-        partials: [],
-        error: above ? 'Над рафта няма място за разделителна страница.' : 'Под рафта няма място за разделителна страница.',
-      }
-    }
     const measured = spec.from !== 'middle' && spec.offsetMm > 0
     let xLeft: number
     if (!measured) {
@@ -2034,6 +2101,24 @@ export function resolvePartialPartitions(
           : 'Разделителната страница под рафта излиза от страната.',
       }
     }
+    // It goes on through a shelf added after it, and ends at the first one from before it.
+    const y0 = above ? shelf.yTop : 0
+    const end = shelves
+      .filter(
+        (row) =>
+          (spec.afterShelves != null ? row.specIndex < spec.afterShelves : above) &&
+          row.yBottom > y0 + 0.5 &&
+          fixedShelfBoards(row, columns).some((board) => board.x0 < xRight - 0.5 && board.x1 > xLeft + 0.5),
+      )
+      .concat(above ? [] : [shelf])
+      .sort((a, b) => a.yBottom - b.yBottom)[0]
+    const height = (end ? end.yBottom : innerH) - y0
+    if (height < MIN_ZONE_CLEAR_MM) {
+      return {
+        partials: [],
+        error: above ? 'Над рафта няма място за разделителна страница.' : 'Под рафта няма място за разделителна страница.',
+      }
+    }
     for (const prev of partials) {
       if (prev.columnIndex !== colIndex || prev.stopsAtShelf !== shelf.specIndex || prev.aboveShelf !== above) continue
       const gap = xLeft >= prev.xRight ? xLeft - prev.xRight : prev.xLeft - xRight
@@ -2061,11 +2146,14 @@ export function resolvePartialPartitions(
 function splitZonesByPartialPartitions(
   zones: ResolvedZone[],
   partials: ResolvedPartialPartition[],
+  /** Where the page ends after a shelf over several sides cut it. What is over that is not divided. */
+  topOf: (part: ResolvedPartialPartition) => number = (part) => (part.y0 ?? 0) + part.height,
 ): ResolvedZone[] {
   const out: ResolvedZone[] = []
   for (const z of zones) {
     const cuts = partials
       .filter((part) => {
+        if (topOf(part) < z.y0 + 0.5) return false
         const foot = part.y0 ?? 0
         const top = foot + part.height
         return (
@@ -2119,20 +2207,33 @@ export function zoneHasOverlayFronts(z: {
   return z.doorCount > 0 || z.drawerFrontHeights.some((h) => h > 0)
 }
 
+/** The parts of each column, or of each row. */
+export function grouped(zones: LaidOutZone[], by: 'colIndex' | 'rowIndex'): Map<number, LaidOutZone[]> {
+  const groups = new Map<number, LaidOutZone[]>()
+  for (const zone of zones) {
+    const key = zone[by] ?? 0
+    groups.set(key, [...(groups.get(key) ?? []), zone])
+  }
+  return groups
+}
+
+/** The upper one's fronts begin where the lower one's end, and the right one's where the left one's end. */
+function frontOnTopOf(upper: LaidOutZone, lower: LaidOutZone) {
+  upper.frontY0 = lower.frontY1
+  upper.frontHeight = Math.max(0, upper.frontY1 - upper.frontY0)
+}
+function frontAfter(right: LaidOutZone, left: LaidOutZone) {
+  right.frontX0 = left.frontX1
+  right.frontWidth = Math.max(0, right.frontX1 - right.frontX0)
+}
+
 /**
  * When neighbouring parts both have doors/fronts, they must not overlap on the
  * shelf: meet at the lower part's top (top face of the shelf). The 3 mm фуга
  * at the top of the lower stack is then the gap between the two parts.
  */
 export function joinAdjacentZoneFronts(zones: LaidOutZone[]): void {
-  const byCol = new Map<number, LaidOutZone[]>()
-  for (const z of zones) {
-    const c = z.colIndex ?? 0
-    const arr = byCol.get(c) ?? []
-    arr.push(z)
-    byCol.set(c, arr)
-  }
-  for (const colZones of byCol.values()) {
+  for (const colZones of grouped(zones, 'colIndex').values()) {
     colZones.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
     for (let i = 0; i < colZones.length - 1; i++) {
       const lower = colZones[i]
@@ -2141,29 +2242,43 @@ export function joinAdjacentZoneFronts(zones: LaidOutZone[]): void {
       if (upper.y0 < lower.y1 - 0.5) continue
       if (Math.abs(lower.x0 - upper.x0) > 0.5 || Math.abs(lower.x1 - upper.x1) > 0.5) continue
       if (!zoneHasOverlayFronts(lower) || !zoneHasOverlayFronts(upper)) continue
-      upper.frontY0 = lower.frontY1
-      upper.frontHeight = Math.max(0, upper.frontY1 - upper.frontY0)
+      frontOnTopOf(upper, lower)
     }
   }
 }
 
-export function joinAdjacentColumnFronts(zones: LaidOutZone[]): void {
-  const byRow = new Map<number, LaidOutZone[]>()
-  for (const z of zones) {
-    const r = z.rowIndex ?? 0
-    const arr = byRow.get(r) ?? []
-    arr.push(z)
-    byRow.set(r, arr)
-  }
-  for (const rowZones of byRow.values()) {
+/**
+ * Two fronts side by side share the edge of the page between them: the left one covers it, the right
+ * one begins after it. That holds too when their heights differ, as long as they meet somewhere.
+ */
+export function joinAdjacentColumnFronts(zones: LaidOutZone[], inner: { doors?: boolean; drawers?: boolean } = {}): void {
+  for (const rowZones of grouped(zones, 'rowIndex').values()) {
     rowZones.sort((a, b) => a.x0 - b.x0)
     for (let i = 0; i < rowZones.length - 1; i++) {
       const left = rowZones[i]
       const right = rowZones[i + 1]
       if (!zoneHasOverlayFronts(left) || !zoneHasOverlayFronts(right)) continue
       if (Math.abs(left.y0 - right.y0) > 0.5 || Math.abs(left.y1 - right.y1) > 0.5) continue
-      right.frontX0 = left.frontX1
-      right.frontWidth = Math.max(0, right.frontX1 - right.frontX0)
+      frontAfter(right, left)
+    }
+  }
+  const covers = (z: LaidOutZone) =>
+    (z.doorCount > 0 && !inner.doors) || (z.drawerFrontHeights.some((h) => h > 0) && !inner.drawers)
+  // The same one over the other, when they are not equally wide: a wide one above two narrow ones.
+  for (const upper of zones) {
+    if (!covers(upper)) continue
+    for (const lower of zones) {
+      if (!covers(lower) || lower.y1 > upper.y0 + 0.5 || lower.frontY1 <= upper.frontY0 + 0.5) continue
+      if (Math.min(lower.x1, upper.x1) - Math.max(lower.x0, upper.x0) <= 0.5) continue
+      frontOnTopOf(upper, lower)
+    }
+  }
+  for (const right of [...zones].sort((a, b) => a.x0 - b.x0)) {
+    if (!covers(right)) continue
+    for (const left of zones) {
+      if (!covers(left) || left.x1 > right.x0 + 0.5 || left.frontX1 <= right.frontX0 + 0.5) continue
+      if (Math.min(left.frontY1, right.frontY1) - Math.max(left.frontY0, right.frontY0) <= 0.5) continue
+      frontAfter(right, left)
     }
   }
 }
@@ -2184,15 +2299,8 @@ export function zoneFrontStackKind(z: {
 
 /** Consecutive parts that both have fronts, bottom → top, within one column. */
 export function consecutiveZoneFrontRuns(zones: LaidOutZone[]): LaidOutZone[][] {
-  const byCol = new Map<number, LaidOutZone[]>()
-  for (const z of zones) {
-    const c = z.colIndex ?? 0
-    const arr = byCol.get(c) ?? []
-    arr.push(z)
-    byCol.set(c, arr)
-  }
   const runs: LaidOutZone[][] = []
-  for (const colZones of byCol.values()) {
+  for (const colZones of grouped(zones, 'colIndex').values()) {
     colZones.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
     let current: LaidOutZone[] = []
     for (const z of colZones) {
@@ -2435,6 +2543,10 @@ export interface InteriorLayout {
   fullDoorCount: DoorCount
   /** Drawers stacked on the whole carcass (not in a zone). */
   fullDrawerFrontHeights: number[]
+  /** Height of the fascia hanging from the top; fronts between the sides begin under it. */
+  fasciaH: number
+  /** What a full stack of fronts between the sides has: under the fascia, with its gap at the bottom. */
+  insetFrontH: number
   error: string | null
 }
 
@@ -2446,72 +2558,86 @@ export function zoneFittingsOf(
 }
 
 /** A shelf aimed at one numbered opening, such as side 1.1 under a whole shelf. */
-function placeBayFixedShelves(
+/** Where a new shelf in one opening or over several goes: the shelf, why it cannot, or nothing for now. */
+type PlacedShelf = { shelf?: ResolvedFixedShelf; error?: string }
+
+/** The shelf it is measured from, once that one is placed. */
+function originShelf(spec: FixedShelfSpec, known: ResolvedFixedShelf[]): { ref?: ResolvedFixedShelf; error?: string } {
+  if (spec.from === 'middle' || typeof spec.fromShelf !== 'number') return {}
+  const ref = known.find((row) => row.specIndex === spec.fromShelf)
+  return ref ? { ref } : { error: `Няма рафт ${spec.fromShelf + 1}, от който да се мери.` }
+}
+
+/**
+ * „Отгоре“ and „по средата“ of an opening that has a shelf over several sides from before: the opening ends at
+ * that shelf. One measured from the bottom or from a shelf is where it says, and it is seen later whether it can be.
+ */
+function openingUnderSpans<O extends { y0: number; y1: number }>(opening: O, spec: FixedShelfSpec, specIndex: number, x: { x0: number; x1: number }, known: ResolvedFixedShelf[]): O {
+  if (spec.from === 'bottom' || (spec.from === 'top' && typeof spec.fromShelf === 'number')) return opening
+  const tops = known
+    .filter((row) => shelfSpansBays(row) && row.specIndex < specIndex && row.spanX0! < x.x1 - 0.5 && row.spanX1! > x.x0 + 0.5)
+    .map((row) => row.yBottom)
+    .filter((y) => y > opening.y0 + 0.5)
+  return { ...opening, y1: Math.min(opening.y1, ...tops) }
+}
+
+function placeBayShelf(spec: FixedShelfSpec, specIndex: number, zones: ResolvedZone[], known: ResolvedFixedShelf[], peers: ResolvedFixedShelf[], T: number): PlacedShelf {
+  const matchesOpening = (label: string) => {
+    if (spec.opening === 'top') return label.endsWith(' горе') || label.endsWith('Горна част')
+    if (spec.opening === 'bottom') return label.endsWith(' долу') || label.endsWith('Долна част')
+    return true
+  }
+  const matches = zones.filter((row) => row.path === spec.bayPath && matchesOpening(row.label))
+  if (matches.length === 0) return spec.opening ? {} : { error: `Няма страна ${spec.bayPath} за фиксирания рафт.` }
+  const zone = matches.sort((a, b) => b.innerH - a.innerH)[0]!
+  const { ref, error } = originShelf(spec, known)
+  if (error) return { error }
+  const opening = openingUnderSpans(zone, spec, specIndex, zone, known)
+  const measured = measureShelfInOpening(spec, opening, T, ref)
+  const { yBottom, yTop } = measured
+  if (yBottom < opening.y0 + MIN_ZONE_CLEAR_MM - 0.5 || yTop > opening.y1 - MIN_ZONE_CLEAR_MM + 0.5) {
+    return { error: `Фиксираният рафт не се събира в страна ${spec.bayPath}.` }
+  }
+  const beside = peers.filter((row) => row.bayPath === spec.bayPath)
+  if (beside.length + 1 > MAX_FIXED_SHELVES) return { error: `До ${MAX_FIXED_SHELVES} фиксирани рафта в една част.` }
+  for (const peer of beside) {
+    const gap = yBottom >= peer.yTop ? yBottom - peer.yTop : peer.yBottom - yTop
+    if (gap < MIN_ZONE_CLEAR_MM) return { error: `Между фиксираните рафтове трябва да има поне ${MIN_ZONE_CLEAR_MM} мм.` }
+  }
+  return { shelf: { ...spec, specIndex, columnIndex: zone.colIndex, ...measured, spanX0: zone.x0, spanX1: zone.x1 } }
+}
+
+/** The shelves in one opening, and those over several openings. */
+function placeOpeningShelves(
   specs: FixedShelfSpec[],
   zones: ResolvedZone[],
   placed: ResolvedFixedShelf[],
-  thickness: number,
-): { shelves: ResolvedFixedShelf[]; error: string | null } {
-  const T = thickness
-  const shelves: ResolvedFixedShelf[] = []
-  const known = () => [...placed, ...shelves]
-  for (let specIndex = 0; specIndex < specs.length; specIndex++) {
-    const spec = specs[specIndex]!
-    if (!shelfFillsOpening(spec)) continue
-    if (placed.some((row) => row.specIndex === specIndex)) continue
-    const matchesOpening = (label: string) => {
-      if (spec.opening === 'top') return label.endsWith(' горе') || label.endsWith('Горна част')
-      if (spec.opening === 'bottom') return label.endsWith(' долу') || label.endsWith('Долна част')
-      return true
+  T: number,
+): { bays: ResolvedFixedShelf[]; spans: ResolvedFixedShelf[]; bayError: string | null; spanError: string | null } {
+  let bays: ResolvedFixedShelf[] = []
+  let spans: ResolvedFixedShelf[] = []
+  let bayError: string | null = null
+  let spanError: string | null = null
+  const done = new Set(placed.map((row) => row.specIndex))
+  let left = specs.flatMap((spec, index) => (!done.has(index) && (shelfFillsOpening(spec) || shelfSpansBays(spec)) ? [index] : []))
+  while (left.length > 0) {
+    // In the order they were added. One measured from another waits for it.
+    const next = left.find((index) => specs[index]!.from === 'middle' || !left.includes(specs[index]!.fromShelf ?? -1)) ?? left[0]!
+    left = left.filter((index) => index !== next)
+    const spec = specs[next]!
+    const known = [...placed, ...spans, ...bays]
+    if (shelfSpansBays(spec)) {
+      if (spanError) continue
+      const { shelf, error } = placeOpeningSpan(spec, next, zones, known, T)
+      if (shelf) spans.push(shelf)
+      else if (error) [spans, spanError] = [[], error]
+    } else if (!bayError) {
+      const { shelf, error } = placeBayShelf(spec, next, zones, known, bays, T)
+      if (shelf) bays.push(shelf)
+      else if (error) [bays, bayError] = [[], error]
     }
-    const matches = zones.filter((row) => row.path === spec.bayPath && matchesOpening(row.label))
-    if (matches.length === 0) {
-      if (spec.opening) continue
-      return { shelves: [], error: `Няма страна ${spec.bayPath} за фиксирания рафт.` }
-    }
-    const zone = matches.sort((a, b) => b.innerH - a.innerH)[0]!
-    let yBottom: number
-    if (spec.from === 'middle') {
-      yBottom = zone.y0 + (zone.innerH - T) / 2
-    } else if (typeof spec.fromShelf === 'number') {
-      const ref = known().find((row) => row.specIndex === spec.fromShelf)
-      if (!ref) return { shelves: [], error: `Няма рафт ${spec.fromShelf + 1}, от който да се мери.` }
-      yBottom = spec.from === 'top' ? ref.yBottom - spec.offsetMm - T : ref.yTop + spec.offsetMm
-    } else if (spec.from === 'top') {
-      yBottom = zone.y1 - spec.offsetMm - T
-    } else {
-      yBottom = zone.y0 + spec.offsetMm
-    }
-    const yTop = yBottom + T
-    if (yBottom < zone.y0 + MIN_ZONE_CLEAR_MM - 0.5 || yTop > zone.y1 - MIN_ZONE_CLEAR_MM + 0.5) {
-      return { shelves: [], error: `Фиксираният рафт не се събира в страна ${spec.bayPath}.` }
-    }
-    const peers = shelves.filter((row) => row.bayPath === spec.bayPath)
-    if (peers.length + 1 > MAX_FIXED_SHELVES) {
-      return { shelves: [], error: `До ${MAX_FIXED_SHELVES} фиксирани рафта в една част.` }
-    }
-    for (const peer of peers) {
-      const gap = yBottom >= peer.yTop ? yBottom - peer.yTop : peer.yBottom - yTop
-      if (gap < MIN_ZONE_CLEAR_MM) {
-        return { shelves: [], error: `Между фиксираните рафтове трябва да има поне ${MIN_ZONE_CLEAR_MM} мм.` }
-      }
-    }
-    const faces = defaultShelfFaces(spec.from === 'top' ? 'top' : 'bottom')
-    shelves.push({
-      ...spec,
-      specIndex,
-      columnIndex: zone.colIndex,
-      fromFace: spec.from === 'middle' ? 'top' : (spec.fromFace ?? faces.fromFace),
-      toFace: spec.from === 'middle' ? 'bottom' : (spec.toFace ?? faces.toFace),
-      yBottom,
-      yTop,
-      startY: spec.from === 'top' ? zone.y1 : zone.y0,
-      endY: spec.from === 'top' ? yTop : yBottom,
-      spanX0: zone.x0,
-      spanX1: zone.x1,
-    })
   }
-  return { shelves, error: null }
+  return { bays, spans, bayError, spanError }
 }
 
 /** Split an opening vertically when a shelf fills only that opening. */
@@ -2585,6 +2711,7 @@ function placeSpanFixedShelves(
   columns: ResolvedColumn[],
   innerH: number,
   thickness: number,
+  already: ResolvedFixedShelf[],
 ): { shelves: ResolvedFixedShelf[]; error: string | null } {
   const T = thickness
   const shelves: ResolvedFixedShelf[] = []
@@ -2592,10 +2719,8 @@ function placeSpanFixedShelves(
     const spec = specs[specIndex]!
     if (!shelfSpansBays(spec)) continue
     const indexes = spec.spanPaths!.map((path) => columns.findIndex((column) => column.path === path))
-    if (indexes.every((index) => index < 0)) continue
-    if (indexes.some((index) => index < 0)) {
-      return { shelves: [], error: 'Няма такава страна за общия рафт.' }
-    }
+    // An opening under or over another shelf is among them: those are found once the openings are known.
+    if (indexes.some((index) => index < 0)) continue
     const ordered = [...indexes].sort((a, b) => a - b)
     for (let i = 1; i < ordered.length; i++) {
       if (ordered[i] !== ordered[i - 1]! + 1) {
@@ -2604,25 +2729,17 @@ function placeSpanFixedShelves(
     }
     const first = columns[ordered[0]!]!
     const last = columns[ordered[ordered.length - 1]!]!
-    let yBottom: number
-    if (spec.from === 'middle') yBottom = (innerH - T) / 2
-    else if (spec.from === 'top') yBottom = innerH - spec.offsetMm - T
-    else yBottom = spec.offsetMm
-    const yTop = yBottom + T
+    const ref = [...already, ...shelves].find((row) => row.specIndex === spec.fromShelf)
+    const measured = measureShelfInOpening(spec, { y0: 0, y1: innerH }, T, ref)
+    const { yBottom, yTop } = measured
     if (yBottom < MIN_ZONE_CLEAR_MM - 0.5 || yTop > innerH - MIN_ZONE_CLEAR_MM + 0.5) {
       return { shelves: [], error: 'Фиксираният рафт не се събира в тези страни.' }
     }
-    const faces = defaultShelfFaces(spec.from === 'top' ? 'top' : 'bottom')
     shelves.push({
       ...spec,
       specIndex,
       columnIndex: ordered[0]!,
-      fromFace: spec.from === 'middle' ? 'top' : (spec.fromFace ?? faces.fromFace),
-      toFace: spec.from === 'middle' ? 'bottom' : (spec.toFace ?? faces.toFace),
-      yBottom,
-      yTop,
-      startY: spec.from === 'top' ? innerH : 0,
-      endY: spec.from === 'top' ? yTop : yBottom,
+      ...measured,
       spanX0: first.x0,
       spanX1: last.x1,
     })
@@ -2641,7 +2758,7 @@ function capDividersUnderSpanShelves(
 ): { partitions: ResolvedPartition[]; partials: ResolvedPartialPartition[] } {
   const partials: ResolvedPartialPartition[] = []
   const next = partitions.map((part) => {
-    let rise: number | undefined
+    let rise = part.riseMm
     let shelfIndex = 0
     let columnIndex = 0
     for (const shelf of shelves) {
@@ -2683,13 +2800,12 @@ function splitZonesBySpanShelves(zones: ResolvedZone[], shelves: ResolvedFixedSh
     .filter((shelf) => shelfSpansBays(shelf))
     .sort((a, b) => a.yBottom - b.yBottom)
   for (const shelf of spans) {
-    const paths = new Set(shelf.spanPaths ?? [])
+    const { spanX0 = 0, spanX1 = 0 } = shelf
     const out: ResolvedZone[] = []
     const uppers: ResolvedZone[] = []
     for (const zone of current) {
-      const covered =
-        paths.has(zone.path) && zone.y0 < shelf.yBottom - 0.5 && zone.y1 > shelf.yTop + 0.5
-      if (!covered) {
+      // Every opening it goes through: the parts of a side, or one already joined over a lower shelf.
+      if (zone.x0 < spanX0 - 0.5 || zone.x1 > spanX1 + 0.5 || zone.y0 > shelf.yBottom - 0.5 || zone.y1 < shelf.yTop + 0.5) {
         out.push(zone)
         continue
       }
@@ -2758,71 +2874,37 @@ function splitZonesBySpanShelves(zones: ResolvedZone[], shelves: ResolvedFixedSh
  * One shelf across openings that are not full-height columns, such as 1.1 and 1.2
  * under side 1. The height is the shared opening, not the whole cabinet.
  */
-function placeOpeningSpanShelves(
-  specs: FixedShelfSpec[],
-  zones: ResolvedZone[],
-  thickness: number,
-  already: ResolvedFixedShelf[],
-): { shelves: ResolvedFixedShelf[]; error: string | null } {
-  const T = thickness
-  const placed = new Set(already.map((shelf) => shelf.specIndex))
-  const shelves: ResolvedFixedShelf[] = []
-  const known = () => [...already, ...shelves]
-  for (let specIndex = 0; specIndex < specs.length; specIndex++) {
-    const spec = specs[specIndex]!
-    if (!shelfSpansBays(spec) || placed.has(specIndex)) continue
-    const chosen: ResolvedZone[] = []
-    for (const path of spec.spanPaths!) {
-      const zone = zones
-        .filter((row) => row.path === path)
-        .sort((a, b) => b.innerH - a.innerH)[0]
-      if (!zone) return { shelves: [], error: 'Няма такава страна за общия рафт.' }
-      chosen.push(zone)
-    }
-    const ordered = [...chosen].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0)
-    const y0 = ordered[0]!.y0
-    const y1 = ordered[0]!.y1
-    if (ordered.some((zone) => Math.abs(zone.y0 - y0) > 0.5 || Math.abs(zone.y1 - y1) > 0.5)) {
-      return { shelves: [], error: 'Общият рафт хваща само страни на една височина.' }
-    }
-    for (let i = 1; i < ordered.length; i++) {
-      const gap = ordered[i]!.x0 - ordered[i - 1]!.x1
-      if (gap < -0.5 || gap > T + 1) {
-        return { shelves: [], error: 'Общият рафт хваща само съседни страни.' }
-      }
-    }
-    let yBottom: number
-    if (spec.from === 'middle') yBottom = y0 + (y1 - y0 - T) / 2
-    else if (typeof spec.fromShelf === 'number') {
-      const ref = known().find((row) => row.specIndex === spec.fromShelf)
-      if (!ref) return { shelves: [], error: `Няма рафт ${spec.fromShelf + 1}, от който да се мери.` }
-      yBottom = spec.from === 'top' ? ref.yBottom - spec.offsetMm - T : ref.yTop + spec.offsetMm
-    } else if (spec.from === 'top') yBottom = y1 - spec.offsetMm - T
-    else yBottom = y0 + spec.offsetMm
-    const yTop = yBottom + T
-    if (yBottom < y0 + MIN_ZONE_CLEAR_MM - 0.5 || yTop > y1 - MIN_ZONE_CLEAR_MM + 0.5) {
-      return { shelves: [], error: 'Фиксираният рафт не се събира в тези страни.' }
-    }
-    const faces = defaultShelfFaces(spec.from === 'top' ? 'top' : 'bottom')
-    shelves.push({
-      ...spec,
-      specIndex,
-      columnIndex: ordered[0]!.colIndex,
-      fromFace: spec.from === 'middle' ? 'top' : (spec.fromFace ?? faces.fromFace),
-      toFace: spec.from === 'middle' ? 'bottom' : (spec.toFace ?? faces.toFace),
-      yBottom,
-      yTop,
-      startY: spec.from === 'top' ? y1 : y0,
-      endY: spec.from === 'top' ? yTop : yBottom,
-      spanX0: ordered[0]!.x0,
-      spanX1: ordered[ordered.length - 1]!.x1,
-    })
+function placeOpeningSpan(spec: FixedShelfSpec, specIndex: number, zones: ResolvedZone[], known: ResolvedFixedShelf[], T: number): PlacedShelf {
+  // A side may have openings over each other: those that are the most beside one another.
+  let sets: ResolvedZone[][] = [[]]
+  for (const path of spec.spanPaths!) {
+    const here = zones.filter((row) => row.path === path).sort((a, b) => a.y0 - b.y0)
+    const open = spec.opening === 'bottom' ? here.slice(0, 1) : spec.opening === 'top' ? here.slice(-1) : here
+    sets = sets.flatMap((set) => open.map((zone) => [...set, zone]))
   }
-  return { shelves, error: null }
+  const shared = (set: ResolvedZone[]) => ({ y0: Math.max(...set.map((zone) => zone.y0)), y1: Math.min(...set.map((zone) => zone.y1)) })
+  const height = (set: ResolvedZone[]) => shared(set).y1 - shared(set).y0
+  const [first] = sets
+  if (!first) return { error: 'Няма такава страна за общия рафт.' }
+  const chosen = sets.reduce((best, set) => (height(set) > height(best) + 0.5 ? set : best), first)
+  const ordered = [...chosen].sort((a, b) => a.x0 - b.x0 || a.y0 - b.y0)
+  for (let i = 1; i < ordered.length; i++) {
+    const gap = ordered[i]!.x0 - ordered[i - 1]!.x1
+    if (gap < -0.5 || gap > T + 1) return { error: 'Общият рафт хваща само съседни страни.' }
+  }
+  const { ref, error } = originShelf(spec, known)
+  if (error) return { error }
+  const [spanX0, spanX1] = [ordered[0]!.x0, ordered[ordered.length - 1]!.x1]
+  const opening = openingUnderSpans(shared(ordered), spec, specIndex, { x0: spanX0, x1: spanX1 }, known)
+  const measured = measureShelfInOpening(spec, opening, T, ref)
+  if (measured.yBottom < opening.y0 + MIN_ZONE_CLEAR_MM - 0.5 || measured.yTop > opening.y1 - MIN_ZONE_CLEAR_MM + 0.5) {
+    return { error: 'Фиксираният рафт не се събира в тези страни.' }
+  }
+  return { shelf: { ...spec, specIndex, columnIndex: ordered[0]!.colIndex, ...measured, spanX0, spanX1 } }
 }
 
-/** A divider inside a shelf that crosses several openings stops at that shelf. */
-function trimPartialsUnderOpeningShelves(
+/** A divider inside a shelf over several sides stops at that shelf. */
+function trimPartialsUnderSpanShelves(
   partials: ResolvedPartialPartition[],
   shelves: ResolvedFixedShelf[],
 ): ResolvedPartialPartition[] {
@@ -2842,6 +2924,42 @@ function trimPartialsUnderOpeningShelves(
     if (height === part.height && stopsAtShelf === part.stopsAtShelf) return part
     return { ...part, height, stopsAtShelf }
   })
+}
+
+/**
+ * Boards that cannot be where they are. One shelf over several sides cuts the pages between them, so what
+ * another shelf was held by may be gone, and the two may meet.
+ */
+function fixedShelfClash(
+  shelves: ResolvedFixedShelf[],
+  columns: ResolvedColumn[],
+  innerW: number,
+  pages: { xLeft: number; xRight: number; y0: number; y1: number }[],
+): string | null {
+  const spans = shelves.filter((shelf) => shelfSpansBays(shelf))
+  if (spans.length === 0) return null
+  const name = (shelf: ResolvedFixedShelf) => `рафт ${shelf.specIndex + 1}`
+  const boards = new Map(shelves.map((shelf) => [shelf, fixedShelfBoards(shelf, columns)]))
+  for (const span of spans) {
+    for (const other of shelves) {
+      if (other === span || Math.max(other.yBottom - span.yTop, span.yBottom - other.yTop) >= MIN_ZONE_CLEAR_MM - 0.5) continue
+      const above = boards.get(span)!.some((a) => boards.get(other)!.some((b) => a.x0 < b.x1 - 0.5 && b.x0 < a.x1 - 0.5))
+      if (above) return `Общият рафт (${name(span)}) се среща с ${name(other)}. Между тях трябва да има поне ${MIN_ZONE_CLEAR_MM} мм.`
+    }
+  }
+  for (const shelf of shelves) {
+    const held = (x: number, side: 'xLeft' | 'xRight') =>
+      Math.abs(x - (side === 'xRight' ? 0 : innerW)) < 1 ||
+      pages.some((page) => Math.abs(page[side] - x) < 1 && page.y0 <= shelf.yBottom + 0.5 && page.y1 >= shelf.yTop - 0.5)
+    for (const board of boards.get(shelf)!) {
+      if (held(board.x0, 'xRight') && held(board.x1, 'xLeft')) continue
+      const span = spans.find((one) => one !== shelf && one.yBottom < shelf.yBottom)
+      return span
+        ? `Страницата остава само под общия рафт (${name(span)}), а на нея се държи и ${name(shelf)}. Сложи общия рафт над него или го махни.`
+        : `Няма на какво да се хване ${name(shelf)}.`
+    }
+  }
+  return null
 }
 
 /**
@@ -2906,6 +3024,18 @@ function plainSideLabels(zones: ResolvedZone[]): ResolvedZone[] {
   })
 }
 
+/** A cupboard with its own rails under the top (a vanity's two), from the inner left. Its openings end under them. */
+export type RailedBox = { x0: number; x1: number; h: number }
+
+function underRails(boxes: RailedBox[] | undefined, x0: number, x1: number): number {
+  return boxes?.find((box) => x0 > box.x0 - 1 && x1 < box.x1 + 1)?.h ?? 0
+}
+
+/** Behind sliding doors no opening has a door of its own. */
+export function withoutHingedDoors(zones: Partial<Record<CabinetZoneId, ZoneFittings>> | undefined): Partial<Record<CabinetZoneId, ZoneFittings>> {
+  return Object.fromEntries(Object.entries(zones ?? {}).map(([id, z]) => [id, z ? { ...z, doorCount: 0 as const } : z]))
+}
+
 export function layoutInterior(input: {
   innerH: number
   innerW?: number
@@ -2922,6 +3052,14 @@ export function layoutInterior(input: {
   clothesRails?: ClothesRailSpec[]
   zones?: Partial<Record<CabinetZoneId, ZoneFittings>>
   overlayCovers?: OverlayFrontCovers
+  /** Fronts between the sides cover no page, so they do not meet the ones beside them. */
+  innerDoors?: boolean
+  innerDrawerFronts?: boolean
+  /** Height of the fascia hanging from the top. */
+  fasciaH?: number
+  railedBoxes?: RailedBox[]
+  /** The lower track is on the bottom: the drawers over it already begin higher. */
+  slidingTrack?: boolean
 }): InteriorLayout {
   const innerW = Math.max(0, input.innerW ?? 0)
   const T = input.thickness
@@ -2935,11 +3073,8 @@ export function layoutInterior(input: {
   )
   const { shelves: spanShelves, error: spanError } = partitionError
     ? { shelves: [] as ResolvedFixedShelf[], error: null }
-    : placeSpanFixedShelves(input.fixedShelves, columns, input.innerH, T)
-  const { partitions: cappedPartitions, partials: spanPartials } = capDividersUnderSpanShelves(
-    partitions,
-    spanShelves,
-  )
+    : placeSpanFixedShelves(input.fixedShelves, columns, input.innerH, T, columnShelves)
+  const { partials: spanPartials } = capDividersUnderSpanShelves(partitions, spanShelves)
   const earlyShelves = [...columnShelves, ...spanShelves]
   const { partials: earlyPartials, error: partialError } = partitionError
     ? { partials: [] as ResolvedPartialPartition[], error: null }
@@ -2948,21 +3083,13 @@ export function layoutInterior(input: {
         innerH: input.innerH,
       })
   const allPartials = [...earlyPartials, ...spanPartials]
-  const openedZones = splitZonesByPartialPartitions(
-    composeCompartments([...columnShelves, ...spanShelves], columns, input.innerH, T, input.overlayCovers),
-    allPartials,
-  )
-  const { shelves: bayShelves, error: bayError } = placeBayFixedShelves(
+  const sideZones = composeCompartments([...columnShelves, ...spanShelves], columns, input.innerH, T, input.overlayCovers)
+  const openedZones = splitZonesByPartialPartitions(sideZones, allPartials)
+  const { bays: bayShelves, spans: openingSpans, bayError, spanError: openingSpanError } = placeOpeningShelves(
     input.fixedShelves,
     openedZones,
-    columnShelves,
+    earlyShelves,
     T,
-  )
-  const { shelves: openingSpans, error: openingSpanError } = placeOpeningSpanShelves(
-    input.fixedShelves,
-    openedZones,
-    T,
-    [...spanShelves, ...bayShelves],
   )
   const { partials: latePartials, error: latePartialError } = partitionError
     ? { partials: [] as ResolvedPartialPartition[], error: null }
@@ -2971,33 +3098,49 @@ export function layoutInterior(input: {
         missing: 'error',
         innerH: input.innerH,
       })
-  const trimmedPartials = trimPartialsUnderOpeningShelves(
-    [...earlyPartials, ...latePartials, ...spanPartials],
-    openingSpans,
-  )
+  // Once more with every shelf over several sides: a full page may stand between 1.2 and 2.
+  const { partitions: cappedPartitions, partials: cappedPartials } = capDividersUnderSpanShelves(partitions, [...spanShelves, ...openingSpans])
+  const trimmedPartials = [...trimPartialsUnderSpanShelves([...earlyPartials, ...latePartials], [...spanShelves, ...openingSpans]), ...cappedPartials]
+  const cutTops = new Map(trimmedPartials.map((part) => [part.specIndex, (part.y0 ?? 0) + part.height]))
   const spanned = splitZonesBySpanShelves(
-    splitZonesByBayShelves(openedZones, bayShelves),
+    splitZonesByBayShelves(splitZonesByPartialPartitions(sideZones, allPartials, (part) => cutTops.get(part.specIndex) ?? Infinity), bayShelves),
     [...spanShelves, ...openingSpans],
   )
   const namedZones = plainSideLabels(splitZonesByPartialPartitions(spanned, trimmedPartials))
   const placedBeforeLate = [...columnShelves, ...spanShelves, ...bayShelves, ...openingSpans]
-  const { shelves: lateBays, error: lateBayError } = placeBayFixedShelves(
-    input.fixedShelves,
-    namedZones,
-    placedBeforeLate,
-    T,
-  )
+  // Those over several sides have all had their turn.
+  const { bays: lateBays, bayError: lateBayError } = placeOpeningShelves(input.fixedShelves, namedZones, placedBeforeLate, T)
   const lateSplit = lateBays.length > 0 ? splitZonesByBayShelves(namedZones, lateBays) : namedZones
   const stacked = plainSideLabels(splitZonesByPartialPartitions(lateSplit, trimmedPartials))
-  const rawZones = labelColumnStacks(stacked)
-  const shelves = [...placedBeforeLate, ...lateBays].sort(
-    (a, b) => a.yBottom - b.yBottom || (a.columnIndex ?? -1) - (b.columnIndex ?? -1),
+  const atTop = (y: number) => y >= input.innerH - 0.5
+  /** The gap under the fronts between the sides. */
+  const gapUnder = (y0: number) => (input.slidingTrack && y0 <= 0.5 ? 0 : INNER_FRONT_BOTTOM_GAP)
+  const rawZones = labelColumnStacks(stacked).map((bare): ResolvedZone => {
+    const zone = { ...bare, frontRise: gapUnder(bare.y0) }
+    if (!atTop(zone.y1)) return zone
+    const drop = underRails(input.railedBoxes, zone.x0, zone.x1)
+    return {
+      ...zone,
+      y1: zone.y1 - drop,
+      innerH: Math.max(0, zone.innerH - drop),
+      ...(input.fasciaH ? { frontDrop: input.fasciaH } : {}),
+    }
+  })
+  const pages = trimmedPartials.map((part) =>
+    atTop((part.y0 ?? 0) + part.height) ? { ...part, height: part.height - underRails(input.railedBoxes, part.xLeft, part.xRight) } : part,
   )
+  const shelves = [...placedBeforeLate, ...lateBays]
+    .map((shelf) => cutAroundPages(shelf, columns, pages))
+    .sort((a, b) => a.yBottom - b.yBottom || (a.columnIndex ?? -1) - (b.columnIndex ?? -1))
   const missedBay = input.fixedShelves.findIndex(
     (spec, index) => shelfFillsOpening(spec) && !shelves.some((shelf) => shelf.specIndex === index),
   )
   const missedBayError =
     missedBay >= 0 ? `Няма страна ${input.fixedShelves[missedBay]?.bayPath ?? ''} за фиксирания рафт.` : null
+  const clashError = fixedShelfClash(shelves, columns, innerW, [
+    ...cappedPartitions.map((page) => ({ xLeft: page.xLeft, xRight: page.xRight, y0: 0, y1: page.riseMm ?? input.innerH })),
+    ...pages.map((page) => ({ xLeft: page.xLeft, xRight: page.xRight, y0: page.y0 ?? 0, y1: (page.y0 ?? 0) + page.height })),
+  ])
   const zoned = shelves.length > 0 || cappedPartitions.length > 0 || allPartials.length > 0
   const doorSpan: DoorSpan = zoned ? input.doorSpan : 'full'
   const cabinetRails = parseClothesRails(input.clothesRails, input.hasClothesRail)
@@ -3060,17 +3203,30 @@ export function layoutInterior(input: {
     }
   })
   joinAdjacentZoneFronts(zones)
-  joinAdjacentColumnFronts(zones)
+  joinAdjacentColumnFronts(zones, { doors: input.innerDoors, drawers: input.innerDrawerFronts })
+
+  const insetFrontH = Math.max(0, input.innerH - (input.fasciaH ?? 0) - gapUnder(0))
+  const fullDoorCount = zoned && doorSpan === 'full' ? input.doorCount : 0
+  let fullDrawerFrontHeights = zoned ? input.drawerFrontHeights.filter((h) => h > 0) : []
+  // Fronts that reach the board under them give up the gap from the lowest one. Under a door the door does.
+  if (input.innerDrawerFronts) {
+    for (const zone of zones) {
+      if (zone.doorCount === 0 && zone.frontRise) zone.drawerFrontHeights = withBottomGap(zone.drawerFrontHeights, zoneInsetFrontHeight(zone))
+    }
+    if (fullDoorCount === 0 && gapUnder(0) > 0) fullDrawerFrontHeights = withBottomGap(fullDrawerFrontHeights, insetFrontH)
+  }
 
   return {
     shelves,
     partitions: cappedPartitions,
-    partialPartitions: trimmedPartials,
+    partialPartitions: pages,
+    fasciaH: input.fasciaH ?? 0,
+    insetFrontH,
     columns,
     zones,
     doorSpan,
-    fullDoorCount: zoned && doorSpan === 'full' ? input.doorCount : 0,
-    fullDrawerFrontHeights: zoned ? input.drawerFrontHeights.filter((h) => h > 0) : [],
+    fullDoorCount,
+    fullDrawerFrontHeights,
     error:
       shelfError ??
       spanError ??
@@ -3080,8 +3236,51 @@ export function layoutInterior(input: {
       openingSpanError ??
       latePartialError ??
       lateBayError ??
-      missedBayError,
+      missedBayError ??
+      clashError,
   }
+}
+
+/**
+ * The openings right under the top, left to right: what goes there (rails, a top between the sides)
+ * is one piece in each. A page that ends lower, under a shelf over two sides, does not divide it.
+ * `hanging` is a fascia: it comes down into the opening, so a page standing on a shelf divides it too.
+ */
+export function topBays(
+  layout: Pick<InteriorLayout, 'partitions' | 'partialPartitions'>,
+  innerW: number,
+  innerH: number,
+  hanging = false,
+): { x0: number; x1: number; innerW: number }[] {
+  const pages = [
+    ...layout.partitions.filter((part) => part.riseMm == null),
+    ...(hanging ? layout.partialPartitions.filter((part) => (part.y0 ?? 0) + part.height >= innerH - 0.5) : []),
+  ].sort((a, b) => a.xLeft - b.xLeft)
+  const starts = [0, ...pages.map((page) => page.xRight)]
+  const ends = [...pages.map((page) => page.xLeft), innerW]
+  return starts.map((x0, i) => ({ x0, x1: ends[i]!, innerW: Math.max(0, ends[i]! - x0) }))
+}
+
+/** The same before anything is said about doors and drawers: only the shelves and the pages count. */
+export function topBaysOf(
+  p: { thickness: number; fixedShelves?: FixedShelfSpec[]; partitions?: PartitionSpec[]; topStyle: string },
+  innerW: number,
+  innerH: number,
+): ReturnType<typeof topBays> {
+  const layout = layoutInterior({
+    innerH,
+    innerW,
+    thickness: p.thickness,
+    fixedShelves: p.fixedShelves ?? [],
+    partitions: p.partitions ?? [],
+    doorSpan: 'full',
+    doorCount: 0,
+    shelfCount: 0,
+    drawerFrontHeights: [],
+    cutFromOneBoard: false,
+    hasClothesRail: false,
+  })
+  return topBays(layout, innerW, innerH, p.topStyle === 'fascia')
 }
 
 export function layoutCounts(layout: InteriorLayout): {
@@ -3181,6 +3380,20 @@ export function uniqueDrawerBoxes(
   }))
 }
 
+/**
+ * An outer drawer front behind sliding doors, in inner-left coordinates. It covers the dividers, but the
+ * outer sides stand further forward than it: next to them it stops 3 mm before the side.
+ * Without columns (`frontX1` is 0) it goes from side to side.
+ */
+export function slidingFrontSpan(front: { frontX0: number; frontX1: number }, innerW: number): { x0: number; x1: number } {
+  const beside = INNER_DRAWER_SIDE_GAP_EACH - DOOR_SIDE_GAP_EACH
+  const whole = !(front.frontX1 > front.frontX0)
+  return {
+    x0: whole || front.frontX0 < 0 ? beside : front.frontX0,
+    x1: whole || front.frontX1 > innerW ? innerW - beside : front.frontX1,
+  }
+}
+
 export function zoneFrontBox(
   zone: ResolvedZone,
   opts: { innerFloorY: number; carcassTopY: number; carcassBotY: number; thickness: number },
@@ -3192,18 +3405,60 @@ export function zoneFrontBox(
   return { y, h: Math.max(1, zone.frontHeight) }
 }
 
+/** How much the lowest of these fronts gives up for the gap under it: only what the gap itself takes. */
+export function lowestFrontGives(heights: number[], openingH: number): number {
+  if (!heights.some((h) => h > 0)) return 0
+  const over = -remainingFrontHeight(openingH, heights, false)
+  return over > 0 && over <= INNER_FRONT_BOTTOM_GAP ? over : 0
+}
+
+function withBottomGap(heights: number[], openingH: number): number[] {
+  const give = lowestFrontGives(heights, openingH)
+  const lowest = heights.findLastIndex((h) => h > 0)
+  return give > 0 ? heights.map((h, i) => (i === lowest ? h - give : h)) : heights
+}
+
+/** What the fronts between the sides have in this part: under the fascia, with a gap at the bottom. */
+export function zoneInsetFrontHeight(zone: { innerH: number; frontDrop?: number; frontRise?: number }): number {
+  return zone.innerH - (zone.frontDrop ?? 0) - (zone.frontRise ?? 0)
+}
+
 /**
  * Inner door / drawer opening: underside of the board above to the top of the
  * board below. Does not cover the front edge of the top, bottom, or a shelf.
  */
 export function zoneInsetFrontBox(
   zone: ResolvedZone,
-  opts: { innerFloorY: number; innerTopY: number; innerBotY: number },
+  opts: { innerFloorY: number },
 ): { y: number; h: number } {
-  if (zone.isFirst && zone.isLast) {
-    return { y: opts.innerTopY, h: Math.max(1, opts.innerBotY - opts.innerTopY) }
-  }
-  return { y: opts.innerFloorY - zone.y1, h: Math.max(1, zone.innerH) }
+  const drop = zone.frontDrop ?? 0
+  return { y: opts.innerFloorY - zone.y1 + drop, h: Math.max(1, zoneInsetFrontHeight(zone)) }
+}
+
+/** Some opening of the cabinet has a hinged door and drawer fronts, one over the other. */
+export function doorUnderDrawers(p: {
+  doorStyle?: string
+  doorCount: number
+  doorSpan?: DoorSpan
+  drawerFrontHeights: number[]
+  fixedShelves?: FixedShelfSpec[]
+  partitions?: PartitionSpec[]
+  zones?: Partial<Record<CabinetZoneId, ZoneFittings>>
+}): boolean {
+  if (p.doorStyle === 'sliding') return false
+  const both = (doorCount: number, fronts: number[]) => doorCount > 0 && fronts.some((h) => h > 0)
+  const split = (p.fixedShelves?.length ?? 0) > 0 || (p.partitions?.length ?? 0) > 0
+  if (!split || p.doorSpan !== 'zones') return both(p.doorCount, p.drawerFrontHeights)
+  return Object.values(p.zones ?? {}).some((zone) => zone != null && both(zone.doorCount, zone.drawerFrontHeights))
+}
+
+/**
+ * A door under drawers stands in one line with them: when either goes between the sides, both do.
+ * Every type of cabinet is read through this, so the cut, the drawings and the dialog agree.
+ */
+export function frontsInOneLine<P extends Parameters<typeof doorUnderDrawers>[0] & { innerDoors?: boolean; innerDrawerFronts?: boolean }>(p: P): P {
+  if (p.innerDoors === p.innerDrawerFronts || !doorUnderDrawers(p)) return p
+  return { ...p, innerDoors: true, innerDrawerFronts: true }
 }
 
 /** Overlay opening, or the inner cavity when the fronts sit between the sides. */
@@ -3223,11 +3478,11 @@ export function frontStackOpeningHeight(
 }
 
 export function zoneStackOpeningHeight(
-  z: { frontHeight: number; innerH: number; drawerFrontHeights: number[]; doorCount: DoorCount },
+  z: { frontHeight: number; innerH: number; frontDrop?: number; frontRise?: number; drawerFrontHeights: number[]; doorCount: DoorCount },
   insetDrawers: boolean,
   insetDoors: boolean,
 ): number {
-  return frontStackOpeningHeight(z.frontHeight, z.innerH, {
+  return frontStackOpeningHeight(z.frontHeight, zoneInsetFrontHeight(z), {
     insetDrawers,
     insetDoors,
     hasDrawers: z.drawerFrontHeights.some((h) => h > 0),

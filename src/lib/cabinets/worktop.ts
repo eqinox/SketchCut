@@ -1,11 +1,14 @@
+import { positiveOr } from '@/lib/saved-fields'
 import { DEFAULT_ASSEMBLY_TIME_SETTINGS, type AssemblyStep, type AssemblyTimeSettings } from '@/lib/assembly-time'
 import { DEFAULT_HARDWARE_SETTINGS, shopPrice, type HardwareSettings } from '@/lib/settings'
 import { formatMm } from '../utils'
 import { decorTitle, WORKTOP_KIND_NAMES, worktopBrand, worktopByFinishId } from '../worktop-decors'
 import { shopWorktop, wholeWorktops, type ShopWorktop } from '../worktop-stock'
+import { BALKAN_SOURCE } from './balkanyug'
 import { pricedLine } from './hardware'
 import { KITCHEN_BASE_JOINERY } from './joinery'
-import { itemName, itemSize, parseWorktopItems, type WorktopItem } from './worktop-items'
+import { DEFAULT_STRIP_ID, shopStrip, stripPart, stripPriceKey, stripSize, stripTitle, type ShopStrip, type StripPart } from './strip-stock'
+import { itemFront, itemName, itemSize, parseWorktopItems, type WorktopItem } from './worktop-items'
 import { emptyLabor, type CabinetGeneratorResult, type CabinetTypeDefinition, type HardwareItem } from './types'
 
 /**
@@ -28,9 +31,15 @@ export const SPLASH_THICKNESS_MM = 10
 /** Cut out of the splashback for a window or a socket: from its left end and up from the worktop. */
 export type SplashCut = { x: number; up: number; w: number; h: number }
 
-/** The water strip lies on the worktop along the wall: this wide and this high. */
-export const STRIP_MM = 20
 export type StripSide = 'stripBack' | 'stripLeft' | 'stripRight'
+
+/**
+ * How the water strip ends at one end of the worktop. `wall`: it stops at something and needs nothing;
+ * `open`: its end is seen; `turn`: it meets the strip of another worktop in the corner; `on`: another one's goes on from there.
+ * `past`: how far it goes over the end of the worktop that lies in the corner.
+ */
+export type StripEnd = { at: 'wall' | 'open' | 'turn' | 'on'; past: number }
+export const PLAIN_STRIP_END: StripEnd = { at: 'wall', past: 0 }
 
 export type WorktopParams = {
   /** Length along the cabinets. */
@@ -44,9 +53,13 @@ export type WorktopParams = {
   finishId: string
   /** Hobs and sinks. */
   items: WorktopItem[]
-  /** A splashback behind it, up to the wall cabinets. */
+  /** A splashback behind it, up to the wall cabinets. One board goes from the left to the right, behind all the worktops in the row. */
   splash: boolean
   splashHeight: number
+  /** How far over this worktop the board starts: a low cabinet has a cooker on it, the splashback is level with the others. */
+  splashUp: number
+  /** The board is the one of the worktop next to it, that lies on this cabinet; '' is its own. */
+  splashBy: string
   /** Its own decor, a wall panel or a board; '' is like the worktop. */
   splashFinishId: string
   splashColor: string
@@ -58,6 +71,10 @@ export type WorktopParams = {
   stripBack: boolean
   stripLeft: boolean
   stripRight: boolean
+  /** Which one from the shop. */
+  stripId: string
+  /** Seen from the front. The room knows what stands there. */
+  stripEnds: { left: StripEnd; right: StripEnd }
   /** The room pieces it lies on. It follows them when they are moved or changed. */
   over: string[]
 }
@@ -71,6 +88,8 @@ export const DEFAULT_WORKTOP_PARAMS: WorktopParams = {
   items: [],
   splash: false,
   splashHeight: 600,
+  splashUp: 0,
+  splashBy: '',
   splashFinishId: '',
   splashColor: '',
   splashLeft: 0,
@@ -79,16 +98,20 @@ export const DEFAULT_WORKTOP_PARAMS: WorktopParams = {
   stripBack: false,
   stripLeft: false,
   stripRight: false,
+  stripId: DEFAULT_STRIP_ID,
+  stripEnds: { left: PLAIN_STRIP_END, right: PLAIN_STRIP_END },
   over: [],
 }
 
 export function parseWorktopParams(raw: Record<string, unknown>): WorktopParams {
   const d = DEFAULT_WORKTOP_PARAMS
-  const num = (key: 'width' | 'depth' | 'height') => {
-    const value = raw[key]
-    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : d[key]
+  const num = (key: 'width' | 'depth' | 'height') => positiveOr(raw[key], d[key])
+  const past = (value: unknown) => positiveOr(value, 0)
+  const stripEnd = (side: 'left' | 'right'): StripEnd => {
+    const src = ((raw.stripEnds ?? {}) as Record<string, unknown>)[side] as Partial<StripEnd> | undefined
+    const at = (['open', 'turn', 'on'] as const).find((kind) => kind === src?.at) ?? 'wall'
+    return { at, past: past(src?.past) }
   }
-  const past = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
   return {
     width: num('width'),
     depth: num('depth'),
@@ -98,6 +121,8 @@ export function parseWorktopParams(raw: Record<string, unknown>): WorktopParams 
     items: parseWorktopItems(raw.items),
     splash: raw.splash === true,
     splashHeight: typeof raw.splashHeight === 'number' && raw.splashHeight > 0 ? raw.splashHeight : d.splashHeight,
+    splashUp: past(raw.splashUp),
+    splashBy: typeof raw.splashBy === 'string' ? raw.splashBy : '',
     splashFinishId: typeof raw.splashFinishId === 'string' ? raw.splashFinishId : '',
     splashColor: typeof raw.splashColor === 'string' && /^#[0-9a-f]{6}$/i.test(raw.splashColor) ? raw.splashColor : '',
     splashLeft: past(raw.splashLeft),
@@ -113,22 +138,49 @@ export function parseWorktopParams(raw: Record<string, unknown>): WorktopParams 
     stripBack: raw.stripBack === true,
     stripLeft: raw.stripLeft === true,
     stripRight: raw.stripRight === true,
+    stripId: shopStrip(typeof raw.stripId === 'string' ? raw.stripId : DEFAULT_STRIP_ID).id,
+    stripEnds: { left: stripEnd('left'), right: stripEnd('right') },
     over: Array.isArray(raw.over) ? raw.over.filter((id): id is string => typeof id === 'string') : [],
   }
 }
 
-/** The splashback's whole length, with what goes into the corners. */
+/** The board behind this worktop is its own, not the one of the worktop next to it. */
+export function ownsSplash(p: Pick<WorktopParams, 'splash' | 'splashBy'>): boolean {
+  return p.splash && !p.splashBy
+}
+
+/** How much of the worktop's depth the splashback takes. One that starts higher takes nothing. */
+export function splashBehind(p: Pick<WorktopParams, 'splash' | 'splashUp' | 'splashFinishId'>): number {
+  return p.splash && p.splashUp === 0 ? splashThickness(p) : 0
+}
+
+/** The splashback's whole length: with what goes into the corners and behind the worktops beside this one. */
 export function splashLength(p: WorktopParams): number {
   return p.width + p.splashLeft + p.splashRight
 }
 
 /** The water strip's pieces. At the back it stands before the splashback, the end ones come up to it. */
 export function stripLengths(p: WorktopParams): Partial<Record<StripSide, number>> {
-  const side = p.depth - (p.splash ? splashThickness(p) : 0) - (p.stripBack ? STRIP_MM : 0)
-  return { ...(p.stripBack ? { stripBack: p.width } : {}), ...(p.stripLeft ? { stripLeft: side } : {}), ...(p.stripRight ? { stripRight: side } : {}) }
+  const side = p.depth - splashBehind(p) - (p.stripBack ? shopStrip(p.stripId).deep : 0)
+  return { ...(p.stripBack ? { stripBack: p.width + p.stripEnds.left.past + p.stripEnds.right.past } : {}), ...(p.stripLeft ? { stripLeft: side } : {}), ...(p.stripRight ? { stripRight: side } : {}) }
 }
 
 export const STRIP_NAMES: Record<StripSide, string> = { stripBack: 'отзад', stripLeft: 'отляво', stripRight: 'отдясно' }
+
+/** Where the water strip would lie on the hob or on the sink: the worktop is too narrow behind them, or they are too near its end. */
+export function stripBumps(p: WorktopParams): string[] {
+  const { deep } = shopStrip(p.stripId)
+  return p.items.flatMap((item) => {
+    const size = itemSize(item)
+    const name = item.kind === 'hob' ? 'котлоните' : 'мивката'
+    const gaps: [on: boolean, where: string, gap: number][] = [
+      [p.stripBack, 'Зад', p.depth - splashBehind(p) - itemFront(item, p.depth) - size.d],
+      [p.stripLeft, 'Отляво до', item.at - size.w / 2],
+      [p.stripRight, 'Отдясно до', p.width - item.at - size.w / 2],
+    ]
+    return gaps.flatMap(([on, where, gap]) => (on && gap < deep - 0.5 ? [`${where} ${name} има ${formatMm(Math.max(0, Math.round(gap)))} мм, а водобранът е широк ${formatMm(deep)} мм: ще стъпи върху ${item.kind === 'hob' ? 'тях' : 'нея'}.`] : []))
+  })
+}
 
 /** The splashback's thickness: Kaindl's are 15 mm. */
 export function splashThickness(p: Pick<WorktopParams, 'splashFinishId'>): number {
@@ -194,7 +246,7 @@ function costOf(p: WorktopParams, back: boolean, all: WorktopParams[], prices: P
   const at = p.over.length > 0 ? all.findIndex((top) => key(top) === key(p)) : -1
   // While it is being changed the project still has it as it was.
   const tops = at < 0 ? [p] : all.map((top, index) => (index === at ? p : top))
-  const together = tops.filter((top) => top === p || ((!back || top.splash) && stockOf(top, back).same === same))
+  const together = tops.filter((top) => top === p || ((!back || ownsSplash(top)) && stockOf(top, back).same === same))
   const lengths = together.flatMap(lengthsOf)
   const count = together[0] === p ? wholeWorktops(lengths, stock.long) : 0
   return { stock, shop, priceKey, wholeEur, from, whole, count, lengths, eur: Math.round(count * wholeEur * 100) / 100 }
@@ -203,7 +255,106 @@ function costOf(p: WorktopParams, back: boolean, all: WorktopParams[], prices: P
 /** The price of a worktop and its splashback. `cabinets`: the project, where another worktop may come out of the same one. */
 export function worktopCosts(p: WorktopParams, prices: PriceSettings, cabinets: readonly { typeId: string; params: Record<string, unknown> }[] = []): { top: WorktopCost; splash: WorktopCost | null } {
   const all = cabinets.flatMap((cabinet) => (isWorktopType(cabinet.typeId) ? [parseWorktopParams(cabinet.params)] : []))
-  return { top: costOf(p, false, all, prices), splash: p.splash ? costOf(p, true, all, prices) : null }
+  return { top: costOf(p, false, all, prices), splash: ownsSplash(p) ? costOf(p, true, all, prices) : null }
+}
+
+export const STRIP_PART_NAMES: Record<StripPart['kind'], [one: string, many: string]> = {
+  in: ['вътрешен ъгъл', 'вътрешни ъгли'],
+  out: ['външен ъгъл', 'външни ъгли'],
+  cap: ['тапа', 'тапи'],
+  capLeft: ['лява тапа', 'леви тапи'],
+  capRight: ['дясна тапа', 'десни тапи'],
+}
+
+export type StripCost = {
+  strip: ShopStrip
+  /** Of a whole one. */
+  wholeEur: number
+  /** Whole ones are paid, not only the part that is used. */
+  whole: boolean
+  /** How many whole ones this worktop pays. 0: it comes out of what is left of another one's. */
+  count: number
+  /** All the lengths cut from them, those of the other worktops too. */
+  lengths: number[]
+  /** The strip itself, without the corners. */
+  eur: number
+  parts: { part: StripPart; count: number; eur: number }[]
+  /** What the shop does not have for it. */
+  missing: StripPart['kind'][]
+}
+
+/** The price of a worktop's water strip, null when it has none. `cabinets`: the project, where another one may come out of the same strip. */
+export function stripCost(
+  p: WorktopParams,
+  prices: Pick<HardwareSettings, 'billWholeStrips' | 'shopPricesEur'>,
+  cabinets: readonly { typeId: string; params: Record<string, unknown> }[] = [],
+): StripCost | null {
+  const own = Object.values(stripLengths(p))
+  if (own.length === 0) return null
+  const strip = shopStrip(p.stripId)
+  const wholeEur = shopPrice(prices, stripPriceKey(strip), strip.eur)
+  const all = cabinets.flatMap((cabinet) => (isWorktopType(cabinet.typeId) ? [parseWorktopParams(cabinet.params)] : []))
+  const at = p.over.length > 0 ? all.findIndex((top) => top.over.join() === p.over.join()) : -1
+  // While it is being changed the project still has it as it was.
+  const tops = at < 0 ? [p] : all.map((top, index) => (index === at ? p : top))
+  const together = tops.filter((top) => top === p || (top.stripId === strip.id && Object.keys(stripLengths(top)).length > 0))
+  const whole = prices.billWholeStrips
+  const lengths = whole ? together.flatMap((top) => Object.values(stripLengths(top))) : own
+  const count = whole && together[0] === p ? wholeWorktops(lengths, strip.long) : 0
+  const eur = whole ? count * wholeEur : (own.reduce((sum, mm) => sum + mm, 0) / strip.long) * wholeEur
+
+  let corners = 0
+  const needed: [StripPart['kind'], number][] = (['left', 'right'] as const).map((side) => {
+    const end = p.stripEnds[side].at
+    const along = side === 'left' ? p.stripLeft : p.stripRight
+    if (p.stripBack && (along || end === 'turn')) corners++
+    // Along the side its end at the front is seen, unless the strip of the next worktop goes on from it.
+    const cap = along ? end !== 'on' : p.stripBack && end === 'open'
+    return [side === 'left' ? 'capLeft' : 'capRight', Number(cap)]
+  })
+  needed.unshift(['in', corners])
+  const parts: StripCost['parts'] = []
+  const missing: StripPart['kind'][] = []
+  for (const [kind, quantity] of needed) {
+    if (quantity === 0) continue
+    const part = stripPart(strip, kind)
+    const same = parts.find((row) => row.part === part)
+    if (same) same.count += quantity
+    else if (part) parts.push({ part, count: quantity, eur: shopPrice(prices, stripPriceKey(part), part.eur) })
+    else missing.push(kind)
+  }
+  return { strip, wholeEur, whole, count, lengths, eur: Math.round(eur * 100) / 100, parts, missing: [...new Set(missing.map((kind) => (kind === 'in' ? kind : 'cap')))] }
+}
+
+/** Everything that is paid for it, its corners and caps too. */
+export function stripTotalEur(cost: StripCost): number {
+  return cost.parts.reduce((sum, row) => sum + row.count * row.eur, cost.eur)
+}
+
+/** What is bought for the water strip. */
+function stripLines(p: WorktopParams, cost: StripCost): { lines: HardwareItem[]; notes: string[] } {
+  const { strip } = cost
+  const own = Object.entries(stripLengths(p)) as [StripSide, number][]
+  const where = own.map(([side, long]) => `${STRIP_NAMES[side]} ${formatMm(long)} мм`).join(', ')
+  const name = `${stripTitle(strip)}, ${stripSize(strip)}`
+  const lines: HardwareItem[] = []
+  const notes = [`Водобран на плота: ${where}.`, ...stripBumps(p), ...cost.missing.map((kind) => `За този водобран в магазина няма ${STRIP_PART_NAMES[kind][0]}.`)]
+  if (cost.whole && cost.count === 0) notes.push('Водобранът излиза от остатъка на другия.')
+  else if (cost.whole)
+    lines.push(
+      pricedLine(
+        { id: `water-strip-${strip.code}`, name: `${name} × ${formatMm(strip.long)} мм`, unitPriceEur: cost.wholeEur },
+        cost.count,
+        `${BALKAN_SOURCE}, код ${strip.code}; за ${cost.lengths.map(formatMm).join(' + ')} мм`,
+      ),
+    )
+  else {
+    const mm = own.reduce((sum, [, long]) => sum + long, 0)
+    lines.push(pricedLine({ id: `water-strip-${strip.code}-${mm}`, name: `${name} × ${formatMm(mm)} мм`, unitPriceEur: cost.eur }, 1, `${BALKAN_SOURCE}, код ${strip.code}; ${where}`))
+  }
+  for (const { part, count, eur } of cost.parts)
+    lines.push(pricedLine({ id: `water-strip-${part.kind}-${part.code}`, name: `Водобран: ${STRIP_PART_NAMES[part.kind][0]}, ${part.color}`, unitPriceEur: eur }, count, `${BALKAN_SOURCE}, код ${part.code}`))
+  return { lines, notes }
 }
 
 function generateWorktop(raw: Record<string, unknown>, settings?: unknown, cabinets?: readonly { typeId: string; params: Record<string, unknown> }[]): CabinetGeneratorResult {
@@ -244,16 +395,11 @@ function generateWorktop(raw: Record<string, unknown>, settings?: unknown, cabin
     const sides = panel && shop && shop.codes.length > 1 ? `${worktopBrand(panel.kind)} ${shop.codes.join(' / ')}, отпред ${decorTitle(panel.decor)}` : panel && `${worktopBrand(panel.kind)} ${decorTitle(panel.decor)}`
     add('splash', 'Гръб за кухня', { long: splashLength(p), deep: p.splashHeight, mm: splashThickness(p) }, sides ? `, ${sides}` : '', cost.splash)
   }
-  const strips = Object.entries(stripLengths(p)) as [StripSide, number][]
-  if (strips.length > 0) {
-    const mm = strips.reduce((sum, [, long]) => sum + long, 0)
-    const line = pricedLine(
-      { id: `water-strip-${mm}`, name: `Водобран ${formatMm(mm)} мм`, unitPriceEur: Math.round(mm * hardware.waterStripEurPerM) / 1000 },
-      1,
-      strips.map(([side, long]) => `${STRIP_NAMES[side]} ${formatMm(long)} мм`).join(', '),
-    )
-    if (!(hardware.waterStripEurPerM > 0)) delete line.unitPriceEur
-    lines.push(line)
+  const strip = stripCost(p, hardware, cabinets)
+  if (strip) {
+    const bought = stripLines(p, strip)
+    lines.push(...bought.lines)
+    notes.push(...bought.notes)
   }
   // The client buys the sink and the hob: only fitting them is counted.
   const steps = (['sink', 'hob'] as const).flatMap((kind): AssemblyStep[] => {
@@ -272,16 +418,22 @@ function generateWorktop(raw: Record<string, unknown>, settings?: unknown, cabin
       },
     ]
   })
+  const pieces = Object.keys(stripLengths(p)).length
+  if (pieces > 0 && time.installStripMinutes > 0) {
+    steps.push({ id: 'worktop-strip', label: 'Слагане на водобрана', minutes: time.installStripMinutes * pieces, quantity: pieces, unitOne: 'парче', unitMany: 'парчета', hint: 'рязане, ъгли и тапи' })
+  }
   return {
     joinery: KITCHEN_BASE_JOINERY,
     labor: { ...emptyLabor(), assemblyMinutes: steps.reduce((sum, step) => sum + step.minutes, 0), assemblySteps: steps },
     hardware: lines,
     notes: [
       'Плотът се купува готов. Не влиза в разкроя.',
-      ...(p.splash ? ['Гърбът се купува готов. Не влиза в разкроя.'] : []),
+      ...(ownsSplash(p) ? ['Гърбът се купува готов. Не влиза в разкроя.'] : []),
+      ...(p.splash && p.splashUp > 0 ? [`Гърбът започва ${formatMm(p.splashUp)} мм над този плот, на нивото на останалите.`] : []),
+      ...(p.splash && p.splashBy ? ['Гърбът зад него е част от гърба на съседния плот.'] : []),
       ...notes,
-      ...(p.splash
-        ? p.splashCuts.map((cut) => `Изрез в гърба: ${formatMm(cut.w)} × ${formatMm(cut.h)} мм, на ${formatMm(cut.x)} мм от левия му край и ${formatMm(cut.up)} мм над плота.`)
+      ...(ownsSplash(p)
+        ? p.splashCuts.map((cut) => `Изрез в гърба: ${formatMm(cut.w)} × ${formatMm(cut.h)} мм, на ${formatMm(cut.x)} мм от левия му край и ${formatMm(cut.up)} мм ${p.splashUp > 0 ? 'от долния' : 'над плота'}.`)
         : []),
       ...p.items.map((item) => {
         const size = itemSize(item)

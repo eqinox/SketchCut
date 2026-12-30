@@ -3,7 +3,7 @@ import { followsCabinets } from '@/lib/cabinets/kick'
 import { isFillerType, parseFillerParams } from '@/lib/cabinets/filler'
 import { DISHWASHER_TYPE_ID } from '@/lib/cabinets/dishwasher'
 import type { WorktopItem } from '@/lib/cabinets/worktop-items'
-import { splashShape } from '@/lib/splash'
+import { splashShapes, stripShape } from '@/lib/splash'
 import { anchorAt, settleItems, spotOf } from '@/lib/worktop-place'
 import { clampPiece, type RoomPiece, type RoomPlan } from '@/lib/room'
 import { worktopRuns, type Standing } from '@/lib/room-place'
@@ -77,11 +77,27 @@ export function planWorktops(room: RoomPlan, standing: StandingCabinet[], everyw
     params.items = itemsFor(own, { x: piece.x, y: piece.y, turn: piece.turn, length: run.length, over: run.over })
     laid.push({ own, params, piece })
   }
-  // The splashbacks last: in a corner each one needs to know where the other worktop lies.
+  /** Something higher than the worktop stands at this end of it: a tall cabinet, a fridge. */
+  const blocked = ({ params, piece }: (typeof laid)[number]) => (low: boolean) => {
+    const flat = piece.turn % 2 === 0
+    const [from, back] = flat ? [piece.x, piece.y] : [piece.y, piece.x]
+    const edge = low ? from : from + params.width
+    // The side of a higher base cabinet too, beside a low one.
+    return [...others, ...bases].some((row) => {
+      const [a, len, c, deep] = flat ? [row.x, row.w, row.y, row.d] : [row.y, row.d, row.x, row.w]
+      const near = low ? a + len > edge - 30 && a < edge - 1 : a < edge + 30 && a + len > edge + 1
+      const top = piece.lift + params.height
+      return near && row.lift < top + 10 && row.lift + row.h > top + 10 && Math.min(c + deep, back + params.depth) - Math.max(c, back) > 100
+    })
+  }
+  // The splashbacks and the water strips last: in a corner each one needs to know where the other worktop lies.
   let changed = false
-  const lay = laid.map((top): WorktopPlan['lay'][number] => {
+  const shapes = splashShapes(room, laid)
+  const shaped = laid.map((top, index) => ({ ...top, params: { ...top.params, ...shapes[index]! } }))
+  const lay = shaped.map((top): WorktopPlan['lay'][number] => {
     const { own, piece } = top
-    const params = { ...top.params, ...splashShape(room, top, laid.filter((other) => other !== top)) }
+    const rest = shaped.filter((other) => other !== top)
+    const params = { ...top.params, ...stripShape(room, top, rest, blocked(top)) }
     const same =
       own &&
       JSON.stringify(own.params) === JSON.stringify(params) &&

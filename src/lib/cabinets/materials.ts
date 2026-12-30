@@ -72,6 +72,8 @@ export const DOOR_SIDE_GAP_EACH = 1.5
 export const INNER_DRAWER_GAP_X = 6
 /** Left / right share of INNER_DRAWER_GAP_X, mm. */
 export const INNER_DRAWER_SIDE_GAP_EACH = 3
+/** Under a door or a drawer front between the sides, or it rubs on the board it stands over. */
+export const INNER_FRONT_BOTTOM_GAP = 3
 /** Gap between stacked fronts (drawer–drawer or drawer–door), mm. */
 export const DRAWER_DOOR_GAP = 3
 /** Default finished drawer-front height when adding a drawer, mm. */
@@ -451,13 +453,14 @@ export function doorCutRuleNote(opts?: {
     : ''
   const gap = drawerFrontGapX(opts?.insetFront === true)
   const each = drawerFrontSideGapEach(opts?.insetFront === true)
+  const below = opts?.insetFront === true ? INNER_FRONT_BOTTOM_GAP : DOOR_CLEARANCE_BOTTOM
   const edgeBit =
     opts?.subtractEdge === false
       ? 'готов размер (само фуги, без махане на кант)'
       : `кант ${DOOR_EDGE_MM} мм от 4 страни`
   return (
     `фуга ${opts?.topGap ?? DOOR_CLEARANCE_TOP} мм отгоре` +
-    (DOOR_CLEARANCE_BOTTOM > 0 ? `, ${DOOR_CLEARANCE_BOTTOM} мм отдолу` : ', долу на 0') +
+    (below > 0 ? `, ${below} мм отдолу` : ', долу на 0') +
     `, ${stacked}странично ${gap} мм общо (${each} мм отляво и отдясно), ${edgeBit}`
   )
 }
@@ -726,11 +729,10 @@ export function overlayDoorRuleSection(): RuleSection {
   }
 }
 
+type CutSize = ReturnType<typeof doorCutSize>
+
 export function insetDoorRuleSection(): RuleSection {
-  const two = doorCutSize(RULE_OPENING_W, RULE_OPENING_H, 2, { inset: true })
-  const three = doorCutSize(RULE_OPENING_W, RULE_OPENING_H, 3, { inset: true })
-  const four = doorCutSize(RULE_OPENING_W, RULE_OPENING_H, 4, { inset: true })
-  const one = doorCutSize(RULE_OPENING_W, RULE_OPENING_H, 1, { inset: true })
+  const [one, two, three, four] = ([1, 2, 3, 4] as const).map((count) => doorCutSize(RULE_OPENING_W, RULE_OPENING_H - INNER_FRONT_BOTTOM_GAP, count, { inset: true })) as [CutSize, CutSize, CutSize, CutSize]
   return {
     id: 'inset',
     title: 'Вътрешни врати и чела',
@@ -739,7 +741,8 @@ export function insetDoorRuleSection(): RuleSection {
         title: 'Къде сядат',
         lines: [
           'Влизат между страниците и не покриват канта им.',
-          `Височина: до долната страна на плота или рафта отгоре, после ${DOOR_CLEARANCE_TOP} мм фуга горе. Долу — горната страна на дъното или рафта отдолу. Рязане по височина за отвор ${RULE_OPENING_H} мм: ${formatMm(one.height)} мм.`,
+          'Врата под чекмеджета е в една линия с тях: щом едното е вътрешно, вътрешно е и другото.',
+          `Височина: до долната страна на плота или рафта отгоре, после ${DOOR_CLEARANCE_TOP} мм фуга горе. Долу — ${INNER_FRONT_BOTTOM_GAP} мм фуга над дъното или рафта отдолу. Рязане по височина за отвор ${RULE_OPENING_H} мм: ${formatMm(one.height)} мм.`,
         ],
       },
       {

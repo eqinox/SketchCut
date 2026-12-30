@@ -1,3 +1,4 @@
+import { loadImage } from '@/lib/load-image'
 import { jsPDF } from 'jspdf'
 import type { PackedSheet, PackingResult } from '@/types'
 import {
@@ -28,15 +29,6 @@ function sheetHeading(sheets: PackedSheet[], index: number): string {
   const sheet = sheets[index]!
   const color = sheet.boardName ? ` · ${sheet.boardName}` : ''
   return `Плоча ${sheetNumber(sheets, index)}${color}: ${sheet.sheetWidth} × ${sheet.sheetHeight} мм`
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('grain'))
-    img.src = url
-  })
 }
 
 export async function exportCuttingPlanPdf(

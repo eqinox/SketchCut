@@ -1,4 +1,5 @@
 import type { Part, Sheet } from '@/types'
+import { amountOr } from '@/lib/saved-fields'
 import {
   DEFAULT_CHIPBOARD_HEIGHT,
   DEFAULT_CHIPBOARD_WIDTH,
@@ -53,14 +54,13 @@ export function parseBoardFinishes(raw: unknown): BoardFinish[] {
     const id = typeof src.id === 'string' ? src.id.trim() : ''
     const name = typeof src.name === 'string' ? src.name.trim() : ''
     if (!id || !name || seen.has(id)) continue
-    const price = src.sheetPriceEur
     seen.add(id)
     const image = parseFinishImage(src.image)
     out.push({
       id,
       name,
       color: parseHexColor(src.color, '#c4a574'),
-      sheetPriceEur: typeof price === 'number' && Number.isFinite(price) && price >= 0 ? price : 0,
+      sheetPriceEur: amountOr(src.sheetPriceEur, 0),
       ...(image ? { image } : {}),
     })
   }
@@ -72,6 +72,11 @@ export function finishById(finishes: BoardFinish[], id: string | undefined): Boa
   // A Kronospan board picked on another device may not be in this device's saved list yet;
   // the catalogue still knows its colour, photo and price.
   return finishes.find((finish) => finish.id === id) ?? resolveBoardFinish([], id)
+}
+
+/** The board behind an id kept in a cabinet's settings, also one only in the Kronospan catalogue. */
+export function finishOf(finishes: BoardFinish[], id: unknown): BoardFinish | undefined {
+  return typeof id === 'string' ? finishById(finishes, id) : undefined
 }
 
 /** One drawn piece points at a board from the workshop list, not at a free colour. */

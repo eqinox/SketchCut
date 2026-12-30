@@ -1,5 +1,5 @@
 # Every Monday: prices, new products and pictures from the shops, for everything the app takes from them:
-# boards, worktops and backs, handles, plinths. The new lists go into main and Vercel puts the new version up.
+# boards, worktops and backs, handles, plinths, water strips. The new lists go into main and Vercel puts the new version up.
 # One shop that cannot be read does not stop the others: its old list stays.
 name: Цени от магазините
 
@@ -43,6 +43,10 @@ jobs:
         id: balkan-kicks
         continue-on-error: true
         run: node scripts/fetch-balkanyug-kicks.mjs
+      - name: Водобрани от Балкан Юг
+        id: balkan-strips
+        continue-on-error: true
+        run: node scripts/fetch-balkanyug-strips.mjs
       - name: Дръжки от Балкан Юг
         id: balkan-pulls
         continue-on-error: true

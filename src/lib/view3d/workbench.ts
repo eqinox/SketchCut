@@ -1141,6 +1141,14 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
     if (current < queue.length) doneSeconds += elapsed
     return Math.min(1, doneSeconds / total)
   }
+  /** Built again after a change of the pace or of what is shown, at the same point of the job. */
+  const againAtSamePoint = (change: () => void) => {
+    const at = progressNow()
+    change()
+    if (lastJob < 0 || !lastDone) return
+    start(lastJob, lastDone)
+    elapsed = at * queue.reduce((sum, action) => sum + action.seconds, 0)
+  }
 
   return {
     play: start,
@@ -1167,26 +1175,13 @@ export function mountWorkbench(host: HTMLElement, group: BenchGroup, soft: boole
       follow = true
     },
     setAllSlow(on) {
-      if (on === allSlow) return
-      // Built again at the new pace, at the same point of the job.
-      const at = progressNow()
-      allSlow = on
-      if (lastJob >= 0 && lastDone) {
-        start(lastJob, lastDone)
-        elapsed = at * queue.reduce((sum, action) => sum + action.seconds, 0)
-      }
+      if (on !== allSlow) againAtSamePoint(() => (allSlow = on))
     },
     progress() {
       return progressNow()
     },
     setMeasureFronts(on) {
-      if (on === measureFronts) return
-      const at = progressNow()
-      measureFronts = on
-      if (lastJob >= 0 && lastDone) {
-        start(lastJob, lastDone)
-        elapsed = at * queue.reduce((sum, action) => sum + action.seconds, 0)
-      }
+      if (on !== measureFronts) againAtSamePoint(() => (measureFronts = on))
     },
     setDescribe(next) {
       describe = next
