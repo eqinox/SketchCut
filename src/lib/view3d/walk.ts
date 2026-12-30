@@ -20,6 +20,8 @@ export type Walker = {
   setFree(free: boolean): void
   /** Carries on from where the camera stands now and the way it looks. */
   placeFromCamera(): void
+  /** While the finger or the mouse does something else, it neither turns the head nor taps. */
+  setBusy(on: boolean): void
   /** Moves the camera for one frame. True when it moved or turned. */
   update(dt: number): boolean
   dispose(): void
@@ -83,6 +85,7 @@ export function attachWalker(options: {
 }): Walker {
   const { host, canvas, camera, onTap, onChange } = options
   let on = false
+  let busy = false
   let room: WalkRoom = { width: 3000, depth: 3000, height: 2600 }
   // Room spot of the eye (py: height from the floor) and where it looks.
   let px = 1500
@@ -177,9 +180,9 @@ export function attachWalker(options: {
     cross.style.display = locked() ? 'block' : 'none'
     hint.style.bottom = touchSeen ? `${PAD_PX + 40}px` : '16px'
     if (touchSeen) {
-      hint.textContent = 'Палецът отляво — движиш се натам, накъдето гледаш (и нагоре, и надолу). Плъзни с пръст другаде — оглеждаш се. Докосни врата или чекмедже — отваря се.'
+      hint.textContent = 'Палецът отляво — движиш се натам, накъдето гледаш (и нагоре, и надолу). Плъзни с пръст другаде — оглеждаш се. Докосни врата или чекмедже — отваря се. Задръж върху дръжка — излиза лупа.'
     } else if (locked()) {
-      hint.textContent = 'W A S D — движиш се натам, накъдето гледаш (и нагоре, и надолу) · E / Q — право нагоре / надолу · Shift — по-бързо · клик на врата (под кръгчето) — отваря · Esc — пускаш мишката'
+      hint.textContent = 'W A S D — движиш се натам, накъдето гледаш (и нагоре, и надолу) · E / Q — право нагоре / надолу · Shift — по-бързо · клик на врата (под кръгчето) — отваря · задържане на дръжка — лупа · Esc — пускаш мишката'
     } else {
       hint.textContent = 'Кликни в стаята, за да гледаш с мишката. W A S D — ходиш. Може и да дърпаш с мишката.'
     }
@@ -266,7 +269,7 @@ export function attachWalker(options: {
     }
   }
   const onPointerMove = (event: PointerEvent) => {
-    if (!on) return
+    if (!on || busy) return
     if (locked() && event.pointerType === 'mouse') {
       turn(event.movementX, event.movementY, MOUSE_TURN)
       return
@@ -417,6 +420,10 @@ export function attachWalker(options: {
       pitch = -0.12
       applyCamera()
       turnedSinceDraw = true
+    },
+    setBusy(next) {
+      busy = next
+      look = null
     },
     update(dt) {
       if (!on) return false

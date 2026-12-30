@@ -54,6 +54,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer
 import { addDimensions, addOverallDimensions } from '@/lib/view3d/dimensions'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { shootPhoto } from '@/lib/view3d/photo-shot'
+import { goRound, makeLens, type LensSpot } from '@/lib/view3d/lens'
 import { graphicsQuality, makePictureDrawer, qualityPixelRatio, qualityShadowSize } from '@/lib/view3d/quality'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import type { DecorSheet } from '@/lib/finish-photo'
@@ -88,6 +89,10 @@ import { addObb, meshObb, obbsHit, squareObb } from '@/lib/view3d/collide'
 import { DOOR_ENOUGH_DEG, type FrontRef, type Knock, type KnockWhat } from '@/lib/knocks'
 import type { OBB } from 'three/addons/math/OBB.js'
 import type { Disposable } from '@/lib/view3d/materials'
+
+/** How long a finger stays on a handle for the lens to open, and how far beside it still counts. */
+const HOLD_MS = 450
+const PULL_REACH_PX = 30
 
 export type RoomPlacement = {
   id: string
@@ -540,6 +545,10 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   renderer.domElement.style.height = '100%'
   renderer.domElement.style.display = 'block'
   renderer.domElement.style.touchAction = 'none'
+  // A held finger must not start the phone's text selection.
+  renderer.domElement.style.setProperty('user-select', 'none')
+  renderer.domElement.style.setProperty('-webkit-user-select', 'none')
+  renderer.domElement.style.setProperty('-webkit-touch-callout', 'none')
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative'
   host.appendChild(renderer.domElement)
   const labels = new CSS2DRenderer()
@@ -567,6 +576,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
 
   const camera = new PerspectiveCamera(38, 1, 30, 80000)
   const picture = makePictureDrawer(renderer, scene, camera, quality)
+  const lens = makeLens(host, renderer, scene)
   const controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.dampingFactor = 0.08
@@ -1296,6 +1306,7 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
         mirrorsAgainAt = mirrorsDirty ? now + 1500 : 0
         mirrorsDirty = false
       }
+      lens.draw()
       picture.draw()
       labels.render(scene, camera)
       lastDraw = now
@@ -2053,8 +2064,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
   }
   let pullAt = -1
   let beforePull: RoomView | null = null
-  const showPull = (): boolean => {
-    const spots = movers.flatMap((mover) => {
+  const pullSpots = () =>
+    movers.flatMap((mover) => {
       const roots = new Set<Object3D>()
       for (const mesh of mover.meshes) {
         let up: Object3D | null = mesh
@@ -2065,6 +2076,8 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       }
       return [...roots].map((root) => ({ mover, root }))
     })
+  const showPull = (): boolean => {
+    const spots = pullSpots()
     if (spots.length === 0) return false
     pullAt = (pullAt + 1) % spots.length
     const { mover, root } = spots[pullAt]!
@@ -2098,6 +2111,129 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
     }
     notify()
   }
+
+  // ── The lens: a finger (or the mouse) held on a handle shows it big in a small window ──
+  /** The handle at this spot of the picture: where on it to look, how much round it, and the way round it. */
+  const pullUnder = (at: LensSpot) => {
+    const frame = renderer.domElement.getBoundingClientRect()
+    furniture.updateWorldMatrix(true, true)
+    const near = pullSpots()
+      .flatMap(({ mover, root }) => {
+        const box = new Box3().setFromObject(root)
+        const corners = [box.min, box.max].flatMap((a) => [box.min, box.max].flatMap((b) => [box.min, box.max].map((c) => new Vector3(a.x, b.y, c.z).project(camera))))
+        if (corners.some((corner) => corner.z > 1)) return []
+        const xs = corners.map((corner) => ((corner.x + 1) / 2) * frame.width)
+        const ys = corners.map((corner) => ((1 - corner.y) / 2) * frame.height)
+        const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+        const off = Math.hypot(Math.max(left - at.x, 0, at.x - right), Math.max(top - at.y, 0, at.y - bottom))
+        return off <= PULL_REACH_PX ? [{ mover, root, box, off, left, right, top, bottom }] : []
+      })
+      .sort((a, b) => a.off - b.off)
+    // Not one behind another cabinet.
+    const found = near.find(({ mover, left, right, top, bottom }) => hitMoving({ clientX: frame.left + (left + right) / 2, clientY: frame.top + (top + bottom) / 2 }) === mover.id)
+    if (!found) return null
+    const zoom = Math.max(3.5, Math.min(8, 160 / Math.max(1, found.right - found.left, found.bottom - found.top)))
+    // The whole handle when it fits; of a long one, the part by the finger.
+    const seen = 160 / zoom
+    const on = (from: number, to: number, value: number) => {
+      const play = Math.max(0, (to - from - seen) / 2)
+      const middle = (from + to) / 2
+      return Math.max(middle - play, Math.min(middle + play, value))
+    }
+    // That spot on the handle itself: across its middle, the way its door stands.
+    const { root, box } = found
+    const front = new Vector3(0, 0, 1).transformDirection(root.matrixWorld)
+    const middle = box.getCenter(new Vector3())
+    aimAt({ clientX: frame.left + on(found.left, found.right, at.x), clientY: frame.top + on(found.top, found.bottom, at.y) })
+    const target = raycaster.ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(front, middle), new Vector3()) ?? middle
+    box.clampPoint(target, target)
+    // As big as the zoom says when seen from where the camera is now.
+    const deep = target.clone().sub(camera.position).dot(camera.getWorldDirection(new Vector3()))
+    const reach = (Math.max(1, deep) * Math.tan((camera.fov * Math.PI) / 360) * (lens.size() / zoom)) / frame.height
+    const far = Math.max(400, reach * 4)
+    // Nothing between the eye and the handle, and the eye over the floor. From just off the handle, so its door is not in the way.
+    const half = box.getSize(new Vector3()).multiplyScalar(0.5)
+    const lifted = target.clone().addScaledVector(front, Math.abs(front.x) * half.x + Math.abs(front.y) * half.y + Math.abs(front.z) * half.z + 3)
+    const ownPull = (object: Object3D | null): boolean => object !== null && (object === root || ownPull(object.parent))
+    const free = (eye: Vector3) => {
+      if (eye.y < 30) return false
+      const way = eye.clone().sub(lifted)
+      raycaster.set(lifted, way.clone().normalize())
+      return !raycaster
+        .intersectObjects([features, furniture, ...Object.values(wallOf)], true)
+        .some((hit) => hit.distance < way.length() && hit.object.visible && !(hit.object instanceof Box3Helper) && !ownPull(hit.object))
+    }
+    return { target, reach, round: goRound(target, front, camera.position, far, free) }
+  }
+  const spotOf = (event: PointerEvent): LensSpot => {
+    const frame = renderer.domElement.getBoundingClientRect()
+    // While walking with the mouse there is no pointer: the cross in the middle is it.
+    if (document.pointerLockElement === renderer.domElement) return { x: frame.width / 2, y: frame.height / 2 }
+    return { x: event.clientX - frame.left, y: event.clientY - frame.top }
+  }
+  let holding: { timer: number; pointerId: number; at: LensSpot } | null = null
+  /** The finger the lens is open under, and the handle it goes round. */
+  let lensHeld: { pointerId: number; x: number; y: number; pull: NonNullable<ReturnType<typeof pullUnder>> } | null = null
+  const showLens = (finger: LensSpot) => {
+    if (!lensHeld) return
+    const { target, reach, round } = lensHeld.pull
+    lens.show(finger, { target, eye: round.eye(), reach })
+    invalidate()
+  }
+  const stopHolding = () => {
+    if (holding) window.clearTimeout(holding.timer)
+    holding = null
+  }
+  const onHoldDown = (event: PointerEvent) => {
+    // A second finger is a pinch.
+    const second = holding !== null
+    stopHolding()
+    if (second || lensHeld || !event.isPrimary || event.target !== renderer.domElement || event.button !== 0 || drawingOn) return
+    const { pointerId, clientX: x, clientY: y } = event
+    const at = spotOf(event)
+    const timer = window.setTimeout(() => {
+      holding = null
+      if (disposed || floorDrag) return
+      const pull = pullUnder(at)
+      if (!pull) return
+      lensHeld = { pointerId, x, y, pull }
+      // The same finger no longer turns the picture, and letting go opens no door.
+      pressed = false
+      walker?.setBusy(true)
+      controls.enabled = false
+      showLens(at)
+    }, HOLD_MS)
+    holding = { timer, pointerId, at }
+  }
+  const onHoldMove = (event: PointerEvent) => {
+    const at = spotOf(event)
+    if (holding?.pointerId === event.pointerId && Math.hypot(at.x - holding.at.x, at.y - holding.at.y) > 10) stopHolding()
+    if (lensHeld?.pointerId !== event.pointerId) return
+    // A mouse taken by the walk stands still and says only how far it went.
+    const locked = document.pointerLockElement === renderer.domElement
+    lensHeld.pull.round.turn(locked ? event.movementX : event.clientX - lensHeld.x, locked ? event.movementY : event.clientY - lensHeld.y)
+    lensHeld.x = event.clientX
+    lensHeld.y = event.clientY
+    showLens(at)
+  }
+  const onHoldUp = (event: PointerEvent) => {
+    if (holding?.pointerId === event.pointerId) stopHolding()
+    if (lensHeld?.pointerId !== event.pointerId) return
+    lensHeld = null
+    lens.hide()
+    walker?.setBusy(false)
+    controls.enabled = !walkOn
+  }
+  // The phone's own menu does not come up over the picture.
+  const onHoldMenu = (event: Event) => {
+    if (holding || lensHeld) event.preventDefault()
+  }
+  host.addEventListener('pointerdown', onHoldDown, true)
+  host.addEventListener('contextmenu', onHoldMenu)
+  window.addEventListener('pointermove', onHoldMove, true)
+  window.addEventListener('pointerup', onHoldUp)
+  window.addEventListener('pointercancel', onHoldUp)
+
   const showFronts = (ids: string[]) => {
     const list = ids.flatMap((id) => movers.find((mover) => mover.id === id) ?? [])
     if (list.length === 0) return
@@ -3488,6 +3624,13 @@ export function mountRoomStudio(host: HTMLElement): RoomStudio {
       sketchListeners.clear()
       movedListeners.clear()
       host.removeEventListener('pointerdown', onHostDown, true)
+      stopHolding()
+      lens.dispose()
+      host.removeEventListener('pointerdown', onHoldDown, true)
+      host.removeEventListener('contextmenu', onHoldMenu)
+      window.removeEventListener('pointermove', onHoldMove, true)
+      window.removeEventListener('pointerup', onHoldUp)
+      window.removeEventListener('pointercancel', onHoldUp)
       window.removeEventListener('pointermove', onFloorMove)
       window.removeEventListener('pointerup', onFloorUp)
       window.removeEventListener('pointercancel', onFloorUp)

@@ -15,6 +15,7 @@ import {
 } from '@/lib/cabinets/balkanyug'
 import { formatEur } from '@/lib/cabinets/estimate'
 import { balkanOf, pullName, type PullSku } from '@/lib/cabinets/pulls'
+import { useHold } from '@/lib/use-hold'
 import { cn } from '@/lib/utils'
 
 const BASE: { sku: PullSku; name: string }[] = [
@@ -60,6 +61,7 @@ export function PullCatalog({
   const [shown, setShown] = useState(PAGE)
   // The handle whose photo is open on the whole screen.
   const [zoomed, setZoomed] = useState<BalkanPull | null>(null)
+  const hold = useHold()
   const kinds = useMemo(
     () => (Object.keys(BALKAN_KIND_LABEL) as BalkanPullKind[]).filter((item) => BALKAN_PULLS.some((pull) => pull.kind === item)),
     [],
@@ -130,7 +132,7 @@ export function PullCatalog({
           </button>
         ))}
       </div>
-      <p className="text-xs text-neutral-500">{list.length} дръжки</p>
+      <p className="text-xs text-neutral-500">{list.length} дръжки · задръжте върху снимката, за да видите дръжката отблизо</p>
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {list.slice(0, shown).map((pull) => {
           const sku: PullSku = `by-${pull.code}`
@@ -142,14 +144,14 @@ export function PullCatalog({
                 aria-pressed={chosen}
                 title={`${pull.name} · ${pull.code}${pull.sizeMm ? ` · ${pull.sizeMm} мм` : ''} · ${pull.color}`}
                 className={cn(
-                  'relative flex w-full flex-col overflow-hidden rounded-lg border bg-white text-left',
+                  'relative flex w-full flex-col overflow-hidden rounded-lg border bg-white text-left select-none [-webkit-touch-callout:none]',
                   chosen ? 'border-neutral-900 ring-2 ring-neutral-900' : 'border-neutral-200 hover:border-neutral-400',
                 )}
-                onClick={() => onPick(sku)}
+                {...hold(() => onPick(sku), pull.img ? () => setZoomed(pull) : undefined)}
               >
                 {/* The shop's own photo, big enough to see the handle before choosing it. */}
                 <span className="flex aspect-square w-full items-center justify-center bg-white p-1">
-                  <img src={balkanThumb(pull)} alt={pull.name} loading="lazy" className="max-h-full max-w-full object-contain" />
+                  <img src={balkanThumb(pull)} alt={pull.name} loading="lazy" draggable={false} className="max-h-full max-w-full object-contain" />
                 </span>
                 <span className="border-t border-neutral-100 px-1.5 py-1">
                   <span className="line-clamp-2 block text-xs font-medium leading-tight">{pull.name}</span>
